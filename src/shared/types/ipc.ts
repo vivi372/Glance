@@ -152,3 +152,167 @@ export interface SettingsUpsertSitePermissionResponse {
 export interface SystemThemeChangedPayload {
   osTheme: ResolvedTheme;
 }
+
+/** Unit 2: 브라우저 멀티 웹뷰 및 오버레이 창 DTO */
+export type FocusedPane = 'left' | 'right';
+export type HistoryActionType = 'back' | 'forward' | 'reload' | 'stop';
+export type OverlayWindowMode = 'hidden' | 'command_bar' | 'status_bar' | 'markdown_overlay';
+export type ContextMenuActionType =
+  | 'new_tab'
+  | 'preview'
+  | 'reader_mode'
+  | 'split_view'
+  | 'print'
+  | 'save_page'
+  | 'save_image'
+  | 'open_external'
+  | 'open_settings'
+  | 'copy_link';
+
+export interface TabDto {
+  id: string;
+  groupId?: string;
+  url: string;
+  title: string;
+  orderIndex: number;
+  isActive: boolean;
+  isSleeping: boolean;
+  isPinned: boolean;
+  isMuted: boolean;
+  lastActiveAt: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface SplitStateDto {
+  enabled: boolean;
+  activeTabId?: string;
+  splitTabId?: string;
+  focusedPane: FocusedPane;
+  splitRatio: number;
+}
+
+export interface BrowserActivateTabRequest {
+  tabId: string;
+}
+
+export interface BrowserActivateTabResponse {
+  tab: TabDto;
+}
+
+export interface BrowserNavigateRequest {
+  tabId: string;
+  input: string;
+}
+
+export interface BrowserNavigateResponse {
+  resolvedUrl: string;
+}
+
+export interface BrowserToggleTranslateRequest {
+  tabId: string;
+}
+
+export interface BrowserToggleTranslateResponse {
+  resolvedUrl: string;
+  isTranslated: boolean;
+}
+
+export interface BrowserSetSplitViewRequest {
+  enabled: boolean;
+  splitTabId?: string;
+  focusedPane?: FocusedPane;
+  splitRatio?: number;
+}
+
+export interface BrowserSetSplitViewResponse {
+  splitState: SplitStateDto;
+}
+
+export interface BrowserOpenPreviewRequest {
+  url: string;
+}
+
+export interface BrowserOpenPreviewResponse {
+  previewId: string;
+  url: string;
+}
+
+export interface BrowserSuccessResponse {
+  success: boolean;
+}
+
+export interface BrowserPromotePreviewResponse {
+  tab: TabDto;
+}
+
+export interface BrowserHistoryActionRequest {
+  tabId: string;
+  action: HistoryActionType;
+}
+
+export interface BrowserSetZoomRequest {
+  tabId: string;
+  zoomFactor: number;
+}
+
+export interface BrowserSetZoomResponse {
+  zoomFactor: number;
+}
+
+export interface BrowserSetViewportBoundsRequest {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export interface BrowserSetWebviewVisibilityRequest {
+  visible: boolean;
+}
+
+export interface BrowserToggleAlwaysOnTopRequest {
+  pinned: boolean;
+}
+
+export interface BrowserToggleAlwaysOnTopResponse {
+  pinned: boolean;
+}
+
+export interface AiSetOverlayWindowRequest {
+  mode: OverlayWindowMode;
+  opacity?: number;
+}
+
+export interface BrowserTabStateChangedPayload {
+  tabId: string;
+  isActive: boolean;
+  isSleeping: boolean;
+  isPinned: boolean;
+  isMuted: boolean;
+  isAudible: boolean;
+  focusedPane?: FocusedPane;
+}
+
+export interface BrowserNavigationUpdatedPayload {
+  tabId: string;
+  url: string;
+  title: string;
+  isLoading: boolean;
+  canGoBack: boolean;
+  canGoForward: boolean;
+  isTranslated?: boolean;
+  errorMessage?: string;
+}
+
+export interface BrowserWebviewCrashedPayload {
+  tabId: string;
+  reason: string;
+}
+
+export interface BrowserContextMenuActionPayload {
+  tabId: string;
+  action: ContextMenuActionType;
+  linkUrl?: string;
+  imageUrl?: string;
+}

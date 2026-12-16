@@ -53,6 +53,22 @@ impl AppError {
     pub fn internal_toast(reason: impl Into<String>) -> Self {
         Self::new("SYSTEM_TOAST_INTERNAL_ERROR", reason)
     }
+
+    pub fn browser_invalid_url(reason: impl Into<String>) -> Self {
+        Self::new("BROWSER_TOAST_INVALID_URL", reason)
+    }
+
+    pub fn browser_webview_crash(reason: impl Into<String>) -> Self {
+        Self::new("BROWSER_MODAL_WEBVIEW_CRASH", reason)
+    }
+
+    pub fn browser_validation_failed(reason: impl Into<String>) -> Self {
+        Self::new("BROWSER_TOAST_VALIDATION_FAILED", reason)
+    }
+
+    pub fn ai_validation_failed(reason: impl Into<String>) -> Self {
+        Self::new("AI_TOAST_VALIDATION_FAILED", reason)
+    }
 }
 
 impl fmt::Display for AppError {

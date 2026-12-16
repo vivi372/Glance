@@ -80,11 +80,14 @@ pub struct SaveProviderResult {
     pub storage_backend: StorageBackend,
 }
 
+pub type AdblockChangeHook = Arc<dyn Fn(bool, Vec<String>) + Send + Sync>;
+
 pub struct SettingsService {
     repo: SettingsRepository,
     keyring: Arc<dyn KeyringClient>,
     os: Arc<dyn OsClient>,
     llm: Arc<dyn LlmClient>,
+    on_adblock_changed: Option<AdblockChangeHook>,
 }
 
 impl SettingsService {
@@ -99,7 +102,13 @@ impl SettingsService {
             keyring,
             os,
             llm,
+            on_adblock_changed: None,
         }
+    }
+
+    pub fn with_adblock_hook(mut self, hook: AdblockChangeHook) -> Self {
+        self.on_adblock_changed = Some(hook);
+        self
     }
 
     pub async fn get_all(&self) -> AppResult<SettingsGetAllResult> {
@@ -181,6 +190,10 @@ impl SettingsService {
         let map = self.repo.get_all_settings_map().await?;
         let settings = build_settings_dto(&map);
         let resolved_theme = self.resolve_theme(&settings.theme).await;
+
+        if let Some(ref hook) = self.on_adblock_changed {
+            hook(settings.adblock_enabled, settings.adblock_exceptions.clone());
+        }
 
         Ok(SettingsUpdateResult {
             settings,

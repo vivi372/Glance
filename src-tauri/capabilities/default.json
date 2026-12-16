@@ -2,6 +2,6 @@
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
   "description": "Glance 기본 창 권한",
-  "windows": ["main"],
+  "windows": ["main", "ai_overlay"],
   "permissions": ["core:default"]
 }
