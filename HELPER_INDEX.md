@@ -13,8 +13,8 @@
 | `clients::keyring` | `KeyringClient`, `HybridKeyringClient`, `InMemoryKeyringClient` | Windows Credential Manager 우선 저장 및 DPAPI/AES-256-GCM 로컬 암호화 파일 폴백 |
 | `clients::os` | `OsClient`, `WindowsOsClient`, `MockOsClient` | Windows OS 테마 감지(`AppsUseLightTheme`) 및 기본 브라우저 설정 열기 |
 | `clients::llm` | `LlmClient`, `HttpLlmClient`, `MockLlmClient` | `openai_compat` / `ollama` / `gemini` 프로바이더 연결 테스트 어댑터 |
-| `clients::webview` | `WebviewController`, `TauriWebviewController`, `MockWebviewController` | `add_child` 자식 WebView2 생명주기, 좌표/가시성 및 투명 오버레이 창 제어 |
-| `domains::browser::adblock` | `should_block_request` | `WebResourceRequested` 정적 내장 광고·트래커 필터링 및 예외 매칭 |
+| `clients::webview` | `WebviewController`, `TauriWebviewController`, `MockWebviewController`, `WebviewRuntimeHooks` | `add_child` 자식 WebView2 생명주기, 좌표/가시성 및 투명 오버레이 창 제어 |
+| `domains::browser::adblock` | `should_block_request`, `AdblockConfigStore` | `WebResourceRequested` 정적 내장 광고·트래커 필터링 및 런타임 동적 예외 매칭 |
 | `domains::browser::service` | `resolve_navigation_input` | `glance://*`, `http(s)`, 기본 검색엔진 URL 판별 및 비허용 스킴 차단 |
 
 ## Frontend (`src/shared/`)
