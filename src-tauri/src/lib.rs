@@ -8,6 +8,7 @@ use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager};
 use uuid::Uuid;
 
+use crate::clients::download::SystemDownloadClient;
 use crate::clients::filesystem::PathGuard;
 use crate::clients::keyring::HybridKeyringClient;
 use crate::clients::llm::HttpLlmClient;
@@ -17,9 +18,10 @@ use crate::domains::ai_agent::service::AiAgentService;
 use crate::domains::browser::adblock::AdblockConfigStore;
 use crate::domains::browser::repository::BrowserRepository;
 use crate::domains::browser::service::{
-    BrowserEventEmitter, BrowserService, ContextMenuActionEvent, NavigationUpdatedEvent,
-    TabStateChangedEvent, WebviewCrashedEvent,
+    BrowserEventEmitter, BrowserService, ContextMenuActionEvent, DownloadUpdatedEvent,
+    FindResultEvent, NavigationUpdatedEvent, TabStateChangedEvent, WebviewCrashedEvent,
 };
+use crate::domains::context::service::ContextReaderService;
 use crate::domains::security::repository::SecurityRepository;
 use crate::domains::security::service::SecurityService;
 use crate::domains::settings::repository::SettingsRepository;
@@ -63,6 +65,14 @@ impl BrowserEventEmitter for TauriBrowserEmitter {
     fn emit_context_menu_action(&self, payload: ContextMenuActionEvent) {
         let _ = self.app_handle.emit("browser:context_menu_action", payload);
     }
+
+    fn emit_find_result(&self, payload: FindResultEvent) {
+        let _ = self.app_handle.emit("browser:find_result", payload);
+    }
+
+    fn emit_download_updated(&self, payload: DownloadUpdatedEvent) {
+        let _ = self.app_handle.emit("downloads:updated", payload);
+    }
 }
 
 pub fn run() {
@@ -80,7 +90,7 @@ pub fn run() {
 
             log_info(&trace_id, "app::setup", "Glance 백엔드 초기화를 시작합니다.");
 
-            let path_guard = PathGuard::new(app_data_dir.clone(), downloads_dir);
+            let path_guard = PathGuard::new(app_data_dir.clone(), downloads_dir.clone());
             let db_path = path_guard
                 .ensure_app_data_path(std::path::Path::new("glance.db"))
                 .map_err(|e| Box::new(e) as Box<dyn std::error::Error>)?;
@@ -108,12 +118,22 @@ pub fn run() {
             let browser_emitter = Arc::new(TauriBrowserEmitter {
                 app_handle: app.handle().clone(),
             });
-            let browser_service = Arc::new(BrowserService::new_with_adblock(
+            let downloads_root = downloads_dir.unwrap_or_else(|| app_data_dir.join("downloads"));
+            let download_client = Arc::new(
+                SystemDownloadClient::new(path_guard.clone(), downloads_root)
+                    .map_err(|e| Box::new(e) as Box<dyn std::error::Error>)?,
+            );
+            let context_reader = Arc::new(ContextReaderService::new());
+
+            let browser_service = Arc::new(BrowserService::new_with_deps(
                 browser_repo,
                 Arc::clone(&webview_controller) as Arc<dyn crate::clients::webview::WebviewController>,
                 browser_emitter,
+                download_client,
+                context_reader,
                 adblock_store.clone(),
             ));
+            let _ = tauri::async_runtime::block_on(browser_service.restore_session_on_startup());
             webview_controller
                 .set_hooks(Arc::clone(&browser_service) as Arc<dyn WebviewRuntimeHooks>);
             let ai_agent_service = Arc::new(AiAgentService::new(
@@ -179,6 +199,34 @@ pub fn run() {
             domains::browser::controller::browser_set_webview_visibility,
             domains::browser::controller::browser_toggle_always_on_top,
             domains::browser::controller::browser_dispatch_context_menu_action,
+            domains::browser::controller::browser_get_tabs,
+            domains::browser::controller::browser_close_tab,
+            domains::browser::controller::browser_reopen_closed_tab,
+            domains::browser::controller::browser_toggle_pin_tab,
+            domains::browser::controller::browser_toggle_mute_tab,
+            domains::browser::controller::browser_list_tab_groups,
+            domains::browser::controller::browser_upsert_tab_group,
+            domains::browser::controller::browser_delete_tab_group,
+            domains::browser::controller::browser_assign_tab_group,
+            domains::browser::controller::browser_get_autocomplete,
+            domains::browser::controller::browser_get_reader_content,
+            domains::browser::controller::browser_list_boosts,
+            domains::browser::controller::browser_upsert_boost,
+            domains::browser::controller::browser_delete_boost,
+            domains::browser::controller::browser_find_in_page,
+            domains::browser::controller::browser_print_page,
+            domains::browser::controller::browser_save_page,
+            domains::browser::controller::browser_open_external,
+            domains::browser::controller::browser_clear_browsing_data,
+            domains::browser::controller::browser_list_bookmarks,
+            domains::browser::controller::browser_toggle_bookmark,
+            domains::browser::controller::browser_list_history,
+            domains::browser::controller::browser_clear_history,
+            domains::browser::controller::browser_list_downloads,
+            domains::browser::controller::browser_cancel_download,
+            domains::browser::controller::browser_open_download_file,
+            domains::browser::controller::browser_open_download_folder,
+            domains::browser::controller::browser_clear_download_history,
             domains::ai_agent::controller::ai_set_overlay_window,
         ]);
 

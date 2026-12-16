@@ -1,3 +1,4 @@
+pub mod download;
 pub mod filesystem;
 pub mod keyring;
 pub mod llm;

@@ -316,3 +316,84 @@ export interface BrowserContextMenuActionPayload {
   linkUrl?: string;
   imageUrl?: string;
 }
+
+/** Unit 3: 탭 그룹, 로컬 자동완성, Boosts, 리더 모드, 북마크, 방문 기록, 다운로드 */
+export interface TabGroupDto {
+  id: string;
+  name: string;
+  color: string;
+  isCollapsed: boolean;
+  orderIndex: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface BookmarkDto {
+  id: string;
+  url: string;
+  title: string;
+  createdAt: string;
+}
+
+export interface HistoryDto {
+  id: string;
+  url: string;
+  title: string;
+  visitCount: number;
+  lastVisitedAt: string;
+}
+
+export type DownloadStatus = 'in_progress' | 'completed' | 'failed' | 'cancelled';
+
+export interface DownloadDto {
+  id: string;
+  tabId?: string;
+  url: string;
+  fileName: string;
+  savePath: string;
+  totalBytes?: number;
+  receivedBytes: number;
+  status: DownloadStatus;
+  errorMessage?: string;
+  startedAt: string;
+  completedAt?: string;
+}
+
+export interface SiteBoostDto {
+  id: string;
+  domainPattern: string;
+  customCss: string;
+  customJs: string;
+  isEnabled: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AutocompleteItemDto {
+  kind: 'tab' | 'bookmark' | 'history' | 'search';
+  url: string;
+  title: string;
+}
+
+export interface ReaderContentDto {
+  title: string;
+  contentHtml: string;
+  byline?: string;
+  siteName?: string;
+}
+
+export interface CursorPageResponse<T> {
+  items: T[];
+  hasMore: boolean;
+  nextCursor: string | null;
+}
+
+export interface BrowserFindResultPayload {
+  tabId: string;
+  activeMatch: number;
+  totalMatches: number;
+}
+
+export interface DownloadsUpdatedPayload {
+  download: DownloadDto;
+}
