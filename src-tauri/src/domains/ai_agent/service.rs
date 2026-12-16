@@ -49,5 +49,13 @@ mod tests {
         );
         let state = webview.overlay_mode.lock().ok().and_then(|g| *g);
         assert_eq!(state, Some((OverlayMode::MarkdownOverlay, Some(0.10))));
+
+        let invalid = service
+            .set_overlay_window(OverlayMode::CommandBar, Some(1.5))
+            .await;
+        assert_eq!(
+            invalid.err().map(|e| e.code),
+            Some("AI_TOAST_VALIDATION_FAILED".to_string())
+        );
     }
 }

@@ -4,12 +4,12 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, RwLock};
 use tauri::webview::{NewWindowResponse, PageLoadEvent};
 use tauri::{AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, Url, WebviewBuilder, WebviewUrl};
+use uuid::Uuid;
 
-use crate::domains::browser::adblock::should_block_request;
 use crate::shared::error::{AppError, AppResult};
 use crate::shared::logger::{log_info, log_warn};
 
-const CONTEXT_MENU_SCRIPT: &str = include_str!("../../scripts/context_menu.js");
+const CONTEXT_MENU_SCRIPT_TEMPLATE: &str = include_str!("../../scripts/context_menu.js");
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -38,35 +38,7 @@ pub enum OverlayMode {
     MarkdownOverlay,
 }
 
-/// 런타임에 동적으로 갱신되는 광고 차단 설정 공유 상태입니다.
-#[derive(Debug, Clone)]
-pub struct AdblockConfigStore {
-    inner: Arc<RwLock<(bool, Vec<String>)>>,
-}
-
-impl AdblockConfigStore {
-    pub fn new(enabled: bool, exceptions: Vec<String>) -> Self {
-        Self {
-            inner: Arc::new(RwLock::new((enabled, exceptions))),
-        }
-    }
-
-    pub fn update(&self, enabled: bool, exceptions: Vec<String>) {
-        if let Ok(mut guard) = self.inner.write() {
-            *guard = (enabled, exceptions);
-        }
-    }
-
-    pub fn should_block(&self, request_url: &str, page_host: &str) -> bool {
-        if let Ok(guard) = self.inner.read() {
-            should_block_request(request_url, page_host, guard.0, &guard.1)
-        } else {
-            false
-        }
-    }
-}
-
-/// 웹뷰 런타임 콜백(로드 완료, 커스텀 우클릭, 크래시 포착)을 서비스 계층으로 전달합니다.
+/// 웹뷰 런타임 콜백(로드 완료, 커스텀 우클릭, 크래시 포착, 광고 차단 판별)을 서비스 계층으로 전달합니다.
 pub trait WebviewRuntimeHooks: Send + Sync {
     fn on_navigation_finished(&self, tab_id: &str, url: &str);
     fn on_context_menu_action(
@@ -77,6 +49,7 @@ pub trait WebviewRuntimeHooks: Send + Sync {
         image_url: Option<String>,
     );
     fn on_webview_crash(&self, tab_id: &str, reason: &str);
+    fn should_block_request(&self, request_url: &str, page_host: &str) -> bool;
 }
 
 #[async_trait]
@@ -101,16 +74,14 @@ pub trait WebviewController: Send + Sync {
 /// Tauri v2 `add_child` 기반 자식 WebView2 및 투명 플로팅 오버레이 창 제어 어댑터입니다.
 pub struct TauriWebviewController {
     app_handle: AppHandle,
-    adblock_store: AdblockConfigStore,
     tab_hosts: Arc<RwLock<HashMap<String, String>>>,
     hooks: Arc<RwLock<Option<Arc<dyn WebviewRuntimeHooks>>>>,
 }
 
 impl TauriWebviewController {
-    pub fn new(app_handle: AppHandle, adblock_store: AdblockConfigStore) -> Self {
+    pub fn new(app_handle: AppHandle) -> Self {
         Self {
             app_handle,
-            adblock_store,
             tab_hosts: Arc::new(RwLock::new(HashMap::new())),
             hooks: Arc::new(RwLock::new(None)),
         }
@@ -172,6 +143,9 @@ impl WebviewController for TauriWebviewController {
             );
         }
 
+        let ctx_token = Uuid::new_v4().to_string();
+        let init_script = CONTEXT_MENU_SCRIPT_TEMPLATE.replace("__GLANCE_CTX_TOKEN__", &ctx_token);
+
         let app_for_nav = self.app_handle.clone();
         let tab_for_nav = webview_id.to_string();
         let hosts_for_nav = Arc::clone(&self.tab_hosts);
@@ -183,28 +157,39 @@ impl WebviewController for TauriWebviewController {
         let app_for_popup = self.app_handle.clone();
         let tab_for_popup = webview_id.to_string();
 
-        let adblock_store = self.adblock_store.clone();
+        let hooks_for_req = Arc::clone(&self.hooks);
         let hosts_for_req = Arc::clone(&self.tab_hosts);
         let tab_for_req = webview_id.to_string();
 
         let builder = WebviewBuilder::new(webview_id, WebviewUrl::External(parsed))
-            .initialization_script(CONTEXT_MENU_SCRIPT)
+            .initialization_script(&init_script)
             .on_navigation(move |nav_url| {
-                if nav_url.scheme() == "glance-cmd" && nav_url.host_str() == Some("context-menu") {
-                    let mut action: Option<String> = None;
-                    let mut link_url: Option<String> = None;
-                    let mut image_url: Option<String> = None;
-                    for (k, v) in nav_url.query_pairs() {
-                        match k.as_ref() {
-                            "action" => action = Some(v.into_owned()),
-                            "linkUrl" => link_url = Some(v.into_owned()),
-                            "imageUrl" => image_url = Some(v.into_owned()),
-                            _ => {}
+                if nav_url.scheme() == "glance-cmd" {
+                    if nav_url.host_str() == Some("context-menu") {
+                        let mut token: Option<String> = None;
+                        let mut action: Option<String> = None;
+                        let mut link_url: Option<String> = None;
+                        let mut image_url: Option<String> = None;
+                        for (k, v) in nav_url.query_pairs() {
+                            match k.as_ref() {
+                                "token" => token = Some(v.into_owned()),
+                                "action" => action = Some(v.into_owned()),
+                                "linkUrl" => link_url = Some(v.into_owned()),
+                                "imageUrl" => image_url = Some(v.into_owned()),
+                                _ => {}
+                            }
                         }
-                    }
-                    if let (Some(act), Ok(guard)) = (action, hooks_for_nav.read()) {
-                        if let Some(hooks) = guard.as_ref() {
-                            hooks.on_context_menu_action(&tab_for_nav, &act, link_url, image_url);
+                        if token.as_deref() == Some(ctx_token.as_str()) {
+                            if let (Some(act), Ok(guard)) = (action, hooks_for_nav.read()) {
+                                if let Some(hooks) = guard.as_ref() {
+                                    hooks.on_context_menu_action(
+                                        &tab_for_nav,
+                                        &act,
+                                        link_url,
+                                        image_url,
+                                    );
+                                }
+                            }
                         }
                     }
                     return false;
@@ -262,7 +247,12 @@ impl WebviewController for TauriWebviewController {
                     .and_then(|m| m.get(&tab_for_req).cloned())
                     .unwrap_or_default();
                 let req_url = req.uri().to_string();
-                if adblock_store.should_block(&req_url, &current_host) {
+                let should_block = hooks_for_req
+                    .read()
+                    .ok()
+                    .and_then(|guard| guard.as_ref().map(|h| h.should_block_request(&req_url, &current_host)))
+                    .unwrap_or(false);
+                if should_block {
                     *resp.status_mut() = tauri::http::StatusCode::FORBIDDEN;
                     *resp.body_mut() = std::borrow::Cow::Borrowed(&[]);
                 }

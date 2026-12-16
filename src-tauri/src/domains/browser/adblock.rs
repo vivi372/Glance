@@ -1,4 +1,39 @@
+use std::sync::{Arc, RwLock};
 use url::Url;
+
+/// 런타임에 동적으로 갱신되는 광고 차단 설정 공유 상태입니다.
+#[derive(Debug, Clone)]
+pub struct AdblockConfigStore {
+    inner: Arc<RwLock<(bool, Vec<String>)>>,
+}
+
+impl Default for AdblockConfigStore {
+    fn default() -> Self {
+        Self::new(true, Vec::new())
+    }
+}
+
+impl AdblockConfigStore {
+    pub fn new(enabled: bool, exceptions: Vec<String>) -> Self {
+        Self {
+            inner: Arc::new(RwLock::new((enabled, exceptions))),
+        }
+    }
+
+    pub fn update(&self, enabled: bool, exceptions: Vec<String>) {
+        if let Ok(mut guard) = self.inner.write() {
+            *guard = (enabled, exceptions);
+        }
+    }
+
+    pub fn should_block(&self, request_url: &str, page_host: &str) -> bool {
+        if let Ok(guard) = self.inner.read() {
+            should_block_request(request_url, page_host, guard.0, &guard.1)
+        } else {
+            false
+        }
+    }
+}
 
 /// 내장 정적 광고 및 트래커 도메인 목록입니다.
 const BLOCKED_TRACKER_DOMAINS: &[&str] = &[

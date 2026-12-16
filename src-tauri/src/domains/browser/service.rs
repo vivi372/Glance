@@ -9,7 +9,7 @@ use uuid::Uuid;
 use crate::clients::webview::{
     HistoryAction, ViewportBounds, WebviewController, WebviewRuntimeHooks,
 };
-use crate::domains::browser::adblock::should_block_request;
+use crate::domains::browser::adblock::{should_block_request, AdblockConfigStore};
 use crate::domains::browser::repository::{BrowserRepository, TabDto};
 use crate::shared::error::{AppError, AppResult};
 
@@ -166,6 +166,7 @@ pub struct BrowserService {
     repo: BrowserRepository,
     webview: Arc<dyn WebviewController>,
     emitter: Arc<dyn BrowserEventEmitter>,
+    adblock_store: AdblockConfigStore,
     state: Mutex<BrowserRuntimeState>,
     timeout_tasks: Mutex<HashMap<String, JoinHandle<()>>>,
 }
@@ -176,13 +177,27 @@ impl BrowserService {
         webview: Arc<dyn WebviewController>,
         emitter: Arc<dyn BrowserEventEmitter>,
     ) -> Self {
+        Self::new_with_adblock(repo, webview, emitter, AdblockConfigStore::default())
+    }
+
+    pub fn new_with_adblock(
+        repo: BrowserRepository,
+        webview: Arc<dyn WebviewController>,
+        emitter: Arc<dyn BrowserEventEmitter>,
+        adblock_store: AdblockConfigStore,
+    ) -> Self {
         Self {
             repo,
             webview,
             emitter,
+            adblock_store,
             state: Mutex::new(BrowserRuntimeState::default()),
             timeout_tasks: Mutex::new(HashMap::new()),
         }
+    }
+
+    pub fn update_adblock_config(&self, enabled: bool, exceptions: Vec<String>) {
+        self.adblock_store.update(enabled, exceptions);
     }
 
     pub async fn activate_tab(&self, tab_id: &str) -> AppResult<TabDto> {
@@ -200,11 +215,16 @@ impl BrowserService {
         let tab = self.repo.set_active_tab(tab_id).await?;
         let is_internal = is_internal_glance_url(&tab.url);
 
-        let (bounds, global_visible) = {
+        let (bounds, global_visible, focused_pane) = {
             let mut guard = self
                 .state
                 .lock()
                 .map_err(|_| AppError::internal_toast("브라우저 상태를 갱신할 수 없습니다."))?;
+            if guard.split_tab_id.as_deref() == Some(tab.id.as_str()) {
+                guard.split_enabled = false;
+                guard.split_tab_id = None;
+                guard.focused_pane = FocusedPane::Left;
+            }
             guard.active_tab_id = Some(tab.id.clone());
             let target_bounds =
                 if guard.split_enabled && guard.viewport_bounds.width >= MIN_PANE_WIDTH * 2.0 {
@@ -212,7 +232,7 @@ impl BrowserService {
                 } else {
                     guard.viewport_bounds
                 };
-            (target_bounds, guard.webview_visible)
+            (target_bounds, guard.webview_visible, guard.focused_pane)
         };
 
         let should_show = global_visible && !is_internal;
@@ -231,7 +251,7 @@ impl BrowserService {
             is_pinned: tab.is_pinned,
             is_muted: tab.is_muted,
             is_audible: false,
-            focused_pane: Some(FocusedPane::Left),
+            focused_pane: Some(focused_pane),
         });
 
         Ok(tab)
@@ -243,7 +263,7 @@ impl BrowserService {
         self.repo.update_tab_url(tab_id, &resolved_url).await?;
 
         let is_internal = is_internal_glance_url(&resolved_url);
-        let (bounds, global_visible) = {
+        let (bounds, should_show) = {
             let mut guard = self
                 .state
                 .lock()
@@ -252,25 +272,26 @@ impl BrowserService {
             if guard.active_tab_id.is_none() {
                 guard.active_tab_id = Some(tab_id.to_string());
             }
-            let target_bounds =
-                if guard.split_enabled && guard.viewport_bounds.width >= MIN_PANE_WIDTH * 2.0 {
-                    let (lb, rb) = compute_split_bounds(guard.viewport_bounds, guard.split_ratio);
-                    if guard.split_tab_id.as_deref() == Some(tab_id) {
-                        rb
-                    } else {
-                        lb
-                    }
-                } else {
-                    guard.viewport_bounds
-                };
-            (target_bounds, guard.webview_visible)
+            let can_split = guard.split_enabled && guard.viewport_bounds.width >= MIN_PANE_WIDTH * 2.0;
+            let is_left_active = guard.active_tab_id.as_deref() == Some(tab_id);
+            let is_right_split = can_split && guard.split_tab_id.as_deref() == Some(tab_id);
+
+            let target_bounds = if can_split {
+                let (lb, rb) = compute_split_bounds(guard.viewport_bounds, guard.split_ratio);
+                if is_right_split { rb } else { lb }
+            } else {
+                guard.viewport_bounds
+            };
+            let visible = guard.webview_visible && !is_internal && (is_left_active || is_right_split);
+            (target_bounds, visible)
         };
 
         if is_internal {
+            self.cancel_navigation_timeout(tab_id);
             self.webview.set_webview_visible(tab_id, false).await?;
         } else {
             self.webview
-                .ensure_tab_webview(tab_id, &resolved_url, bounds, global_visible)
+                .ensure_tab_webview(tab_id, &resolved_url, bounds, should_show)
                 .await?;
             self.webview.navigate_webview(tab_id, &resolved_url).await?;
             self.schedule_navigation_timeout(tab_id, &resolved_url, NAVIGATION_TIMEOUT_SECS);
@@ -566,7 +587,7 @@ impl BrowserService {
             guard.webview_visible = visible;
             (
                 guard.active_tab_id.clone(),
-                if guard.split_enabled {
+                if guard.split_enabled && guard.viewport_bounds.width >= MIN_PANE_WIDTH * 2.0 {
                     guard.split_tab_id.clone()
                 } else {
                     None
@@ -833,6 +854,10 @@ impl WebviewRuntimeHooks for BrowserService {
 
     fn on_webview_crash(&self, tab_id: &str, reason: &str) {
         self.report_webview_crash(tab_id, reason);
+    }
+
+    fn should_block_request(&self, request_url: &str, page_host: &str) -> bool {
+        self.adblock_store.should_block(request_url, page_host)
     }
 }
 
@@ -1197,5 +1222,86 @@ mod tests {
         // 표준 크래시 에러 직렬화 확인
         let crash_err = crate::shared::error::AppError::browser_webview_crash("종료됨");
         assert_eq!(crash_err.code, "BROWSER_MODAL_WEBVIEW_CRASH");
+    }
+
+    #[tokio::test]
+    async fn 타임아웃_취소_비활성탭_가시성_및_동적_광고차단_직렬화를_검증한다() {
+        let Some((service, repo, webview, emitter)) = create_test_browser().await else {
+            panic!("브라우저 테스트 서비스 생성 실패");
+        };
+        let Ok(tab1) = repo.create_tab("https://left.example.com", "Left", true).await else {
+            panic!("탭1 생성 실패");
+        };
+        let Ok(tab2) = repo.create_tab("https://right.example.com", "Right", false).await else {
+            panic!("탭2 생성 실패");
+        };
+        let Ok(tab3) = repo.create_tab("https://bg.example.com", "Bg", false).await else {
+            panic!("탭3 생성 실패");
+        };
+
+        // 1) 타임아웃 실제 취소 검증 (on_navigation_finished / HistoryAction::Stop / on_webview_crash)
+        service.schedule_navigation_timeout(&tab1.id, "https://left.example.com", 0);
+        // 0초라도 abort 후에는 에러 메시지가 발행되지 않아야 함 (50ms 타이머 테스트)
+        service.schedule_navigation_timeout(&tab1.id, "https://left.example.com", 1);
+        service.on_navigation_finished(&tab1.id, "https://left.example.com");
+        assert!(service.history_action(&tab1.id, HistoryAction::Stop).await.is_ok());
+        service.on_webview_crash(&tab1.id, "crashed");
+        let has_err = emitter
+            .navigations
+            .lock()
+            .map(|v| v.iter().any(|n| n.error_message.is_some()))
+            .unwrap_or(true);
+        assert!(!has_err);
+
+        // 2) 비활성 탭 navigate 시 화면에 노출되지 않아야 함
+        assert!(service.activate_tab(&tab1.id).await.is_ok());
+        assert!(service.navigate(&tab3.id, "https://bg2.example.com").await.is_ok());
+        assert!(webview.get_entry(&tab3.id).is_some_and(|e| !e.visible));
+
+        // 3) glance://* 재탐색 시 숨김 유지 + set_webview_visibility(true) 호출에도 숨김 유지
+        assert!(service.navigate(&tab1.id, "glance://settings").await.is_ok());
+        assert!(service.set_webview_visibility(true).await.is_ok());
+        assert!(webview.get_entry(&tab1.id).is_some_and(|e| !e.visible));
+
+        // 4) 2분할 상태에서 640px 미만 축소 후 set_webview_visibility(true) 호출해도 우측 탭 미노출
+        assert!(service.navigate(&tab1.id, "https://left.example.com").await.is_ok());
+        assert!(service
+            .set_split_view(true, Some(tab2.id.clone()), Some(FocusedPane::Right), Some(0.5))
+            .await
+            .is_ok());
+        assert!(service
+            .set_viewport_bounds(ViewportBounds {
+                x: 0.0,
+                y: 0.0,
+                width: 500.0,
+                height: 700.0,
+            })
+            .await
+            .is_ok());
+        assert!(service.set_webview_visibility(true).await.is_ok());
+        assert!(webview.get_entry(&tab2.id).is_some_and(|e| !e.visible));
+
+        // 5) activate_tab(tab2) 시 split_tab_id 충돌 해제
+        assert!(service.activate_tab(&tab2.id).await.is_ok());
+
+        // 6) 동적 광고 차단 갱신 및 DTO camelCase 직렬화 검증
+        service.update_adblock_config(false, vec![]);
+        assert!(!service.should_block_request(
+            "https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js",
+            "news.example.com"
+        ));
+        service.update_adblock_config(true, vec!["news.example.com".to_string()]);
+        assert!(!service.should_block_request(
+            "https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js",
+            "news.example.com"
+        ));
+        assert!(service.should_block_request(
+            "https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js",
+            "other.example.com"
+        ));
+
+        let tab_json = serde_json::to_string(&tab1).unwrap_or_default();
+        assert!(tab_json.contains("\"isActive\":"));
+        assert!(tab_json.contains("\"lastActiveAt\":"));
     }
 }

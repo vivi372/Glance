@@ -12,8 +12,9 @@ use crate::clients::filesystem::PathGuard;
 use crate::clients::keyring::HybridKeyringClient;
 use crate::clients::llm::HttpLlmClient;
 use crate::clients::os::{OsTheme, WindowsOsClient};
-use crate::clients::webview::{AdblockConfigStore, TauriWebviewController, WebviewRuntimeHooks};
+use crate::clients::webview::{TauriWebviewController, WebviewRuntimeHooks};
 use crate::domains::ai_agent::service::AiAgentService;
+use crate::domains::browser::adblock::AdblockConfigStore;
 use crate::domains::browser::repository::BrowserRepository;
 use crate::domains::browser::service::{
     BrowserEventEmitter, BrowserService, ContextMenuActionEvent, NavigationUpdatedEvent,
@@ -33,7 +34,6 @@ pub struct AppState {
     pub security: Arc<SecurityService>,
     pub browser: Arc<BrowserService>,
     pub ai_agent: Arc<AiAgentService>,
-    pub adblock_store: AdblockConfigStore,
     pub path_guard: PathGuard,
 }
 
@@ -98,38 +98,42 @@ pub fn run() {
                     .map_err(|e| Box::new(e) as Box<dyn std::error::Error>)?,
             );
 
-            let settings_service = Arc::new(SettingsService::new(
-                SettingsRepository::new(pool.clone()),
-                keyring_client,
-                os_client,
-                llm_client,
-            ));
-            let security_service =
-                Arc::new(SecurityService::new(SecurityRepository::new(pool.clone())));
-
-            let browser_repo = BrowserRepository::new(pool);
+            let browser_repo = BrowserRepository::new(pool.clone());
             let (adblock_enabled, adblock_exceptions) =
                 tauri::async_runtime::block_on(browser_repo.get_adblock_config())
                     .unwrap_or((true, Vec::new()));
             let adblock_store = AdblockConfigStore::new(adblock_enabled, adblock_exceptions);
 
-            let webview_controller = Arc::new(TauriWebviewController::new(
-                app.handle().clone(),
-                adblock_store.clone(),
-            ));
+            let webview_controller = Arc::new(TauriWebviewController::new(app.handle().clone()));
             let browser_emitter = Arc::new(TauriBrowserEmitter {
                 app_handle: app.handle().clone(),
             });
-            let browser_service = Arc::new(BrowserService::new(
+            let browser_service = Arc::new(BrowserService::new_with_adblock(
                 browser_repo,
                 Arc::clone(&webview_controller) as Arc<dyn crate::clients::webview::WebviewController>,
                 browser_emitter,
+                adblock_store.clone(),
             ));
             webview_controller
                 .set_hooks(Arc::clone(&browser_service) as Arc<dyn WebviewRuntimeHooks>);
             let ai_agent_service = Arc::new(AiAgentService::new(
                 webview_controller as Arc<dyn crate::clients::webview::WebviewController>,
             ));
+
+            let browser_for_hook = Arc::clone(&browser_service);
+            let settings_service = Arc::new(
+                SettingsService::new(
+                    SettingsRepository::new(pool.clone()),
+                    keyring_client,
+                    os_client,
+                    llm_client,
+                )
+                .with_adblock_hook(Arc::new(move |enabled, exceptions| {
+                    browser_for_hook.update_adblock_config(enabled, exceptions);
+                })),
+            );
+            let security_service =
+                Arc::new(SecurityService::new(SecurityRepository::new(pool)));
 
             if let Err(keychain_err) =
                 tauri::async_runtime::block_on(settings_service.check_keyring_availability())
@@ -145,7 +149,6 @@ pub fn run() {
                 security: security_service,
                 browser: browser_service,
                 ai_agent: ai_agent_service,
-                adblock_store,
                 path_guard,
             });
 

@@ -93,15 +93,10 @@ pub async fn settings_update(
         Ok(SettingsUpdateResult {
             settings,
             resolved_theme,
-        }) => {
-            state
-                .adblock_store
-                .update(settings.adblock_enabled, settings.adblock_exceptions.clone());
-            Ok(SettingsUpdateResponse {
-                settings,
-                resolved_theme,
-            })
-        }
+        }) => Ok(SettingsUpdateResponse {
+            settings,
+            resolved_theme,
+        }),
         Err(err) => {
             log_cmd_err(&trace_id, "settings_update", &err);
             Err(err)

@@ -9,6 +9,9 @@
   }
   window.__GLANCE_CONTEXT_MENU_INSTALLED__ = true;
 
+  // 백엔드가 초기화 스크립트 주입 시 치환하는 웹뷰 전용 비밀 토큰(외부 스크립트 접근 불가)
+  const CTX_TOKEN = '__GLANCE_CTX_TOKEN__';
+
   const MENU_ITEMS = [
     { action: 'new_tab', label: '새 탭으로 열기', requiresLink: true },
     { action: 'preview', label: '미니 프리뷰로 열기', requiresLink: true },
@@ -37,8 +40,8 @@
       navigator.clipboard.writeText(linkUrl).catch(() => {});
     }
 
-    // 외부 웹뷰에 Tauri IPC 권한을 노출하지 않고 전용 스킴을 백엔드 on_navigation에서 인터셉트합니다.
-    const params = new URLSearchParams({ action });
+    // 외부 웹뷰에 Tauri IPC 권한을 노출하지 않고 전용 스킴 + 비밀 토큰을 백엔드 on_navigation에서 검증합니다.
+    const params = new URLSearchParams({ token: CTX_TOKEN, action });
     if (linkUrl) params.set('linkUrl', linkUrl);
     if (imageUrl) params.set('imageUrl', imageUrl);
     window.location.href = `glance-cmd://context-menu?${params.toString()}`;
@@ -47,6 +50,9 @@
   window.addEventListener(
     'contextmenu',
     (event) => {
+      if (!event.isTrusted) {
+        return;
+      }
       event.preventDefault();
       removeMenu();
 
