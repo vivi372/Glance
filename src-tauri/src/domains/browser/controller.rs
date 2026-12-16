@@ -395,6 +395,15 @@ pub async fn browser_dispatch_context_menu_action(
     }
 }
 
+fn parse_positive_limit(limit: i64) -> AppResult<usize> {
+    if limit <= 0 {
+        return Err(AppError::browser_validation_failed(
+            "조회 개수는 1 이상이어야 합니다.",
+        ));
+    }
+    Ok(limit as usize)
+}
+
 #[tauri::command]
 pub async fn browser_get_tabs(state: State<'_, AppState>) -> AppResult<GetTabsResponse> {
     let trace_id = Uuid::new_v4().to_string();
@@ -749,14 +758,16 @@ pub async fn browser_list_bookmarks(
 ) -> AppResult<CursorListResponse<BookmarkDto>> {
     let trace_id = Uuid::new_v4().to_string();
     log_info(&trace_id, "browser::controller", "browser_list_bookmarks 호출");
-    if limit <= 0 {
-        let err = AppError::browser_validation_failed("조회 개수는 1 이상이어야 합니다.");
-        log_cmd_err(&trace_id, "browser_list_bookmarks", &err);
-        return Err(err);
-    }
+    let parsed_limit = match parse_positive_limit(limit) {
+        Ok(v) => v,
+        Err(err) => {
+            log_cmd_err(&trace_id, "browser_list_bookmarks", &err);
+            return Err(err);
+        }
+    };
     match state
         .browser
-        .list_bookmarks(cursor.as_deref(), limit as usize)
+        .list_bookmarks(cursor.as_deref(), parsed_limit)
         .await
     {
         Ok(page) => Ok(CursorListResponse {
@@ -800,14 +811,16 @@ pub async fn browser_list_history(
 ) -> AppResult<CursorListResponse<HistoryDto>> {
     let trace_id = Uuid::new_v4().to_string();
     log_info(&trace_id, "browser::controller", "browser_list_history 호출");
-    if limit <= 0 {
-        let err = AppError::browser_validation_failed("조회 개수는 1 이상이어야 합니다.");
-        log_cmd_err(&trace_id, "browser_list_history", &err);
-        return Err(err);
-    }
+    let parsed_limit = match parse_positive_limit(limit) {
+        Ok(v) => v,
+        Err(err) => {
+            log_cmd_err(&trace_id, "browser_list_history", &err);
+            return Err(err);
+        }
+    };
     match state
         .browser
-        .list_history(query.as_deref(), cursor.as_deref(), limit as usize)
+        .list_history(query.as_deref(), cursor.as_deref(), parsed_limit)
         .await
     {
         Ok(page) => Ok(CursorListResponse {
@@ -846,14 +859,16 @@ pub async fn browser_list_downloads(
 ) -> AppResult<CursorListResponse<DownloadDto>> {
     let trace_id = Uuid::new_v4().to_string();
     log_info(&trace_id, "browser::controller", "browser_list_downloads 호출");
-    if limit <= 0 {
-        let err = AppError::browser_validation_failed("조회 개수는 1 이상이어야 합니다.");
-        log_cmd_err(&trace_id, "browser_list_downloads", &err);
-        return Err(err);
-    }
+    let parsed_limit = match parse_positive_limit(limit) {
+        Ok(v) => v,
+        Err(err) => {
+            log_cmd_err(&trace_id, "browser_list_downloads", &err);
+            return Err(err);
+        }
+    };
     match state
         .browser
-        .list_downloads(cursor.as_deref(), limit as usize)
+        .list_downloads(cursor.as_deref(), parsed_limit)
         .await
     {
         Ok(page) => Ok(CursorListResponse {
@@ -933,5 +948,23 @@ pub async fn browser_clear_download_history(
             log_cmd_err(&trace_id, "browser_clear_download_history", &err);
             Err(err)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_positive_limit;
+
+    #[test]
+    fn 음수_및_0_limit_입력시_표준_에러를_반환한다() {
+        assert_eq!(parse_positive_limit(10), Ok(10));
+        assert_eq!(
+            parse_positive_limit(0).err().map(|e| e.code),
+            Some("BROWSER_TOAST_VALIDATION_FAILED".to_string())
+        );
+        assert_eq!(
+            parse_positive_limit(-5).err().map(|e| e.code),
+            Some("BROWSER_TOAST_VALIDATION_FAILED".to_string())
+        );
     }
 }

@@ -463,6 +463,26 @@ impl WebviewController for TauriWebviewController {
         if !clear_cookies && !clear_cache {
             return Ok(());
         }
+        if clear_cookies && !clear_cache {
+            let clear_cookie_js = r#"(() => {
+  document.cookie.split(';').forEach(c => {
+    const name = c.split('=')[0].trim();
+    if (name) document.cookie = name + '=;expires=Thu, 01 Jan 1970 00:00:00 GMT;path=/';
+  });
+})();"#;
+            let tab_ids: Vec<String> = self
+                .tab_hosts
+                .read()
+                .map(|m| m.keys().cloned().collect())
+                .unwrap_or_default();
+            for id in tab_ids {
+                if let Some(wv) = self.child_webview(&id) {
+                    let _ = wv.eval(clear_cookie_js);
+                }
+            }
+            return Ok(());
+        }
+
         if let Some(main_webview) = self.app_handle.get_webview("main") {
             let _ = main_webview.clear_all_browsing_data();
         }
@@ -509,6 +529,10 @@ fn build_boost_injection_script(boosts: &Arc<RwLock<Vec<BoostScriptEntry>>>) -> 
         r#"(() => {{
   const boosts = {json};
   const applyBoosts = () => {{
+    document.querySelectorAll('style[data-glance-boost="1"]').forEach(el => el.remove());
+    if (!window.__GLANCE_APPLIED_BOOSTS__) {{
+      window.__GLANCE_APPLIED_BOOSTS__ = new Set();
+    }}
     const host = (window.location.hostname || '').toLowerCase();
     for (const b of boosts) {{
       const p = (b.domainPattern || '').toLowerCase().trim();
@@ -519,11 +543,16 @@ fn build_boost_injection_script(boosts: &Arc<RwLock<Vec<BoostScriptEntry>>>) -> 
       if (!matched) continue;
       if (b.customCss) {{
         const style = document.createElement('style');
+        style.setAttribute('data-glance-boost', '1');
         style.textContent = b.customCss;
         (document.head || document.documentElement)?.appendChild(style);
       }}
       if (b.customJs) {{
-        try {{ new Function(b.customJs)(); }} catch (_) {{}}
+        const jsKey = p + ':' + b.customJs;
+        if (!window.__GLANCE_APPLIED_BOOSTS__.has(jsKey)) {{
+          window.__GLANCE_APPLIED_BOOSTS__.add(jsKey);
+          try {{ new Function(b.customJs)(); }} catch (_) {{}}
+        }}
       }}
     }}
   }};

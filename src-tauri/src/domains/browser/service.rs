@@ -1096,6 +1096,7 @@ impl BrowserService {
         let boosts = self.repo.list_boosts().await?;
         let entries: Vec<BoostScriptEntry> = boosts
             .into_iter()
+            .filter(|b| b.is_enabled)
             .map(|b| BoostScriptEntry {
                 domain_pattern: b.domain_pattern,
                 custom_css: b.custom_css,
@@ -2322,5 +2323,111 @@ mod tests {
             .map(|v| v.clone())
             .unwrap_or_default();
         assert_eq!(calls, vec![(true, false), (false, true)]);
+    }
+
+    #[tokio::test]
+    async fn 유닛3_세부_경계값_업서트갱신_파일보존_세션동기화_음소거재적용을_검증한다() {
+        let temp_dir =
+            std::env::temp_dir().join(format!("glance-unit3-edge-{}", uuid::Uuid::new_v4()));
+        let _ = std::fs::create_dir_all(&temp_dir);
+
+        let Ok(pool) = init_in_memory_pool().await else {
+            panic!("DB 생성 실패");
+        };
+        let repo = BrowserRepository::new(pool.clone());
+        let webview = Arc::new(MockWebviewController::default());
+        let emitter = Arc::new(MockBrowserEventEmitter::default());
+        let dl_client = Arc::new(crate::clients::download::MockDownloadClient::new(
+            temp_dir.clone(),
+        ));
+        let service = BrowserService::new_with_deps(
+            BrowserRepository::new(pool),
+            Arc::clone(&webview) as Arc<dyn crate::clients::webview::WebviewController>,
+            Arc::clone(&emitter) as Arc<dyn super::BrowserEventEmitter>,
+            dl_client,
+            Arc::new(crate::domains::context::service::ContextReaderService::new()),
+            crate::domains::browser::adblock::AdblockConfigStore::default(),
+        );
+
+        // 1) restore_session_on_startup 직후 splitState.activeTabId 복원 + 음소거 절전 탭 activate_tab 재적용
+        let Ok(tab_a) = repo
+            .create_tab_with_meta("https://a.example.com", "A", None, false, false, true)
+            .await
+        else {
+            panic!("탭 A 생성 실패");
+        };
+        let Ok(tab_b) = repo
+            .create_tab_with_meta("https://b.example.com", "B", None, false, true, false)
+            .await
+        else {
+            panic!("탭 B 생성 실패");
+        };
+        assert!(service.restore_session_on_startup().await.is_ok());
+        let Ok((tabs_after_boot, _, split_after_boot)) = service.get_tabs().await else {
+            panic!("부팅 후 탭 조회 실패");
+        };
+        assert_eq!(split_after_boot.active_tab_id.as_deref(), Some(tab_a.id.as_str()));
+        assert!(tabs_after_boot.iter().any(|t| t.id == tab_b.id && t.is_sleeping));
+
+        assert!(service.activate_tab(&tab_b.id).await.is_ok());
+        assert!(webview.get_entry(&tab_b.id).is_some_and(|e| e.muted));
+
+        // 2) 동일 domainPattern upsert_boost 재호출 시 UNIQUE 충돌 없이 갱신
+        assert!(service
+            .upsert_boost("same.example.com", "body{color:red;}", "", true)
+            .await
+            .is_ok());
+        let Ok(updated_boost) = service
+            .upsert_boost("same.example.com", "body{color:blue;}", "", true)
+            .await
+        else {
+            panic!("동일 도메인 Boost 갱신 실패");
+        };
+        assert_eq!(updated_boost.custom_css, "body{color:blue;}");
+        assert_eq!(service.list_boosts().await.map(|v| v.len()), Ok(1));
+
+        // 3) 자동완성 빈 문자열 및 limit 0 / 대용량 경계
+        assert_eq!(service.get_autocomplete("", Some(0)).await, Ok((None, Vec::new())));
+        let Ok((_, items_capped)) = service.get_autocomplete("example.com", Some(0)).await else {
+            panic!("limit 0 자동완성 실패");
+        };
+        assert!(items_capped.len() <= 1);
+        let Ok((_, items_large)) = service.get_autocomplete("example.com", Some(500)).await else {
+            panic!("대용량 limit 자동완성 실패");
+        };
+        assert!(items_large.len() <= 20);
+
+        // 4) clear_download_history 시 DB 레코드만 삭제되고 실제 OS 파일은 잔존함 검증
+        let real_file = temp_dir.join("keep-me.txt");
+        assert!(std::fs::write(&real_file, b"hello").is_ok());
+        let Ok(dl_rec) = repo
+            .create_download(
+                Some(&tab_a.id),
+                "https://example.com/keep-me.txt",
+                "keep-me.txt",
+                &real_file.to_string_lossy(),
+            )
+            .await
+        else {
+            panic!("다운로드 레코드 생성 실패");
+        };
+        assert_eq!(service.clear_download_history(Some(&dl_rec.id)).await, Ok(true));
+        assert!(repo.get_download(&dl_rec.id).await.is_ok_and(|o| o.is_none()));
+        assert!(real_file.exists());
+
+        // 5) clear_browsing_data(false, false, true) 시 webview 캐시/쿠키 미호출 + DB 방문 기록만 삭제
+        assert!(repo.record_history_visit("https://hist.example.com", "Hist").await.is_ok());
+        assert_eq!(service.clear_browsing_data(false, false, true).await, Ok(true));
+        assert!(webview
+            .cleared_browsing_data_calls
+            .lock()
+            .map(|v| v.is_empty())
+            .unwrap_or(false));
+        assert!(service
+            .list_history(None, None, 10)
+            .await
+            .is_ok_and(|p| p.items.is_empty()));
+
+        let _ = std::fs::remove_dir_all(&temp_dir);
     }
 }
