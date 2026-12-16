@@ -73,6 +73,38 @@ impl AppError {
     pub fn ai_validation_failed(reason: impl Into<String>) -> Self {
         Self::new("AI_TOAST_VALIDATION_FAILED", reason)
     }
+
+    pub fn security_blocked_domain(reason: impl Into<String>) -> Self {
+        Self::new("SECURITY_TOAST_BLOCKED_DOMAIN", reason)
+    }
+
+    pub fn ai_inline_unauthorized() -> Self {
+        Self::new(
+            "AI_INLINE_UNAUTHORIZED",
+            "인증 정보가 올바르지 않습니다. 설정에서 키를 확인해 주세요.",
+        )
+    }
+
+    pub fn ai_inline_rate_limited() -> Self {
+        Self::new(
+            "AI_INLINE_RATE_LIMITED",
+            "요청 한도에 도달했습니다. 잠시 후 다시 시도해 주세요.",
+        )
+    }
+
+    pub fn ai_inline_timeout() -> Self {
+        Self::new(
+            "AI_INLINE_TIMEOUT",
+            "응답 시간이 초과되었습니다. 다시 시도해 주세요.",
+        )
+    }
+
+    pub fn ai_inline_context_exceeded() -> Self {
+        Self::new(
+            "AI_INLINE_CONTEXT_EXCEEDED",
+            "페이지 내용이 너무 길어 처리할 수 없습니다. 새 대화를 시작해 주세요.",
+        )
+    }
 }
 
 impl fmt::Display for AppError {

@@ -102,6 +102,22 @@ pub struct DownloadUpdatedEvent {
     pub download: DownloadDto,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SelectionAskedEvent {
+    pub tab_id: String,
+    pub selected_text: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RegionCapturedEvent {
+    pub tab_id: String,
+    pub crop_image_base64: String,
+    pub width: u32,
+    pub height: u32,
+}
+
 pub trait BrowserEventEmitter: Send + Sync {
     fn emit_navigation_updated(&self, payload: NavigationUpdatedEvent);
     fn emit_tab_state_changed(&self, payload: TabStateChangedEvent);
@@ -109,6 +125,8 @@ pub trait BrowserEventEmitter: Send + Sync {
     fn emit_context_menu_action(&self, payload: ContextMenuActionEvent);
     fn emit_find_result(&self, payload: FindResultEvent);
     fn emit_download_updated(&self, payload: DownloadUpdatedEvent);
+    fn emit_selection_asked(&self, payload: SelectionAskedEvent);
+    fn emit_region_captured(&self, payload: RegionCapturedEvent);
 }
 
 #[derive(Default)]
@@ -119,6 +137,8 @@ pub struct MockBrowserEventEmitter {
     pub context_actions: Mutex<Vec<ContextMenuActionEvent>>,
     pub find_results: Mutex<Vec<FindResultEvent>>,
     pub download_updates: Mutex<Vec<DownloadUpdatedEvent>>,
+    pub selection_asked: Mutex<Vec<SelectionAskedEvent>>,
+    pub region_captured: Mutex<Vec<RegionCapturedEvent>>,
 }
 
 impl BrowserEventEmitter for MockBrowserEventEmitter {
@@ -154,6 +174,18 @@ impl BrowserEventEmitter for MockBrowserEventEmitter {
 
     fn emit_download_updated(&self, payload: DownloadUpdatedEvent) {
         if let Ok(mut guard) = self.download_updates.lock() {
+            guard.push(payload);
+        }
+    }
+
+    fn emit_selection_asked(&self, payload: SelectionAskedEvent) {
+        if let Ok(mut guard) = self.selection_asked.lock() {
+            guard.push(payload);
+        }
+    }
+
+    fn emit_region_captured(&self, payload: RegionCapturedEvent) {
+        if let Ok(mut guard) = self.region_captured.lock() {
             guard.push(payload);
         }
     }
@@ -1554,6 +1586,22 @@ impl WebviewRuntimeHooks for BrowserService {
 
     fn should_block_request(&self, request_url: &str, page_host: &str) -> bool {
         self.adblock_store.should_block(request_url, page_host)
+    }
+
+    fn on_selection_asked(&self, tab_id: &str, selected_text: &str) {
+        self.emitter.emit_selection_asked(SelectionAskedEvent {
+            tab_id: tab_id.to_string(),
+            selected_text: selected_text.to_string(),
+        });
+    }
+
+    fn on_region_captured(&self, tab_id: &str, crop_base64: &str, width: u32, height: u32) {
+        self.emitter.emit_region_captured(RegionCapturedEvent {
+            tab_id: tab_id.to_string(),
+            crop_image_base64: crop_base64.to_string(),
+            width,
+            height,
+        });
     }
 }
 

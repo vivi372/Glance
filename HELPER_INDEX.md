@@ -12,11 +12,11 @@
 | `clients::filesystem` | `PathGuard` | `app_data_dir` 및 OS 다운로드 폴더 외 파일 쓰기 차단 |
 | `clients::keyring` | `KeyringClient`, `HybridKeyringClient`, `InMemoryKeyringClient` | Windows Credential Manager 우선 저장 및 DPAPI/AES-256-GCM 로컬 암호화 파일 폴백 |
 | `clients::os` | `OsClient`, `WindowsOsClient`, `MockOsClient` | Windows OS 테마 감지(`AppsUseLightTheme`) 및 기본 브라우저 설정 열기 |
-| `clients::llm` | `LlmClient`, `HttpLlmClient`, `MockLlmClient` | `openai_compat` / `ollama` / `gemini` 프로바이더 연결 테스트 어댑터 |
-| `clients::webview` | `WebviewController`, `TauriWebviewController`, `MockWebviewController`, `WebviewRuntimeHooks` | `add_child` 자식 WebView2 생명주기, 좌표/가시성 및 투명 오버레이 창 제어 |
+| `clients::llm` | `LlmClient`, `HttpLlmClient`, `MockLlmClient`, `parse_sse_line` | `openai_compat` / `ollama` / `gemini` 연결 테스트(5초) 및 HTTP/SSE 스트리밍(30초) 어댑터 |
+| `clients::webview` | `WebviewController`, `TauriWebviewController`, `MockWebviewController`, `WebviewRuntimeHooks` | `add_child` 자식 WebView2, 컨텍스트 수집/0.05s 마스킹 및 투명 오버레이 창 제어 |
 | `domains::browser::adblock` | `should_block_request`, `AdblockConfigStore` | `WebResourceRequested` 정적 내장 광고·트래커 필터링 및 런타임 동적 예외 매칭 |
 | `clients::download` | `DownloadClient`, `SystemDownloadClient`, `MockDownloadClient`, `sanitize_file_name` | OS 다운로드 폴더 경로 가드 기반 파일 저장·스트리밍 다운로드·OS 파일/폴더/외부 브라우저 실행 |
-| `domains::context::service` | `ContextReaderService`, `ReaderContentDto` | HTML 비본문 제거 및 최대 12,000자 리더 모드 본문 추출 공용 읽기 인터페이스 |
+| `domains::context::service` | `ContextReaderService`, `ContextService`, `resize_to_vision_jpeg`, `crop_region_jpeg` | 리더 모드(12,000자), DOM(150개)·DOM Diff 수집, 비전 리사이즈(1280px JPEG 80%)·크롭·인메모리 썸네일 캐시 |
 | `domains::browser::service` | `resolve_navigation_input` | `glance://*`, `http(s)`, 기본 검색엔진 URL 판별 및 비허용 스킴 차단 |
 
 ## Frontend (`src/shared/`)

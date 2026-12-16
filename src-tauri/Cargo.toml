@@ -24,6 +24,7 @@ thiserror = "2"
 async-trait = "0.1"
 regex = "1"
 url = "2"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 aes-gcm = "0.10"
 rand = "0.8"
 sha2 = "0.10"

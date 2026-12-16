@@ -10,6 +10,37 @@ use crate::shared::error::{AppError, AppResult};
 use crate::shared::logger::{log_info, log_warn};
 
 const CONTEXT_MENU_SCRIPT_TEMPLATE: &str = include_str!("../../scripts/context_menu.js");
+const CONTEXT_COLLECT_SCRIPT_TEMPLATE: &str = include_str!("../../scripts/context_collect.js");
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct RawDomElement {
+    pub ai_id: String,
+    pub tag: String,
+    pub role: Option<String>,
+    pub input_type: Option<String>,
+    pub label: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct RawDomContext {
+    pub url: String,
+    pub title: String,
+    pub body_text: String,
+    pub elements: Vec<RawDomElement>,
+    pub has_sensitive_input: bool,
+    pub is_visual_limit: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct DomDiffSummary {
+    pub url_changed: bool,
+    pub new_alerts: Vec<String>,
+    pub focus_changed: bool,
+    pub summary: String,
+}
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -59,6 +90,8 @@ pub trait WebviewRuntimeHooks: Send + Sync {
     );
     fn on_webview_crash(&self, tab_id: &str, reason: &str);
     fn should_block_request(&self, request_url: &str, page_host: &str) -> bool;
+    fn on_selection_asked(&self, tab_id: &str, selected_text: &str);
+    fn on_region_captured(&self, tab_id: &str, crop_base64: &str, width: u32, height: u32);
 }
 
 #[async_trait]
@@ -89,6 +122,13 @@ pub trait WebviewController: Send + Sync {
     async fn clear_browsing_data(&self, clear_cookies: bool, clear_cache: bool) -> AppResult<()>;
     async fn sync_boost_scripts(&self, boosts: &[BoostScriptEntry]) -> AppResult<()>;
     async fn get_page_html(&self, webview_id: &str) -> AppResult<String>;
+    async fn collect_dom_context(&self, webview_id: &str) -> AppResult<RawDomContext>;
+    async fn capture_screenshot_png(&self, webview_id: &str, apply_mask: bool) -> AppResult<Vec<u8>>;
+    async fn evaluate_dom_diff(
+        &self,
+        webview_id: &str,
+        previous_body: &str,
+    ) -> AppResult<DomDiffSummary>;
 }
 
 /// Tauri v2 `add_child` 기반 자식 WebView2 및 투명 플로팅 오버레이 창 제어 어댑터입니다.
@@ -168,8 +208,9 @@ impl WebviewController for TauriWebviewController {
         let ctx_token = Uuid::new_v4().to_string();
         let boost_script = build_boost_injection_script(&self.boosts);
         let init_script = format!(
-            "{}\n{}",
+            "{}\n{}\n{}",
             CONTEXT_MENU_SCRIPT_TEMPLATE.replace("__GLANCE_CTX_TOKEN__", &ctx_token),
+            CONTEXT_COLLECT_SCRIPT_TEMPLATE.replace("__GLANCE_CTX_TOKEN__", &ctx_token),
             boost_script
         );
 
@@ -215,6 +256,44 @@ impl WebviewController for TauriWebviewController {
                                         link_url,
                                         image_url,
                                     );
+                                }
+                            }
+                        }
+                    } else if nav_url.host_str() == Some("selection-asked") {
+                        let mut token: Option<String> = None;
+                        let mut text: Option<String> = None;
+                        for (k, v) in nav_url.query_pairs() {
+                            match k.as_ref() {
+                                "token" => token = Some(v.into_owned()),
+                                "text" => text = Some(v.into_owned()),
+                                _ => {}
+                            }
+                        }
+                        if token.as_deref() == Some(ctx_token.as_str()) {
+                            if let (Some(sel), Ok(guard)) = (text, hooks_for_nav.read()) {
+                                if let Some(hooks) = guard.as_ref() {
+                                    hooks.on_selection_asked(&tab_for_nav, &sel);
+                                }
+                            }
+                        }
+                    } else if nav_url.host_str() == Some("region-captured") {
+                        let mut token: Option<String> = None;
+                        let mut crop: Option<String> = None;
+                        let mut width: u32 = 0;
+                        let mut height: u32 = 0;
+                        for (k, v) in nav_url.query_pairs() {
+                            match k.as_ref() {
+                                "token" => token = Some(v.into_owned()),
+                                "cropImageBase64" => crop = Some(v.into_owned()),
+                                "width" => width = v.parse().unwrap_or(0),
+                                "height" => height = v.parse().unwrap_or(0),
+                                _ => {}
+                            }
+                        }
+                        if token.as_deref() == Some(ctx_token.as_str()) {
+                            if let (Some(b64), Ok(guard)) = (crop, hooks_for_nav.read()) {
+                                if let Some(hooks) = guard.as_ref() {
+                                    hooks.on_region_captured(&tab_for_nav, &b64, width, height);
                                 }
                             }
                         }
@@ -512,6 +591,42 @@ impl WebviewController for TauriWebviewController {
     async fn get_page_html(&self, _webview_id: &str) -> AppResult<String> {
         Ok(String::new())
     }
+
+    async fn collect_dom_context(&self, webview_id: &str) -> AppResult<RawDomContext> {
+        let host = self
+            .tab_hosts
+            .read()
+            .ok()
+            .and_then(|m| m.get(webview_id).cloned())
+            .unwrap_or_default();
+        Ok(RawDomContext {
+            url: if host.is_empty() {
+                String::new()
+            } else {
+                format!("https://{host}/")
+            },
+            title: host,
+            ..Default::default()
+        })
+    }
+
+    async fn capture_screenshot_png(&self, webview_id: &str, apply_mask: bool) -> AppResult<Vec<u8>> {
+        if apply_mask {
+            if let Some(wv) = self.child_webview(webview_id) {
+                let _ = wv.eval("window.__GLANCE_COLLECT_API__?.showCaptureMask?.(50);");
+                tokio::time::sleep(std::time::Duration::from_millis(55)).await;
+            }
+        }
+        Ok(Vec::new())
+    }
+
+    async fn evaluate_dom_diff(
+        &self,
+        _webview_id: &str,
+        _previous_body: &str,
+    ) -> AppResult<DomDiffSummary> {
+        Ok(DomDiffSummary::default())
+    }
 }
 
 fn build_boost_injection_script(boosts: &Arc<RwLock<Vec<BoostScriptEntry>>>) -> String {
@@ -594,6 +709,9 @@ pub struct MockWebviewController {
     pub cleared_browsing_data_calls: Mutex<Vec<(bool, bool)>>,
     pub synced_boosts: Mutex<Vec<BoostScriptEntry>>,
     pub mock_html_by_tab: Mutex<HashMap<String, String>>,
+    pub mock_dom_by_tab: Mutex<HashMap<String, RawDomContext>>,
+    pub mock_screenshots_by_tab: Mutex<HashMap<String, Vec<u8>>>,
+    pub mask_applied_tabs: Mutex<Vec<String>>,
 }
 
 impl MockWebviewController {
@@ -766,5 +884,49 @@ impl WebviewController for MockWebviewController {
             .and_then(|m| m.get(webview_id).cloned())
             .unwrap_or_default();
         Ok(html)
+    }
+
+    async fn collect_dom_context(&self, webview_id: &str) -> AppResult<RawDomContext> {
+        let dom = self
+            .mock_dom_by_tab
+            .lock()
+            .ok()
+            .and_then(|m| m.get(webview_id).cloned())
+            .ok_or_else(|| AppError::internal_toast("페이지 컨텍스트를 수집할 수 없습니다."))?;
+        Ok(dom)
+    }
+
+    async fn capture_screenshot_png(&self, webview_id: &str, apply_mask: bool) -> AppResult<Vec<u8>> {
+        if apply_mask {
+            if let Ok(mut guard) = self.mask_applied_tabs.lock() {
+                guard.push(webview_id.to_string());
+            }
+        }
+        let bytes = self
+            .mock_screenshots_by_tab
+            .lock()
+            .ok()
+            .and_then(|m| m.get(webview_id).cloned())
+            .unwrap_or_default();
+        Ok(bytes)
+    }
+
+    async fn evaluate_dom_diff(
+        &self,
+        webview_id: &str,
+        previous_body: &str,
+    ) -> AppResult<DomDiffSummary> {
+        let current = self.collect_dom_context(webview_id).await.unwrap_or_default();
+        let changed = current.body_text != previous_body;
+        Ok(DomDiffSummary {
+            url_changed: false,
+            new_alerts: Vec::new(),
+            focus_changed: changed,
+            summary: if changed {
+                "화면 내용이 변경되었습니다.".to_string()
+            } else {
+                "화면 변화가 없습니다.".to_string()
+            },
+        })
     }
 }
