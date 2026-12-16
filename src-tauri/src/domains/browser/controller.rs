@@ -554,11 +554,20 @@ pub async fn browser_assign_tab_group(
 pub async fn browser_get_autocomplete(
     state: State<'_, AppState>,
     query: String,
-    limit: Option<usize>,
+    limit: Option<i64>,
 ) -> AppResult<AutocompleteResponse> {
     let trace_id = Uuid::new_v4().to_string();
     log_info(&trace_id, "browser::controller", "browser_get_autocomplete 호출");
-    match state.browser.get_autocomplete(&query, limit).await {
+    let parsed_limit = match limit {
+        Some(v) if v <= 0 => {
+            let err = AppError::browser_validation_failed("조회 개수는 1 이상이어야 합니다.");
+            log_cmd_err(&trace_id, "browser_get_autocomplete", &err);
+            return Err(err);
+        }
+        Some(v) => Some(v as usize),
+        None => None,
+    };
+    match state.browser.get_autocomplete(&query, parsed_limit).await {
         Ok((inline_suggestion, items)) => Ok(AutocompleteResponse {
             inline_suggestion,
             items,
@@ -736,13 +745,18 @@ pub async fn browser_clear_browsing_data(
 pub async fn browser_list_bookmarks(
     state: State<'_, AppState>,
     cursor: Option<String>,
-    limit: usize,
+    limit: i64,
 ) -> AppResult<CursorListResponse<BookmarkDto>> {
     let trace_id = Uuid::new_v4().to_string();
     log_info(&trace_id, "browser::controller", "browser_list_bookmarks 호출");
+    if limit <= 0 {
+        let err = AppError::browser_validation_failed("조회 개수는 1 이상이어야 합니다.");
+        log_cmd_err(&trace_id, "browser_list_bookmarks", &err);
+        return Err(err);
+    }
     match state
         .browser
-        .list_bookmarks(cursor.as_deref(), limit)
+        .list_bookmarks(cursor.as_deref(), limit as usize)
         .await
     {
         Ok(page) => Ok(CursorListResponse {
@@ -782,13 +796,18 @@ pub async fn browser_list_history(
     state: State<'_, AppState>,
     query: Option<String>,
     cursor: Option<String>,
-    limit: usize,
+    limit: i64,
 ) -> AppResult<CursorListResponse<HistoryDto>> {
     let trace_id = Uuid::new_v4().to_string();
     log_info(&trace_id, "browser::controller", "browser_list_history 호출");
+    if limit <= 0 {
+        let err = AppError::browser_validation_failed("조회 개수는 1 이상이어야 합니다.");
+        log_cmd_err(&trace_id, "browser_list_history", &err);
+        return Err(err);
+    }
     match state
         .browser
-        .list_history(query.as_deref(), cursor.as_deref(), limit)
+        .list_history(query.as_deref(), cursor.as_deref(), limit as usize)
         .await
     {
         Ok(page) => Ok(CursorListResponse {
@@ -823,13 +842,18 @@ pub async fn browser_clear_history(
 pub async fn browser_list_downloads(
     state: State<'_, AppState>,
     cursor: Option<String>,
-    limit: usize,
+    limit: i64,
 ) -> AppResult<CursorListResponse<DownloadDto>> {
     let trace_id = Uuid::new_v4().to_string();
     log_info(&trace_id, "browser::controller", "browser_list_downloads 호출");
+    if limit <= 0 {
+        let err = AppError::browser_validation_failed("조회 개수는 1 이상이어야 합니다.");
+        log_cmd_err(&trace_id, "browser_list_downloads", &err);
+        return Err(err);
+    }
     match state
         .browser
-        .list_downloads(cursor.as_deref(), limit)
+        .list_downloads(cursor.as_deref(), limit as usize)
         .await
     {
         Ok(page) => Ok(CursorListResponse {

@@ -136,6 +136,7 @@ impl DownloadClient for SystemDownloadClient {
             .map_err(|_| AppError::browser_download_failed("다운로드 전송 중 오류가 발생했습니다."))?
         {
             if cancel_flag.load(Ordering::SeqCst) {
+                drop(file);
                 let _ = std::fs::remove_file(&safe_path);
                 return Err(AppError::browser_download_failed("다운로드가 취소되었습니다."));
             }
@@ -161,9 +162,8 @@ impl DownloadClient for SystemDownloadClient {
 
         #[cfg(windows)]
         {
-            std::process::Command::new("cmd")
-                .args(["/C", "start", "", &safe_path.to_string_lossy()])
-                .spawn()
+            let target = safe_path.to_string_lossy().into_owned();
+            shell_execute_open(&target)
                 .map_err(|_| AppError::browser_download_failed("파일을 열 수 없습니다."))?;
             Ok(true)
         }
@@ -180,24 +180,18 @@ impl DownloadClient for SystemDownloadClient {
             .path_guard
             .ensure_writable_path(path)
             .map_err(|_| AppError::browser_download_failed("폴더 경로를 확인할 수 없습니다."))?;
+        if !safe_path.exists() {
+            return Err(AppError::browser_download_failed(
+                "다운로드된 파일이 존재하지 않습니다.",
+            ));
+        }
 
         #[cfg(windows)]
         {
-            if safe_path.exists() {
-                std::process::Command::new("explorer")
-                    .arg(format!("/select,{}", safe_path.to_string_lossy()))
-                    .spawn()
-                    .map_err(|_| AppError::browser_download_failed("저장 폴더를 열 수 없습니다."))?;
-            } else if let Some(parent) = safe_path.parent().filter(|p| p.exists()) {
-                std::process::Command::new("explorer")
-                    .arg(parent)
-                    .spawn()
-                    .map_err(|_| AppError::browser_download_failed("저장 폴더를 열 수 없습니다."))?;
-            } else {
-                return Err(AppError::browser_download_failed(
-                    "저장 폴더를 찾을 수 없습니다.",
-                ));
-            }
+            std::process::Command::new("explorer")
+                .arg(format!("/select,{}", safe_path.to_string_lossy()))
+                .spawn()
+                .map_err(|_| AppError::browser_download_failed("저장 폴더를 열 수 없습니다."))?;
             Ok(true)
         }
         #[cfg(not(windows))]
@@ -219,12 +213,9 @@ impl DownloadClient for SystemDownloadClient {
 
         #[cfg(windows)]
         {
-            std::process::Command::new("cmd")
-                .args(["/C", "start", "", parsed.as_str()])
-                .spawn()
-                .map_err(|_| {
-                    AppError::browser_validation_failed("외부 기본 브라우저를 열 수 없습니다.")
-                })?;
+            shell_execute_open(parsed.as_str()).map_err(|_| {
+                AppError::browser_validation_failed("외부 기본 브라우저를 열 수 없습니다.")
+            })?;
             Ok(true)
         }
         #[cfg(not(windows))]
@@ -233,6 +224,26 @@ impl DownloadClient for SystemDownloadClient {
                 "현재 환경에서는 외부 브라우저 열기를 지원하지 않습니다.",
             ))
         }
+    }
+}
+
+#[cfg(windows)]
+fn shell_execute_open(target: &str) -> Result<(), ()> {
+    use windows_sys::Win32::UI::Shell::{ShellExecuteExW, SHELLEXECUTEINFOW};
+
+    let verb: Vec<u16> = "open\0".encode_utf16().collect();
+    let file: Vec<u16> = target.encode_utf16().chain(std::iter::once(0)).collect();
+    let mut info: SHELLEXECUTEINFOW = unsafe { std::mem::zeroed() };
+    info.cbSize = std::mem::size_of::<SHELLEXECUTEINFOW>() as u32;
+    info.lpVerb = verb.as_ptr();
+    info.lpFile = file.as_ptr();
+    info.nShow = 1;
+    // SAFETY: 셸(cmd.exe)을 거치지 않고 ShellExecuteExW로 직접 URL/파일을 열어 커맨드 인젝션을 방지합니다.
+    let ok = unsafe { ShellExecuteExW(&mut info) };
+    if ok != 0 {
+        Ok(())
+    } else {
+        Err(())
     }
 }
 
@@ -350,5 +361,42 @@ impl DownloadClient for MockDownloadClient {
             guard.push(parsed.to_string());
         }
         Ok(true)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{sanitize_file_name, DownloadClient, SystemDownloadClient};
+    use crate::clients::filesystem::PathGuard;
+    use std::path::PathBuf;
+
+    #[tokio::test]
+    async fn 시스템_다운로드_경로가드_및_삭제된파일_실패처리를_검증한다() {
+        let base = std::env::temp_dir().join(format!("glance-dl-test-{}", uuid::Uuid::new_v4()));
+        let downloads_dir = base.join("downloads");
+        let guard = PathGuard::new(base.join("appdata"), Some(downloads_dir.clone()));
+        let Ok(client) = SystemDownloadClient::new(guard, downloads_dir.clone()) else {
+            panic!("클라이언트 생성 실패");
+        };
+
+        assert_eq!(sanitize_file_name("../../evil:name?.txt"), "evil_name_.txt");
+
+        let outside = PathBuf::from("C:/Windows/System32/evil.exe");
+        assert!(client.save_bytes(b"data", &outside).await.is_err());
+
+        let missing = downloads_dir.join("deleted.bin");
+        let open_err = client.open_file(&missing).await;
+        assert_eq!(
+            open_err.err().map(|e| e.code),
+            Some("BROWSER_TOAST_DOWNLOAD_FAILED".to_string())
+        );
+
+        let folder_err = client.open_folder(&missing).await;
+        assert_eq!(
+            folder_err.err().map(|e| e.code),
+            Some("BROWSER_TOAST_DOWNLOAD_FAILED".to_string())
+        );
+
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

@@ -8,7 +8,7 @@ use tokio::task::JoinHandle;
 use url::Url;
 use uuid::Uuid;
 
-use crate::clients::download::{DownloadClient, MockDownloadClient};
+use crate::clients::download::{sanitize_file_name, DownloadClient, MockDownloadClient};
 use crate::clients::webview::{
     BoostScriptEntry, HistoryAction, ViewportBounds, WebviewController, WebviewRuntimeHooks,
 };
@@ -307,6 +307,9 @@ impl BrowserService {
             self.webview
                 .ensure_tab_webview(&tab.id, &tab.url, bounds, should_show)
                 .await?;
+            if tab.is_muted {
+                let _ = self.webview.set_muted(&tab.id, true).await;
+            }
         }
 
         self.emitter.emit_tab_state_changed(TabStateChangedEvent {
@@ -798,6 +801,11 @@ impl BrowserService {
 
     pub async fn restore_session_on_startup(&self) -> AppResult<()> {
         self.repo.restore_session_on_startup().await?;
+        let tabs = self.repo.list_tabs().await?;
+        let active_id = tabs.into_iter().find(|t| t.is_active).map(|t| t.id);
+        if let Ok(mut guard) = self.state.lock() {
+            guard.active_tab_id = active_id;
+        }
         self.sync_boosts_to_webview().await?;
         Ok(())
     }
@@ -839,15 +847,25 @@ impl BrowserService {
             }
         }
 
+        let mut restore_left_bounds: Option<(String, ViewportBounds)> = None;
         if let Ok(mut guard) = self.state.lock() {
             if guard.split_tab_id.as_deref() == Some(tab_id) {
                 guard.split_enabled = false;
                 guard.split_tab_id = None;
                 guard.focused_pane = FocusedPane::Left;
+                if let Some(ref lid) = guard.active_tab_id {
+                    if lid != tab_id {
+                        restore_left_bounds = Some((lid.clone(), guard.viewport_bounds));
+                    }
+                }
             }
             if guard.active_tab_id.as_deref() == Some(tab_id) {
                 guard.active_tab_id = next_id.clone();
             }
+        }
+
+        if let Some((lid, full_bounds)) = restore_left_bounds {
+            let _ = self.webview.set_webview_bounds(&lid, full_bounds).await;
         }
 
         if let Some(ref nid) = next_id {
@@ -1129,14 +1147,15 @@ impl BrowserService {
             .unwrap_or(&tab.url)
             .to_string();
 
-        let file_name = if save_type == "image" {
-            let parsed = Url::parse(&source_url)
-                .map_err(|_| AppError::browser_invalid_url("올바르지 않은 이미지 주소입니다."))?;
-            if !matches!(parsed.scheme(), "http" | "https") {
-                return Err(AppError::browser_invalid_url(
-                    "저장할 수 없는 이미지 주소입니다.",
-                ));
-            }
+        let parsed = Url::parse(&source_url)
+            .map_err(|_| AppError::browser_invalid_url("올바르지 않은 저장 주소입니다."))?;
+        if !matches!(parsed.scheme(), "http" | "https") {
+            return Err(AppError::browser_invalid_url(
+                "일반 웹 페이지만 저장할 수 있습니다.",
+            ));
+        }
+
+        let raw_file_name = if save_type == "image" {
             parsed
                 .path_segments()
                 .and_then(|mut s| s.next_back())
@@ -1151,6 +1170,7 @@ impl BrowserService {
             ));
         };
 
+        let file_name = sanitize_file_name(&raw_file_name);
         let save_path = self.download.resolve_download_path(&file_name)?;
         let save_path_str = save_path.to_string_lossy().to_string();
         let download = self
@@ -2207,5 +2227,100 @@ mod tests {
         assert_eq!(service.open_external("https://example.com").await, Ok(true));
         assert!(service.open_external("javascript:alert(1)").await.is_err());
         assert_eq!(service.clear_browsing_data(true, true, true).await, Ok(true));
+    }
+
+    #[tokio::test]
+    async fn 유닛3_예외_및_경계값_시나리오를_전수_검증한다() {
+        let Some((service, repo, webview, _)) = create_test_browser().await else {
+            panic!("브라우저 테스트 서비스 생성 실패");
+        };
+
+        // 1) 빈 닫은 탭 스택 -> Ok(None)
+        assert_eq!(service.reopen_closed_tab().await, Ok(None));
+
+        // 2) 비활성 탭 닫기 시 기존 활성 탭 유지 + 삭제된 그룹 탭 복구 시 group_id = None 폴백
+        let Ok(group) = service.upsert_tab_group(None, "임시", "#000000", None).await else {
+            panic!("그룹 생성 실패");
+        };
+        let Ok(active) = repo.create_tab("https://active.example.com", "활성", true).await else {
+            panic!("활성 탭 생성 실패");
+        };
+        let Ok(bg) = repo
+            .create_tab_with_meta("https://bg.example.com", "배경", Some(&group.id), false, true, false)
+            .await
+        else {
+            panic!("배경 탭 생성 실패");
+        };
+        assert!(service.activate_tab(&active.id).await.is_ok());
+        assert_eq!(service.close_tab(&bg.id).await, Ok(Some(active.id.clone())));
+        assert_eq!(service.delete_tab_group(&group.id).await, Ok(true));
+        let Ok(Some(restored)) = service.reopen_closed_tab().await else {
+            panic!("복구 실패");
+        };
+        assert_eq!(restored.group_id, None);
+        assert!(webview.get_entry(&restored.id).is_some_and(|e| e.muted));
+
+        // 3) 우측 분할 탭 닫기 시 좌측 탭 전체 뷰포트 복원
+        assert!(service
+            .set_viewport_bounds(ViewportBounds {
+                x: 0.0,
+                y: 0.0,
+                width: 1000.0,
+                height: 700.0,
+            })
+            .await
+            .is_ok());
+        assert!(service.activate_tab(&active.id).await.is_ok());
+        assert!(service
+            .set_split_view(true, Some(restored.id.clone()), Some(FocusedPane::Left), Some(0.5))
+            .await
+            .is_ok());
+        assert!(service.close_tab(&restored.id).await.is_ok());
+        assert!(webview
+            .get_entry(&active.id)
+            .and_then(|e| e.bounds)
+            .is_some_and(|b| (b.width - 1000.0).abs() < 0.01));
+
+        // 4) 자동완성 빈 문자열 / 0건 경계
+        assert_eq!(service.get_autocomplete("   ", Some(5)).await, Ok((None, Vec::new())));
+        assert_eq!(service.get_autocomplete("no_match_xyz_999", Some(5)).await, Ok((None, Vec::new())));
+
+        // 5) isEnabled: false Boosts 제외
+        assert!(service
+            .upsert_boost("disabled.example.com", "body{}", "", false)
+            .await
+            .is_ok());
+        assert_eq!(webview.synced_boosts.lock().map(|v| v.len()).unwrap_or(99), 0);
+
+        // 6) 리더 모드 빈 HTML 폴백 및 glance://* 거부
+        let reader_empty = service.get_reader_content(&active.id).await;
+        assert!(reader_empty.is_ok_and(|r| r.content_html.contains("표시할 본문 내용이 없습니다.")));
+        let Ok(internal_tab) = repo.create_tab("glance://settings", "설정", false).await else {
+            panic!("내부 탭 생성 실패");
+        };
+        assert_eq!(
+            service.get_reader_content(&internal_tab.id).await.err().map(|e| e.code),
+            Some("BROWSER_TOAST_INVALID_URL".to_string())
+        );
+
+        // 7) save_page 비허용 스킴 거부 및 이미 완료된 다운로드 취소 시 Ok(false)
+        assert_eq!(
+            service.save_page(&internal_tab.id, None, "page").await.err().map(|e| e.code),
+            Some("BROWSER_TOAST_INVALID_URL".to_string())
+        );
+        let Ok(dl) = service.save_page(&active.id, None, "page").await else {
+            panic!("저장 실패");
+        };
+        assert_eq!(service.cancel_download(&dl.id).await, Ok(false));
+
+        // 8) 데이터 초기화 조합별 분리 동작
+        assert_eq!(service.clear_browsing_data(true, false, false).await, Ok(true));
+        assert_eq!(service.clear_browsing_data(false, true, false).await, Ok(true));
+        let calls = webview
+            .cleared_browsing_data_calls
+            .lock()
+            .map(|v| v.clone())
+            .unwrap_or_default();
+        assert_eq!(calls, vec![(true, false), (false, true)]);
     }
 }

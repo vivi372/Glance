@@ -470,8 +470,21 @@ impl WebviewController for TauriWebviewController {
     }
 
     async fn sync_boost_scripts(&self, boosts: &[BoostScriptEntry]) -> AppResult<()> {
+        let enabled_only: Vec<BoostScriptEntry> =
+            boosts.iter().filter(|b| b.is_enabled).cloned().collect();
         if let Ok(mut guard) = self.boosts.write() {
-            *guard = boosts.to_vec();
+            *guard = enabled_only;
+        }
+        let script = build_boost_injection_script(&self.boosts);
+        let tab_ids: Vec<String> = self
+            .tab_hosts
+            .read()
+            .map(|m| m.keys().cloned().collect())
+            .unwrap_or_default();
+        for id in tab_ids {
+            if let Some(wv) = self.child_webview(&id) {
+                let _ = wv.eval(&script);
+            }
         }
         Ok(())
     }
@@ -495,22 +508,29 @@ fn build_boost_injection_script(boosts: &Arc<RwLock<Vec<BoostScriptEntry>>>) -> 
     format!(
         r#"(() => {{
   const boosts = {json};
-  const host = (window.location.hostname || '').toLowerCase();
-  for (const b of boosts) {{
-    const p = (b.domainPattern || '').toLowerCase().trim();
-    if (!p) continue;
-    const matched = p.startsWith('*.')
-      ? (host === p.slice(2) || host.endsWith('.' + p.slice(2)))
-      : (host === p || host.endsWith('.' + p));
-    if (!matched) continue;
-    if (b.customCss) {{
-      const style = document.createElement('style');
-      style.textContent = b.customCss;
-      (document.head || document.documentElement).appendChild(style);
+  const applyBoosts = () => {{
+    const host = (window.location.hostname || '').toLowerCase();
+    for (const b of boosts) {{
+      const p = (b.domainPattern || '').toLowerCase().trim();
+      if (!p) continue;
+      const matched = p.startsWith('*.')
+        ? (host === p.slice(2) || host.endsWith('.' + p.slice(2)))
+        : (host === p || host.endsWith('.' + p));
+      if (!matched) continue;
+      if (b.customCss) {{
+        const style = document.createElement('style');
+        style.textContent = b.customCss;
+        (document.head || document.documentElement)?.appendChild(style);
+      }}
+      if (b.customJs) {{
+        try {{ new Function(b.customJs)(); }} catch (_) {{}}
+      }}
     }}
-    if (b.customJs) {{
-      try {{ new Function(b.customJs)(); }} catch (_) {{}}
-    }}
+  }};
+  if (document.head || document.documentElement) {{
+    applyBoosts();
+  }} else {{
+    window.addEventListener('DOMContentLoaded', applyBoosts, {{ once: true }});
   }}
 }})();"#
     )
@@ -701,8 +721,10 @@ impl WebviewController for MockWebviewController {
     }
 
     async fn sync_boost_scripts(&self, boosts: &[BoostScriptEntry]) -> AppResult<()> {
+        let enabled_only: Vec<BoostScriptEntry> =
+            boosts.iter().filter(|b| b.is_enabled).cloned().collect();
         if let Ok(mut guard) = self.synced_boosts.lock() {
-            *guard = boosts.to_vec();
+            *guard = enabled_only;
         }
         Ok(())
     }

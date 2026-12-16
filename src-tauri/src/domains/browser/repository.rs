@@ -382,18 +382,36 @@ impl BrowserRepository {
             .await
             .map_err(|_| AppError::internal_toast("탭을 닫을 수 없습니다."))?;
 
-        let next_row: Option<(String,)> =
-            sqlx::query_as("SELECT id FROM tabs ORDER BY last_active_at DESC, order_index ASC LIMIT 1")
+        let next_id = if target.is_active {
+            let next_row: Option<(String,)> = sqlx::query_as(
+                "SELECT id FROM tabs ORDER BY last_active_at DESC, order_index ASC LIMIT 1",
+            )
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(|_| AppError::internal_toast("다음 활성 탭을 찾을 수 없습니다."))?;
+            let picked = next_row.map(|(id,)| id);
+            if let Some(ref nid) = picked {
+                let _ = self.set_active_tab(nid).await;
+            }
+            picked
+        } else {
+            let active_row: Option<(String,)> =
+                sqlx::query_as("SELECT id FROM tabs WHERE is_active = 1 LIMIT 1")
+                    .fetch_optional(&self.pool)
+                    .await
+                    .map_err(|_| AppError::internal_toast("활성 탭을 조회할 수 없습니다."))?;
+            if let Some((aid,)) = active_row {
+                Some(aid)
+            } else {
+                let fallback: Option<(String,)> = sqlx::query_as(
+                    "SELECT id FROM tabs ORDER BY last_active_at DESC, order_index ASC LIMIT 1",
+                )
                 .fetch_optional(&self.pool)
                 .await
                 .map_err(|_| AppError::internal_toast("다음 활성 탭을 찾을 수 없습니다."))?;
-
-        let next_id = next_row.map(|(id,)| id);
-        if target.is_active {
-            if let Some(ref nid) = next_id {
-                let _ = self.set_active_tab(nid).await;
+                fallback.map(|(id,)| id)
             }
-        }
+        };
 
         Ok((target, next_id))
     }
