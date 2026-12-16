@@ -305,23 +305,50 @@ impl WebviewController for TauriWebviewController {
                     } else if nav_url.host_str() == Some("region-captured") {
                         let mut token: Option<String> = None;
                         let mut crop: Option<String> = None;
+                        let mut x: u32 = 0;
+                        let mut y: u32 = 0;
                         let mut width: u32 = 0;
                         let mut height: u32 = 0;
                         for (k, v) in nav_url.query_pairs() {
                             match k.as_ref() {
                                 "token" => token = Some(v.into_owned()),
                                 "cropImageBase64" => crop = Some(v.into_owned()),
+                                "x" => x = v.parse().unwrap_or(0),
+                                "y" => y = v.parse().unwrap_or(0),
                                 "width" => width = v.parse().unwrap_or(0),
                                 "height" => height = v.parse().unwrap_or(0),
                                 _ => {}
                             }
                         }
                         if token.as_deref() == Some(ctx_token.as_str()) {
-                            if let Ok(guard) = hooks_for_nav.read() {
-                                if let Some(hooks) = guard.as_ref() {
-                                    let b64 = crop.unwrap_or_default();
-                                    hooks.on_region_captured(&tab_for_nav, &b64, width, height);
+                            if let Some(b64) = crop.filter(|s| !s.is_empty()) {
+                                if let Ok(guard) = hooks_for_nav.read() {
+                                    if let Some(hooks) = guard.as_ref() {
+                                        hooks.on_region_captured(&tab_for_nav, &b64, width, height);
+                                    }
                                 }
+                            } else if width > 0 && height > 0 {
+                                let app_clone = app_for_nav.clone();
+                                let tab_clone = tab_for_nav.clone();
+                                let hooks_clone = Arc::clone(&hooks_for_nav);
+                                tauri::async_runtime::spawn(async move {
+                                    let png_bytes =
+                                        capture_webview_png_with_mask(&app_clone, &tab_clone, true)
+                                            .await;
+                                    let b64 = if png_bytes.is_empty() {
+                                        String::new()
+                                    } else {
+                                        crop_region_to_base64(&png_bytes, x, y, width, height)
+                                            .unwrap_or_default()
+                                    };
+                                    if let Ok(guard) = hooks_clone.read() {
+                                        if let Some(hooks) = guard.as_ref() {
+                                            hooks.on_region_captured(
+                                                &tab_clone, &b64, width, height,
+                                            );
+                                        }
+                                    }
+                                });
                             }
                         }
                     }
@@ -657,14 +684,7 @@ impl WebviewController for TauriWebviewController {
     }
 
     async fn capture_screenshot_png(&self, webview_id: &str, apply_mask: bool) -> AppResult<Vec<u8>> {
-        if apply_mask {
-            if let Some(wv) = self.child_webview(webview_id) {
-                // 3단계 보안: 캡처 직전 0.05초 마스킹 오버레이를 표시하고 렌더링 반영 후 즉시 캡처
-                let _ = wv.eval("window.__GLANCE_COLLECT_API__?.showCaptureMask?.(50);");
-                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-            }
-        }
-        Ok(Vec::new())
+        Ok(capture_webview_png_with_mask(&self.app_handle, webview_id, apply_mask).await)
     }
 
     async fn evaluate_dom_diff(
@@ -975,5 +995,58 @@ impl WebviewController for MockWebviewController {
                 "화면 변화가 없습니다.".to_string()
             },
         })
+    }
+}
+
+async fn capture_webview_png_with_mask(
+    app_handle: &AppHandle,
+    webview_id: &str,
+    apply_mask: bool,
+) -> Vec<u8> {
+    if apply_mask {
+        if let Some(wv) = app_handle.get_webview(webview_id) {
+            let _ = wv.eval("window.__GLANCE_COLLECT_API__?.showCaptureMask?.(50);");
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    }
+    Vec::new()
+}
+
+pub fn crop_region_to_base64(
+    png_bytes: &[u8],
+    x: u32,
+    y: u32,
+    width: u32,
+    height: u32,
+) -> AppResult<String> {
+    use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
+    let jpeg = crate::domains::context::service::crop_region_jpeg(png_bytes, x, y, width, height)?;
+    Ok(BASE64.encode(jpeg))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::crop_region_to_base64;
+    use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
+    use image::{ImageFormat, RgbaImage};
+    use std::io::Cursor;
+
+    #[test]
+    fn 영역_좌표_크롭_후_base64_인코딩을_검증한다() {
+        let img = RgbaImage::new(400, 300);
+        let mut png_buf = Cursor::new(Vec::new());
+        assert!(img.write_to(&mut png_buf, ImageFormat::Png).is_ok());
+
+        let Ok(b64) = crop_region_to_base64(png_buf.get_ref(), 20, 30, 120, 80) else {
+            panic!("영역 크롭 Base64 변환 실패");
+        };
+        assert!(!b64.is_empty());
+        let Ok(decoded_jpeg) = BASE64.decode(b64) else {
+            panic!("Base64 디코딩 실패");
+        };
+        let Ok(decoded_img) = image::load_from_memory(&decoded_jpeg) else {
+            panic!("JPEG 디코딩 실패");
+        };
+        assert_eq!((decoded_img.width(), decoded_img.height()), (120, 80));
     }
 }

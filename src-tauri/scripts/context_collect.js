@@ -146,6 +146,9 @@
 
   document.addEventListener('mouseup', (event) => {
     if (!event.isTrusted) return;
+    if (selectionHost && event.composedPath().includes(selectionHost)) {
+      return;
+    }
     const sel = (window.getSelection()?.toString() || '').trim();
     removeSelectionBtn();
     if (!sel) return;
@@ -167,6 +170,9 @@
     btn.style.color = '#ffffff';
     btn.style.fontSize = '12px';
     btn.style.cursor = 'pointer';
+    btn.addEventListener('mouseup', (e) => {
+      e.stopPropagation();
+    });
     btn.addEventListener('click', (e) => {
       e.stopPropagation();
       removeSelectionBtn();
