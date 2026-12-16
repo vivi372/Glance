@@ -38,6 +38,15 @@ pub enum OverlayMode {
     MarkdownOverlay,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct BoostScriptEntry {
+    pub domain_pattern: String,
+    pub custom_css: String,
+    pub custom_js: String,
+    pub is_enabled: bool,
+}
+
 /// 웹뷰 런타임 콜백(로드 완료, 커스텀 우클릭, 크래시 포착, 광고 차단 판별)을 서비스 계층으로 전달합니다.
 pub trait WebviewRuntimeHooks: Send + Sync {
     fn on_navigation_finished(&self, tab_id: &str, url: &str);
@@ -69,6 +78,17 @@ pub trait WebviewController: Send + Sync {
     async fn history_action(&self, webview_id: &str, action: HistoryAction) -> AppResult<()>;
     async fn set_always_on_top(&self, pinned: bool) -> AppResult<()>;
     async fn set_overlay_window(&self, mode: OverlayMode, opacity: Option<f64>) -> AppResult<()>;
+    async fn set_muted(&self, webview_id: &str, muted: bool) -> AppResult<()>;
+    async fn find_in_page(
+        &self,
+        webview_id: &str,
+        query: &str,
+        forward: bool,
+    ) -> AppResult<(u32, u32)>;
+    async fn print_page(&self, webview_id: &str) -> AppResult<()>;
+    async fn clear_browsing_data(&self, clear_cookies: bool, clear_cache: bool) -> AppResult<()>;
+    async fn sync_boost_scripts(&self, boosts: &[BoostScriptEntry]) -> AppResult<()>;
+    async fn get_page_html(&self, webview_id: &str) -> AppResult<String>;
 }
 
 /// Tauri v2 `add_child` 기반 자식 WebView2 및 투명 플로팅 오버레이 창 제어 어댑터입니다.
@@ -76,6 +96,7 @@ pub struct TauriWebviewController {
     app_handle: AppHandle,
     tab_hosts: Arc<RwLock<HashMap<String, String>>>,
     hooks: Arc<RwLock<Option<Arc<dyn WebviewRuntimeHooks>>>>,
+    boosts: Arc<RwLock<Vec<BoostScriptEntry>>>,
 }
 
 impl TauriWebviewController {
@@ -84,6 +105,7 @@ impl TauriWebviewController {
             app_handle,
             tab_hosts: Arc::new(RwLock::new(HashMap::new())),
             hooks: Arc::new(RwLock::new(None)),
+            boosts: Arc::new(RwLock::new(Vec::new())),
         }
     }
 
@@ -144,7 +166,12 @@ impl WebviewController for TauriWebviewController {
         }
 
         let ctx_token = Uuid::new_v4().to_string();
-        let init_script = CONTEXT_MENU_SCRIPT_TEMPLATE.replace("__GLANCE_CTX_TOKEN__", &ctx_token);
+        let boost_script = build_boost_injection_script(&self.boosts);
+        let init_script = format!(
+            "{}\n{}",
+            CONTEXT_MENU_SCRIPT_TEMPLATE.replace("__GLANCE_CTX_TOKEN__", &ctx_token),
+            boost_script
+        );
 
         let app_for_nav = self.app_handle.clone();
         let tab_for_nav = webview_id.to_string();
@@ -397,6 +424,145 @@ impl WebviewController for TauriWebviewController {
         );
         Ok(())
     }
+
+    async fn set_muted(&self, webview_id: &str, muted: bool) -> AppResult<()> {
+        if let Some(webview) = self.child_webview(webview_id) {
+            let script = format!(
+                "document.querySelectorAll('video,audio').forEach(el => {{ el.muted = {muted}; }});"
+            );
+            let _ = webview.eval(&script);
+        }
+        Ok(())
+    }
+
+    async fn find_in_page(
+        &self,
+        webview_id: &str,
+        query: &str,
+        forward: bool,
+    ) -> AppResult<(u32, u32)> {
+        if let Some(webview) = self.child_webview(webview_id) {
+            let escaped = serde_json::to_string(query).unwrap_or_else(|_| "\"\"".to_string());
+            let backwards = !forward;
+            let script = format!("window.find({escaped}, false, {backwards}, true);");
+            let _ = webview.eval(&script);
+        }
+        Ok((0, 0))
+    }
+
+    async fn print_page(&self, webview_id: &str) -> AppResult<()> {
+        if let Some(webview) = self.child_webview(webview_id) {
+            webview
+                .print()
+                .map_err(|_| AppError::internal_toast("인쇄 대화상자를 열 수 없습니다."))?;
+        }
+        Ok(())
+    }
+
+    async fn clear_browsing_data(&self, clear_cookies: bool, clear_cache: bool) -> AppResult<()> {
+        if !clear_cookies && !clear_cache {
+            return Ok(());
+        }
+        if clear_cookies && !clear_cache {
+            let clear_cookie_js = r#"(() => {
+  document.cookie.split(';').forEach(c => {
+    const name = c.split('=')[0].trim();
+    if (name) document.cookie = name + '=;expires=Thu, 01 Jan 1970 00:00:00 GMT;path=/';
+  });
+})();"#;
+            let tab_ids: Vec<String> = self
+                .tab_hosts
+                .read()
+                .map(|m| m.keys().cloned().collect())
+                .unwrap_or_default();
+            for id in tab_ids {
+                if let Some(wv) = self.child_webview(&id) {
+                    let _ = wv.eval(clear_cookie_js);
+                }
+            }
+            return Ok(());
+        }
+
+        if let Some(main_webview) = self.app_handle.get_webview("main") {
+            let _ = main_webview.clear_all_browsing_data();
+        }
+        Ok(())
+    }
+
+    async fn sync_boost_scripts(&self, boosts: &[BoostScriptEntry]) -> AppResult<()> {
+        let enabled_only: Vec<BoostScriptEntry> =
+            boosts.iter().filter(|b| b.is_enabled).cloned().collect();
+        if let Ok(mut guard) = self.boosts.write() {
+            *guard = enabled_only;
+        }
+        let script = build_boost_injection_script(&self.boosts);
+        let tab_ids: Vec<String> = self
+            .tab_hosts
+            .read()
+            .map(|m| m.keys().cloned().collect())
+            .unwrap_or_default();
+        for id in tab_ids {
+            if let Some(wv) = self.child_webview(&id) {
+                let _ = wv.eval(&script);
+            }
+        }
+        Ok(())
+    }
+
+    async fn get_page_html(&self, _webview_id: &str) -> AppResult<String> {
+        Ok(String::new())
+    }
+}
+
+fn build_boost_injection_script(boosts: &Arc<RwLock<Vec<BoostScriptEntry>>>) -> String {
+    let entries = boosts
+        .read()
+        .map(|g| {
+            g.iter()
+                .filter(|b| b.is_enabled)
+                .cloned()
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+    let json = serde_json::to_string(&entries).unwrap_or_else(|_| "[]".to_string());
+    format!(
+        r#"(() => {{
+  const boosts = {json};
+  const applyBoosts = () => {{
+    document.querySelectorAll('style[data-glance-boost="1"]').forEach(el => el.remove());
+    if (!window.__GLANCE_APPLIED_BOOSTS__) {{
+      window.__GLANCE_APPLIED_BOOSTS__ = new Set();
+    }}
+    const host = (window.location.hostname || '').toLowerCase();
+    for (const b of boosts) {{
+      const p = (b.domainPattern || '').toLowerCase().trim();
+      if (!p) continue;
+      const matched = p.startsWith('*.')
+        ? (host === p.slice(2) || host.endsWith('.' + p.slice(2)))
+        : (host === p || host.endsWith('.' + p));
+      if (!matched) continue;
+      if (b.customCss) {{
+        const style = document.createElement('style');
+        style.setAttribute('data-glance-boost', '1');
+        style.textContent = b.customCss;
+        (document.head || document.documentElement)?.appendChild(style);
+      }}
+      if (b.customJs) {{
+        const jsKey = p + ':' + b.customJs;
+        if (!window.__GLANCE_APPLIED_BOOSTS__.has(jsKey)) {{
+          window.__GLANCE_APPLIED_BOOSTS__.add(jsKey);
+          try {{ new Function(b.customJs)(); }} catch (_) {{}}
+        }}
+      }}
+    }}
+  }};
+  if (document.head || document.documentElement) {{
+    applyBoosts();
+  }} else {{
+    window.addEventListener('DOMContentLoaded', applyBoosts, {{ once: true }});
+  }}
+}})();"#
+    )
 }
 
 fn is_oauth_popup_url(url: &str) -> bool {
@@ -415,6 +581,7 @@ pub struct MockWebviewEntry {
     pub bounds: Option<ViewportBounds>,
     pub visible: bool,
     pub zoom: f64,
+    pub muted: bool,
     pub last_history_action: Option<HistoryAction>,
 }
 
@@ -423,6 +590,10 @@ pub struct MockWebviewController {
     pub webviews: Mutex<HashMap<String, MockWebviewEntry>>,
     pub always_on_top: Mutex<bool>,
     pub overlay_mode: Mutex<Option<(OverlayMode, Option<f64>)>>,
+    pub printed_tabs: Mutex<Vec<String>>,
+    pub cleared_browsing_data_calls: Mutex<Vec<(bool, bool)>>,
+    pub synced_boosts: Mutex<Vec<BoostScriptEntry>>,
+    pub mock_html_by_tab: Mutex<HashMap<String, String>>,
 }
 
 impl MockWebviewController {
@@ -451,6 +622,7 @@ impl WebviewController for MockWebviewController {
                 bounds: Some(bounds),
                 visible,
                 zoom: 1.0,
+                muted: false,
                 last_history_action: None,
             },
         );
@@ -537,5 +709,62 @@ impl WebviewController for MockWebviewController {
             .map_err(|_| AppError::internal_toast("오버레이 상태를 기록할 수 없습니다."))?;
         *guard = Some((mode, opacity));
         Ok(())
+    }
+
+    async fn set_muted(&self, webview_id: &str, muted: bool) -> AppResult<()> {
+        let mut guard = self
+            .webviews
+            .lock()
+            .map_err(|_| AppError::internal_toast("음소거 상태를 기록할 수 없습니다."))?;
+        if let Some(entry) = guard.get_mut(webview_id) {
+            entry.muted = muted;
+        }
+        Ok(())
+    }
+
+    async fn find_in_page(
+        &self,
+        _webview_id: &str,
+        query: &str,
+        _forward: bool,
+    ) -> AppResult<(u32, u32)> {
+        if query.trim().is_empty() {
+            Ok((0, 0))
+        } else {
+            Ok((1, 3))
+        }
+    }
+
+    async fn print_page(&self, webview_id: &str) -> AppResult<()> {
+        if let Ok(mut guard) = self.printed_tabs.lock() {
+            guard.push(webview_id.to_string());
+        }
+        Ok(())
+    }
+
+    async fn clear_browsing_data(&self, clear_cookies: bool, clear_cache: bool) -> AppResult<()> {
+        if let Ok(mut guard) = self.cleared_browsing_data_calls.lock() {
+            guard.push((clear_cookies, clear_cache));
+        }
+        Ok(())
+    }
+
+    async fn sync_boost_scripts(&self, boosts: &[BoostScriptEntry]) -> AppResult<()> {
+        let enabled_only: Vec<BoostScriptEntry> =
+            boosts.iter().filter(|b| b.is_enabled).cloned().collect();
+        if let Ok(mut guard) = self.synced_boosts.lock() {
+            *guard = enabled_only;
+        }
+        Ok(())
+    }
+
+    async fn get_page_html(&self, webview_id: &str) -> AppResult<String> {
+        let html = self
+            .mock_html_by_tab
+            .lock()
+            .ok()
+            .and_then(|m| m.get(webview_id).cloned())
+            .unwrap_or_default();
+        Ok(html)
     }
 }

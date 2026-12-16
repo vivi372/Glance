@@ -1,16 +1,23 @@
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::task::JoinHandle;
 use url::Url;
 use uuid::Uuid;
 
+use crate::clients::download::{sanitize_file_name, DownloadClient, MockDownloadClient};
 use crate::clients::webview::{
-    HistoryAction, ViewportBounds, WebviewController, WebviewRuntimeHooks,
+    BoostScriptEntry, HistoryAction, ViewportBounds, WebviewController, WebviewRuntimeHooks,
 };
 use crate::domains::browser::adblock::{should_block_request, AdblockConfigStore};
-use crate::domains::browser::repository::{BrowserRepository, TabDto};
+use crate::domains::browser::repository::{
+    AutocompleteItemDto, BookmarkDto, BrowserRepository, CursorPage, DownloadDto, HistoryDto,
+    SiteBoostDto, TabDto, TabGroupDto,
+};
+use crate::domains::context::service::{ContextReaderService, ReaderContentDto};
 use crate::shared::error::{AppError, AppResult};
 
 const MIN_PANE_WIDTH: f64 = 320.0;
@@ -81,11 +88,27 @@ pub struct ContextMenuActionEvent {
     pub image_url: Option<String>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FindResultEvent {
+    pub tab_id: String,
+    pub active_match: u32,
+    pub total_matches: u32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DownloadUpdatedEvent {
+    pub download: DownloadDto,
+}
+
 pub trait BrowserEventEmitter: Send + Sync {
     fn emit_navigation_updated(&self, payload: NavigationUpdatedEvent);
     fn emit_tab_state_changed(&self, payload: TabStateChangedEvent);
     fn emit_webview_crashed(&self, payload: WebviewCrashedEvent);
     fn emit_context_menu_action(&self, payload: ContextMenuActionEvent);
+    fn emit_find_result(&self, payload: FindResultEvent);
+    fn emit_download_updated(&self, payload: DownloadUpdatedEvent);
 }
 
 #[derive(Default)]
@@ -94,6 +117,8 @@ pub struct MockBrowserEventEmitter {
     pub tab_states: Mutex<Vec<TabStateChangedEvent>>,
     pub crashes: Mutex<Vec<WebviewCrashedEvent>>,
     pub context_actions: Mutex<Vec<ContextMenuActionEvent>>,
+    pub find_results: Mutex<Vec<FindResultEvent>>,
+    pub download_updates: Mutex<Vec<DownloadUpdatedEvent>>,
 }
 
 impl BrowserEventEmitter for MockBrowserEventEmitter {
@@ -120,6 +145,27 @@ impl BrowserEventEmitter for MockBrowserEventEmitter {
             guard.push(payload);
         }
     }
+
+    fn emit_find_result(&self, payload: FindResultEvent) {
+        if let Ok(mut guard) = self.find_results.lock() {
+            guard.push(payload);
+        }
+    }
+
+    fn emit_download_updated(&self, payload: DownloadUpdatedEvent) {
+        if let Ok(mut guard) = self.download_updates.lock() {
+            guard.push(payload);
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+struct ClosedTabSnapshot {
+    url: String,
+    title: String,
+    group_id: Option<String>,
+    is_pinned: bool,
+    is_muted: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -166,9 +212,14 @@ pub struct BrowserService {
     repo: BrowserRepository,
     webview: Arc<dyn WebviewController>,
     emitter: Arc<dyn BrowserEventEmitter>,
+    download: Arc<dyn DownloadClient>,
+    context_reader: Arc<ContextReaderService>,
     adblock_store: AdblockConfigStore,
     state: Mutex<BrowserRuntimeState>,
     timeout_tasks: Mutex<HashMap<String, JoinHandle<()>>>,
+    closed_tabs: Mutex<Vec<ClosedTabSnapshot>>,
+    recent_queries: Mutex<Vec<String>>,
+    download_cancellations: Mutex<HashMap<String, Arc<AtomicBool>>>,
 }
 
 impl BrowserService {
@@ -177,22 +228,36 @@ impl BrowserService {
         webview: Arc<dyn WebviewController>,
         emitter: Arc<dyn BrowserEventEmitter>,
     ) -> Self {
-        Self::new_with_adblock(repo, webview, emitter, AdblockConfigStore::default())
+        Self::new_with_deps(
+            repo,
+            webview,
+            emitter,
+            Arc::new(MockDownloadClient::new(std::env::temp_dir().join("glance-downloads"))),
+            Arc::new(ContextReaderService::new()),
+            AdblockConfigStore::default(),
+        )
     }
 
-    pub fn new_with_adblock(
+    pub fn new_with_deps(
         repo: BrowserRepository,
         webview: Arc<dyn WebviewController>,
         emitter: Arc<dyn BrowserEventEmitter>,
+        download: Arc<dyn DownloadClient>,
+        context_reader: Arc<ContextReaderService>,
         adblock_store: AdblockConfigStore,
     ) -> Self {
         Self {
             repo,
             webview,
             emitter,
+            download,
+            context_reader,
             adblock_store,
             state: Mutex::new(BrowserRuntimeState::default()),
             timeout_tasks: Mutex::new(HashMap::new()),
+            closed_tabs: Mutex::new(Vec::new()),
+            recent_queries: Mutex::new(Vec::new()),
+            download_cancellations: Mutex::new(HashMap::new()),
         }
     }
 
@@ -242,6 +307,9 @@ impl BrowserService {
             self.webview
                 .ensure_tab_webview(&tab.id, &tab.url, bounds, should_show)
                 .await?;
+            if tab.is_muted {
+                let _ = self.webview.set_muted(&tab.id, true).await;
+            }
         }
 
         self.emitter.emit_tab_state_changed(TabStateChangedEvent {
@@ -263,6 +331,20 @@ impl BrowserService {
         self.repo.update_tab_url(tab_id, &resolved_url).await?;
 
         let is_internal = is_internal_glance_url(&resolved_url);
+        if !is_internal {
+            let _ = self.repo.record_history_visit(&resolved_url, &resolved_url).await;
+            let trimmed_input = input.trim();
+            if !trimmed_input.is_empty()
+                && !trimmed_input.contains("://")
+                && (trimmed_input.contains(' ') || !trimmed_input.contains('.'))
+            {
+                if let Ok(mut queries) = self.recent_queries.lock() {
+                    queries.retain(|q| q != trimmed_input);
+                    queries.insert(0, trimmed_input.to_string());
+                    queries.truncate(30);
+                }
+            }
+        }
         let (bounds, should_show) = {
             let mut guard = self
                 .state
@@ -715,6 +797,608 @@ impl BrowserService {
     pub async fn toggle_always_on_top(&self, pinned: bool) -> AppResult<bool> {
         self.webview.set_always_on_top(pinned).await?;
         Ok(pinned)
+    }
+
+    pub async fn restore_session_on_startup(&self) -> AppResult<()> {
+        self.repo.restore_session_on_startup().await?;
+        let tabs = self.repo.list_tabs().await?;
+        let active_id = tabs.into_iter().find(|t| t.is_active).map(|t| t.id);
+        if let Ok(mut guard) = self.state.lock() {
+            guard.active_tab_id = active_id;
+        }
+        self.sync_boosts_to_webview().await?;
+        Ok(())
+    }
+
+    pub async fn get_tabs(&self) -> AppResult<(Vec<TabDto>, Vec<TabGroupDto>, SplitStateDto)> {
+        let tabs = self.repo.list_tabs().await?;
+        let groups = self.repo.list_tab_groups().await?;
+        let split_state = {
+            let guard = self
+                .state
+                .lock()
+                .map_err(|_| AppError::internal_toast("브라우저 상태를 읽을 수 없습니다."))?;
+            SplitStateDto {
+                enabled: guard.split_enabled,
+                active_tab_id: guard.active_tab_id.clone(),
+                split_tab_id: guard.split_tab_id.clone(),
+                focused_pane: guard.focused_pane,
+                split_ratio: guard.split_ratio,
+            }
+        };
+        Ok((tabs, groups, split_state))
+    }
+
+    pub async fn close_tab(&self, tab_id: &str) -> AppResult<Option<String>> {
+        self.cancel_navigation_timeout(tab_id);
+        let (closed, next_id) = self.repo.delete_tab_and_pick_next(tab_id).await?;
+        let _ = self.webview.destroy_webview(tab_id).await;
+
+        if let Ok(mut stack) = self.closed_tabs.lock() {
+            stack.push(ClosedTabSnapshot {
+                url: closed.url,
+                title: closed.title,
+                group_id: closed.group_id,
+                is_pinned: closed.is_pinned,
+                is_muted: closed.is_muted,
+            });
+            if stack.len() > 50 {
+                stack.remove(0);
+            }
+        }
+
+        let mut restore_left_bounds: Option<(String, ViewportBounds)> = None;
+        if let Ok(mut guard) = self.state.lock() {
+            if guard.split_tab_id.as_deref() == Some(tab_id) {
+                guard.split_enabled = false;
+                guard.split_tab_id = None;
+                guard.focused_pane = FocusedPane::Left;
+                if let Some(ref lid) = guard.active_tab_id {
+                    if lid != tab_id {
+                        restore_left_bounds = Some((lid.clone(), guard.viewport_bounds));
+                    }
+                }
+            }
+            if guard.active_tab_id.as_deref() == Some(tab_id) {
+                guard.active_tab_id = next_id.clone();
+            }
+        }
+
+        if let Some((lid, full_bounds)) = restore_left_bounds {
+            let _ = self.webview.set_webview_bounds(&lid, full_bounds).await;
+        }
+
+        if let Some(ref nid) = next_id {
+            if closed.is_active {
+                let _ = self.activate_tab(nid).await;
+            }
+        }
+
+        Ok(next_id)
+    }
+
+    pub async fn reopen_closed_tab(&self) -> AppResult<Option<TabDto>> {
+        let snapshot = self
+            .closed_tabs
+            .lock()
+            .map_err(|_| AppError::internal_toast("닫은 탭 기록을 읽을 수 없습니다."))?
+            .pop();
+
+        let Some(item) = snapshot else {
+            return Ok(None);
+        };
+
+        let created = self
+            .repo
+            .create_tab_with_meta(
+                &item.url,
+                &item.title,
+                item.group_id.as_deref(),
+                item.is_pinned,
+                item.is_muted,
+                true,
+            )
+            .await?;
+
+        let activated = self.activate_tab(&created.id).await?;
+        if activated.is_muted {
+            let _ = self.webview.set_muted(&activated.id, true).await;
+        }
+        Ok(Some(activated))
+    }
+
+    pub async fn toggle_pin_tab(&self, tab_id: &str) -> AppResult<TabDto> {
+        let tab = self.repo.toggle_pin_tab(tab_id).await?;
+        self.emitter.emit_tab_state_changed(TabStateChangedEvent {
+            tab_id: tab.id.clone(),
+            is_active: tab.is_active,
+            is_sleeping: tab.is_sleeping,
+            is_pinned: tab.is_pinned,
+            is_muted: tab.is_muted,
+            is_audible: false,
+            focused_pane: None,
+        });
+        Ok(tab)
+    }
+
+    pub async fn toggle_mute_tab(&self, tab_id: &str) -> AppResult<TabDto> {
+        let tab = self.repo.toggle_mute_tab(tab_id).await?;
+        self.webview.set_muted(&tab.id, tab.is_muted).await?;
+        self.emitter.emit_tab_state_changed(TabStateChangedEvent {
+            tab_id: tab.id.clone(),
+            is_active: tab.is_active,
+            is_sleeping: tab.is_sleeping,
+            is_pinned: tab.is_pinned,
+            is_muted: tab.is_muted,
+            is_audible: false,
+            focused_pane: None,
+        });
+        Ok(tab)
+    }
+
+    pub async fn list_tab_groups(&self) -> AppResult<Vec<TabGroupDto>> {
+        self.repo.list_tab_groups().await
+    }
+
+    pub async fn upsert_tab_group(
+        &self,
+        id: Option<&str>,
+        name: &str,
+        color: &str,
+        is_collapsed: Option<bool>,
+    ) -> AppResult<TabGroupDto> {
+        let trimmed_name = name.trim();
+        if trimmed_name.is_empty() {
+            return Err(AppError::browser_validation_failed(
+                "탭 그룹 이름을 입력해 주세요.",
+            ));
+        }
+        let trimmed_color = color.trim();
+        if trimmed_color.is_empty() {
+            return Err(AppError::browser_validation_failed(
+                "탭 그룹 색상을 선택해 주세요.",
+            ));
+        }
+        self.repo
+            .upsert_tab_group(id, trimmed_name, trimmed_color, is_collapsed)
+            .await
+    }
+
+    pub async fn delete_tab_group(&self, group_id: &str) -> AppResult<bool> {
+        self.repo.delete_tab_group(group_id).await
+    }
+
+    pub async fn assign_tab_group(
+        &self,
+        tab_id: &str,
+        group_id: Option<&str>,
+    ) -> AppResult<TabDto> {
+        self.repo.assign_tab_group(tab_id, group_id).await
+    }
+
+    pub async fn get_autocomplete(
+        &self,
+        query: &str,
+        limit: Option<usize>,
+    ) -> AppResult<(Option<String>, Vec<AutocompleteItemDto>)> {
+        let trimmed = query.trim();
+        let cap = limit.unwrap_or(8).clamp(1, 20);
+        if trimmed.is_empty() {
+            return Ok((None, Vec::new()));
+        }
+
+        let db_items = self.repo.search_local_autocomplete(trimmed, cap).await?;
+        let lower_q = trimmed.to_ascii_lowercase();
+
+        let mut seen = HashSet::new();
+        let mut items = Vec::new();
+        for item in db_items {
+            if seen.insert(item.url.clone()) {
+                items.push(item);
+            }
+        }
+
+        if let Ok(queries) = self.recent_queries.lock() {
+            for rq in queries.iter() {
+                if rq.to_ascii_lowercase().contains(&lower_q) {
+                    let key = format!("query:{rq}");
+                    if seen.insert(key) {
+                        items.push(AutocompleteItemDto {
+                            kind: "search".to_string(),
+                            url: rq.clone(),
+                            title: rq.clone(),
+                        });
+                    }
+                }
+            }
+        }
+
+        items.truncate(cap);
+
+        let inline_suggestion = items
+            .iter()
+            .find_map(|item| {
+                if item.kind == "search" {
+                    if item.title.to_ascii_lowercase().starts_with(&lower_q) {
+                        return Some(item.title.clone());
+                    }
+                    return None;
+                }
+                let stripped = item
+                    .url
+                    .trim_start_matches("https://")
+                    .trim_start_matches("http://");
+                if stripped.to_ascii_lowercase().starts_with(&lower_q) {
+                    Some(stripped.to_string())
+                } else if item.url.to_ascii_lowercase().starts_with(&lower_q) {
+                    Some(item.url.clone())
+                } else {
+                    None
+                }
+            });
+
+        Ok((inline_suggestion, items))
+    }
+
+    pub async fn get_reader_content(&self, tab_id: &str) -> AppResult<ReaderContentDto> {
+        let tab = self
+            .repo
+            .get_tab(tab_id)
+            .await?
+            .ok_or_else(|| AppError::browser_validation_failed("요청한 탭을 찾을 수 없습니다."))?;
+
+        if is_internal_glance_url(&tab.url) {
+            return Err(AppError::browser_invalid_url(
+                "내부 페이지에서는 리더 모드를 사용할 수 없습니다.",
+            ));
+        }
+
+        let html = self.webview.get_page_html(tab_id).await?;
+        Ok(self
+            .context_reader
+            .extract_reader_content(&html, &tab.url))
+    }
+
+    pub async fn list_boosts(&self) -> AppResult<Vec<SiteBoostDto>> {
+        self.repo.list_boosts().await
+    }
+
+    pub async fn upsert_boost(
+        &self,
+        domain_pattern: &str,
+        custom_css: &str,
+        custom_js: &str,
+        is_enabled: bool,
+    ) -> AppResult<SiteBoostDto> {
+        let pattern = domain_pattern.trim().to_ascii_lowercase();
+        if pattern.is_empty() || pattern.contains(' ') {
+            return Err(AppError::browser_validation_failed(
+                "올바른 도메인 패턴을 입력해 주세요.",
+            ));
+        }
+        let item = self
+            .repo
+            .upsert_boost(&pattern, custom_css, custom_js, is_enabled)
+            .await?;
+        self.sync_boosts_to_webview().await?;
+        Ok(item)
+    }
+
+    pub async fn delete_boost(&self, id: &str) -> AppResult<bool> {
+        let deleted = self.repo.delete_boost(id).await?;
+        if deleted {
+            self.sync_boosts_to_webview().await?;
+        }
+        Ok(deleted)
+    }
+
+    async fn sync_boosts_to_webview(&self) -> AppResult<()> {
+        let boosts = self.repo.list_boosts().await?;
+        let entries: Vec<BoostScriptEntry> = boosts
+            .into_iter()
+            .filter(|b| b.is_enabled)
+            .map(|b| BoostScriptEntry {
+                domain_pattern: b.domain_pattern,
+                custom_css: b.custom_css,
+                custom_js: b.custom_js,
+                is_enabled: b.is_enabled,
+            })
+            .collect();
+        self.webview.sync_boost_scripts(&entries).await
+    }
+
+    pub async fn find_in_page(
+        &self,
+        tab_id: &str,
+        query: &str,
+        forward: Option<bool>,
+    ) -> AppResult<bool> {
+        let (active_match, total_matches) = self
+            .webview
+            .find_in_page(tab_id, query, forward.unwrap_or(true))
+            .await?;
+        self.emitter.emit_find_result(FindResultEvent {
+            tab_id: tab_id.to_string(),
+            active_match,
+            total_matches,
+        });
+        Ok(true)
+    }
+
+    pub async fn print_page(&self, tab_id: &str) -> AppResult<bool> {
+        self.webview.print_page(tab_id).await?;
+        Ok(true)
+    }
+
+    pub async fn save_page(
+        &self,
+        tab_id: &str,
+        target_url: Option<&str>,
+        save_type: &str,
+    ) -> AppResult<DownloadDto> {
+        let tab = self
+            .repo
+            .get_tab(tab_id)
+            .await?
+            .ok_or_else(|| AppError::browser_validation_failed("요청한 탭을 찾을 수 없습니다."))?;
+
+        let source_url = target_url
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(&tab.url)
+            .to_string();
+
+        let parsed = Url::parse(&source_url)
+            .map_err(|_| AppError::browser_invalid_url("올바르지 않은 저장 주소입니다."))?;
+        if !matches!(parsed.scheme(), "http" | "https") {
+            return Err(AppError::browser_invalid_url(
+                "일반 웹 페이지만 저장할 수 있습니다.",
+            ));
+        }
+
+        let raw_file_name = if save_type == "image" {
+            parsed
+                .path_segments()
+                .and_then(|mut s| s.next_back())
+                .filter(|name| !name.is_empty())
+                .unwrap_or("image.png")
+                .to_string()
+        } else if save_type == "page" {
+            format!("page-{}.html", Uuid::new_v4().simple())
+        } else {
+            return Err(AppError::browser_validation_failed(
+                "지원하지 않는 저장 형식입니다.",
+            ));
+        };
+
+        let file_name = sanitize_file_name(&raw_file_name);
+        let save_path = self.download.resolve_download_path(&file_name)?;
+        let save_path_str = save_path.to_string_lossy().to_string();
+        let download = self
+            .repo
+            .create_download(Some(tab_id), &source_url, &file_name, &save_path_str)
+            .await?;
+
+        self.emitter.emit_download_updated(DownloadUpdatedEvent {
+            download: download.clone(),
+        });
+
+        let result_dto = if save_type == "page" {
+            let html = self.webview.get_page_html(tab_id).await?;
+            match self.download.save_bytes(html.as_bytes(), &save_path).await {
+                Ok(written) => {
+                    self.repo
+                        .update_download_state(
+                            &download.id,
+                            "completed",
+                            written as i64,
+                            Some(written as i64),
+                            None,
+                        )
+                        .await?
+                }
+                Err(err) => {
+                    let failed = self
+                        .repo
+                        .update_download_state(&download.id, "failed", 0, None, Some(&err.message))
+                        .await?;
+                    self.emitter.emit_download_updated(DownloadUpdatedEvent {
+                        download: failed,
+                    });
+                    return Err(err);
+                }
+            }
+        } else {
+            let cancel_flag = Arc::new(AtomicBool::new(false));
+            if let Ok(mut guard) = self.download_cancellations.lock() {
+                guard.insert(download.id.clone(), Arc::clone(&cancel_flag));
+            }
+            let emitter = Arc::clone(&self.emitter);
+            let dl_snapshot = download.clone();
+            let progress_cb = Arc::new(move |received: u64, total: Option<u64>| {
+                let mut progress_dto = dl_snapshot.clone();
+                progress_dto.received_bytes = received as i64;
+                progress_dto.total_bytes = total.map(|t| t as i64);
+                emitter.emit_download_updated(DownloadUpdatedEvent {
+                    download: progress_dto,
+                });
+            });
+
+            let dl_res = self
+                .download
+                .download_url(&source_url, &save_path, Arc::clone(&cancel_flag), progress_cb)
+                .await;
+
+            if let Ok(mut guard) = self.download_cancellations.lock() {
+                guard.remove(&download.id);
+            }
+
+            match dl_res {
+                Ok(written) => {
+                    self.repo
+                        .update_download_state(
+                            &download.id,
+                            "completed",
+                            written as i64,
+                            Some(written as i64),
+                            None,
+                        )
+                        .await?
+                }
+                Err(err) => {
+                    let status = if cancel_flag.load(Ordering::SeqCst) {
+                        "cancelled"
+                    } else {
+                        "failed"
+                    };
+                    let failed = self
+                        .repo
+                        .update_download_state(&download.id, status, 0, None, Some(&err.message))
+                        .await?;
+                    self.emitter.emit_download_updated(DownloadUpdatedEvent {
+                        download: failed,
+                    });
+                    return Err(err);
+                }
+            }
+        };
+
+        self.emitter.emit_download_updated(DownloadUpdatedEvent {
+            download: result_dto.clone(),
+        });
+        Ok(result_dto)
+    }
+
+    pub async fn open_external(&self, url: &str) -> AppResult<bool> {
+        self.download.open_external_url(url).await
+    }
+
+    pub async fn clear_browsing_data(
+        &self,
+        clear_cookies: bool,
+        clear_cache: bool,
+        clear_history: bool,
+    ) -> AppResult<bool> {
+        if clear_cookies || clear_cache {
+            self.webview
+                .clear_browsing_data(clear_cookies, clear_cache)
+                .await?;
+        }
+        if clear_history {
+            self.repo.clear_history(None).await?;
+        }
+        Ok(true)
+    }
+
+    pub async fn list_bookmarks(
+        &self,
+        cursor: Option<&str>,
+        limit: usize,
+    ) -> AppResult<CursorPage<BookmarkDto>> {
+        self.repo.list_bookmarks(cursor, limit.clamp(1, 100)).await
+    }
+
+    pub async fn toggle_bookmark(
+        &self,
+        url: &str,
+        title: &str,
+    ) -> AppResult<(bool, Option<BookmarkDto>)> {
+        let parsed = Url::parse(url.trim())
+            .map_err(|_| AppError::browser_invalid_url("올바르지 않은 북마크 주소입니다."))?;
+        if !matches!(parsed.scheme(), "http" | "https") {
+            return Err(AppError::browser_invalid_url(
+                "일반 웹 페이지만 북마크에 추가할 수 있습니다.",
+            ));
+        }
+        let clean_title = if title.trim().is_empty() {
+            parsed.as_str()
+        } else {
+            title.trim()
+        };
+        self.repo.toggle_bookmark(parsed.as_str(), clean_title).await
+    }
+
+    pub async fn list_history(
+        &self,
+        query: Option<&str>,
+        cursor: Option<&str>,
+        limit: usize,
+    ) -> AppResult<CursorPage<HistoryDto>> {
+        self.repo
+            .list_history(query, cursor, limit.clamp(1, 100))
+            .await
+    }
+
+    pub async fn clear_history(&self, before_iso: Option<&str>) -> AppResult<u64> {
+        self.repo.clear_history(before_iso).await
+    }
+
+    pub async fn list_downloads(
+        &self,
+        cursor: Option<&str>,
+        limit: usize,
+    ) -> AppResult<CursorPage<DownloadDto>> {
+        self.repo.list_downloads(cursor, limit.clamp(1, 100)).await
+    }
+
+    pub async fn cancel_download(&self, download_id: &str) -> AppResult<bool> {
+        let existing = self
+            .repo
+            .get_download(download_id)
+            .await?
+            .ok_or_else(|| {
+                AppError::browser_download_failed("취소할 다운로드 항목을 찾을 수 없습니다.")
+            })?;
+
+        if let Ok(guard) = self.download_cancellations.lock() {
+            if let Some(flag) = guard.get(download_id) {
+                flag.store(true, Ordering::SeqCst);
+            }
+        }
+
+        if existing.status == "in_progress" {
+            let updated = self
+                .repo
+                .update_download_state(
+                    download_id,
+                    "cancelled",
+                    existing.received_bytes,
+                    existing.total_bytes,
+                    None,
+                )
+                .await?;
+            self.emitter
+                .emit_download_updated(DownloadUpdatedEvent { download: updated });
+            Ok(true)
+        } else {
+            Ok(false)
+        }
+    }
+
+    pub async fn open_download_file(&self, download_id: &str) -> AppResult<bool> {
+        let item = self
+            .repo
+            .get_download(download_id)
+            .await?
+            .ok_or_else(|| {
+                AppError::browser_download_failed("열 수 있는 다운로드 항목을 찾을 수 없습니다.")
+            })?;
+        self.download.open_file(Path::new(&item.save_path)).await
+    }
+
+    pub async fn open_download_folder(&self, download_id: &str) -> AppResult<bool> {
+        let item = self
+            .repo
+            .get_download(download_id)
+            .await?
+            .ok_or_else(|| {
+                AppError::browser_download_failed("폴더를 열 수 있는 다운로드 항목을 찾을 수 없습니다.")
+            })?;
+        self.download.open_folder(Path::new(&item.save_path)).await
+    }
+
+    pub async fn clear_download_history(&self, download_id: Option<&str>) -> AppResult<bool> {
+        self.repo.clear_download_history(download_id).await
     }
 
     pub fn dispatch_context_menu_action(
@@ -1408,5 +2092,342 @@ mod tests {
             serde_json::to_string(&crate::shared::error::AppError::browser_webview_crash("종료"))
                 .unwrap_or_default();
         assert!(crash_err_json.contains("\"code\":\"BROWSER_MODAL_WEBVIEW_CRASH\""));
+    }
+
+    #[tokio::test]
+    async fn 탭그룹_고정음소거_닫은탭복구_세션복원_로컬자동완성_부스트를_검증한다() {
+        let Some((service, repo, webview, _)) = create_test_browser().await else {
+            panic!("브라우저 테스트 서비스 생성 실패");
+        };
+
+        let Ok(group) = service.upsert_tab_group(None, "업무", "#4F46E5", Some(false)).await else {
+            panic!("탭 그룹 생성 실패");
+        };
+        let Ok(tab1) = repo.create_tab("https://docs.example.com", "문서", true).await else {
+            panic!("탭1 생성 실패");
+        };
+        let Ok(tab2) = repo.create_tab("https://mail.example.com", "메일", false).await else {
+            panic!("탭2 생성 실패");
+        };
+
+        // 그룹 할당, 고정, 음소거
+        assert!(service.assign_tab_group(&tab2.id, Some(&group.id)).await.is_ok());
+        let Ok(pinned) = service.toggle_pin_tab(&tab2.id).await else {
+            panic!("고정 토글 실패");
+        };
+        assert!(pinned.is_pinned);
+        let Ok(muted) = service.toggle_mute_tab(&tab2.id).await else {
+            panic!("음소거 토글 실패");
+        };
+        assert!(muted.is_muted);
+        assert!(webview.get_entry(&tab2.id).is_none_or(|e| e.muted));
+
+        // 닫은 탭 복구 시 메타데이터 보존
+        assert!(service.close_tab(&tab2.id).await.is_ok());
+        let Ok(Some(reopened)) = service.reopen_closed_tab().await else {
+            panic!("닫은 탭 복구 실패");
+        };
+        assert_eq!(reopened.url, "https://mail.example.com");
+        assert_eq!(reopened.group_id.as_deref(), Some(group.id.as_str()));
+        assert!(reopened.is_pinned);
+        assert!(reopened.is_muted);
+
+        // 그룹 삭제 시 소속 탭은 group_id = None 으로 전환
+        assert_eq!(service.delete_tab_group(&group.id).await, Ok(true));
+        let Ok(Some(after_del)) = repo.get_tab(&reopened.id).await else {
+            panic!("탭 조회 실패");
+        };
+        assert_eq!(after_del.group_id, None);
+
+        // 재시작 시 비활성 탭 절전 복원
+        assert!(service.restore_session_on_startup().await.is_ok());
+        let Ok((tabs, _, _)) = service.get_tabs().await else {
+            panic!("탭 목록 조회 실패");
+        };
+        assert!(tabs.iter().any(|t| t.id == tab1.id && t.is_sleeping));
+
+        // 로컬 자동완성 및 Boosts
+        assert!(service.navigate(&reopened.id, "rust async").await.is_ok());
+        let Ok((inline, items)) = service.get_autocomplete("docs.example", Some(5)).await else {
+            panic!("자동완성 조회 실패");
+        };
+        assert!(inline.is_some());
+        assert!(!items.is_empty());
+
+        let Ok(boost) = service
+            .upsert_boost("example.com", "body { color: #fff; }", "", true)
+            .await
+        else {
+            panic!("Boost 저장 실패");
+        };
+        assert_eq!(webview.synced_boosts.lock().map(|v| v.len()).unwrap_or(0), 1);
+        assert_eq!(service.delete_boost(&boost.id).await, Ok(true));
+    }
+
+    #[tokio::test]
+    async fn 리더모드_북마크_방문기록_다운로드_커서페이지네이션을_검증한다() {
+        let Some((service, repo, webview, emitter)) = create_test_browser().await else {
+            panic!("브라우저 테스트 서비스 생성 실패");
+        };
+
+        let Ok(tab) = repo.create_tab("https://article.example.com", "기사", true).await else {
+            panic!("탭 생성 실패");
+        };
+        if let Ok(mut html_map) = webview.mock_html_by_tab.lock() {
+            html_map.insert(
+                tab.id.clone(),
+                "<html><head><title>기사 제목</title></head><body><nav>네비</nav><article><p>본문 내용입니다.</p></article></body></html>".to_string(),
+            );
+        }
+
+        let Ok(reader) = service.get_reader_content(&tab.id).await else {
+            panic!("리더 모드 추출 실패");
+        };
+        assert_eq!(reader.title, "기사 제목");
+        assert!(reader.content_html.contains("본문 내용입니다."));
+        assert!(!reader.content_html.contains("네비"));
+
+        // 북마크 커서 페이지네이션
+        for i in 0..3 {
+            let url = format!("https://bm{i}.example.com");
+            let res = service.toggle_bookmark(&url, &format!("BM {i}")).await;
+            assert!(res.is_ok_and(|(added, _)| added));
+        }
+        let Ok(page1) = service.list_bookmarks(None, 2).await else {
+            panic!("북마크 1페이지 조회 실패");
+        };
+        assert_eq!(page1.items.len(), 2);
+        assert!(page1.has_more);
+        let Ok(page2) = service.list_bookmarks(page1.next_cursor.as_deref(), 2).await else {
+            panic!("북마크 2페이지 조회 실패");
+        };
+        assert_eq!(page2.items.len(), 1);
+        assert!(!page2.has_more);
+
+        // 페이지 저장 및 이미지 다운로드 + 이력 삭제
+        let Ok(dl_page) = service.save_page(&tab.id, None, "page").await else {
+            panic!("페이지 저장 실패");
+        };
+        assert_eq!(dl_page.status, "completed");
+        let Ok(dl_img) = service
+            .save_page(&tab.id, Some("https://cdn.example.com/pic.png"), "image")
+            .await
+        else {
+            panic!("이미지 저장 실패");
+        };
+        assert_eq!(dl_img.status, "completed");
+        assert!(emitter.download_updates.lock().map(|v| v.len()).unwrap_or(0) >= 2);
+        assert_eq!(service.open_download_file(&dl_img.id).await, Ok(true));
+        assert_eq!(service.open_download_folder(&dl_img.id).await, Ok(true));
+        assert_eq!(service.clear_download_history(Some(&dl_img.id)).await, Ok(true));
+
+        // 찾기, 인쇄, 외부 브라우저, 브라우징 데이터 초기화
+        assert_eq!(service.find_in_page(&tab.id, "본문", Some(true)).await, Ok(true));
+        assert!(emitter.find_results.lock().map(|v| v.len()).unwrap_or(0) >= 1);
+        assert_eq!(service.print_page(&tab.id).await, Ok(true));
+        assert_eq!(service.open_external("https://example.com").await, Ok(true));
+        assert!(service.open_external("javascript:alert(1)").await.is_err());
+        assert_eq!(service.clear_browsing_data(true, true, true).await, Ok(true));
+    }
+
+    #[tokio::test]
+    async fn 유닛3_예외_및_경계값_시나리오를_전수_검증한다() {
+        let Some((service, repo, webview, _)) = create_test_browser().await else {
+            panic!("브라우저 테스트 서비스 생성 실패");
+        };
+
+        // 1) 빈 닫은 탭 스택 -> Ok(None)
+        assert_eq!(service.reopen_closed_tab().await, Ok(None));
+
+        // 2) 비활성 탭 닫기 시 기존 활성 탭 유지 + 삭제된 그룹 탭 복구 시 group_id = None 폴백
+        let Ok(group) = service.upsert_tab_group(None, "임시", "#000000", None).await else {
+            panic!("그룹 생성 실패");
+        };
+        let Ok(active) = repo.create_tab("https://active.example.com", "활성", true).await else {
+            panic!("활성 탭 생성 실패");
+        };
+        let Ok(bg) = repo
+            .create_tab_with_meta("https://bg.example.com", "배경", Some(&group.id), false, true, false)
+            .await
+        else {
+            panic!("배경 탭 생성 실패");
+        };
+        assert!(service.activate_tab(&active.id).await.is_ok());
+        assert_eq!(service.close_tab(&bg.id).await, Ok(Some(active.id.clone())));
+        assert_eq!(service.delete_tab_group(&group.id).await, Ok(true));
+        let Ok(Some(restored)) = service.reopen_closed_tab().await else {
+            panic!("복구 실패");
+        };
+        assert_eq!(restored.group_id, None);
+        assert!(webview.get_entry(&restored.id).is_some_and(|e| e.muted));
+
+        // 3) 우측 분할 탭 닫기 시 좌측 탭 전체 뷰포트 복원
+        assert!(service
+            .set_viewport_bounds(ViewportBounds {
+                x: 0.0,
+                y: 0.0,
+                width: 1000.0,
+                height: 700.0,
+            })
+            .await
+            .is_ok());
+        assert!(service.activate_tab(&active.id).await.is_ok());
+        assert!(service
+            .set_split_view(true, Some(restored.id.clone()), Some(FocusedPane::Left), Some(0.5))
+            .await
+            .is_ok());
+        assert!(service.close_tab(&restored.id).await.is_ok());
+        assert!(webview
+            .get_entry(&active.id)
+            .and_then(|e| e.bounds)
+            .is_some_and(|b| (b.width - 1000.0).abs() < 0.01));
+
+        // 4) 자동완성 빈 문자열 / 0건 경계
+        assert_eq!(service.get_autocomplete("   ", Some(5)).await, Ok((None, Vec::new())));
+        assert_eq!(service.get_autocomplete("no_match_xyz_999", Some(5)).await, Ok((None, Vec::new())));
+
+        // 5) isEnabled: false Boosts 제외
+        assert!(service
+            .upsert_boost("disabled.example.com", "body{}", "", false)
+            .await
+            .is_ok());
+        assert_eq!(webview.synced_boosts.lock().map(|v| v.len()).unwrap_or(99), 0);
+
+        // 6) 리더 모드 빈 HTML 폴백 및 glance://* 거부
+        let reader_empty = service.get_reader_content(&active.id).await;
+        assert!(reader_empty.is_ok_and(|r| r.content_html.contains("표시할 본문 내용이 없습니다.")));
+        let Ok(internal_tab) = repo.create_tab("glance://settings", "설정", false).await else {
+            panic!("내부 탭 생성 실패");
+        };
+        assert_eq!(
+            service.get_reader_content(&internal_tab.id).await.err().map(|e| e.code),
+            Some("BROWSER_TOAST_INVALID_URL".to_string())
+        );
+
+        // 7) save_page 비허용 스킴 거부 및 이미 완료된 다운로드 취소 시 Ok(false)
+        assert_eq!(
+            service.save_page(&internal_tab.id, None, "page").await.err().map(|e| e.code),
+            Some("BROWSER_TOAST_INVALID_URL".to_string())
+        );
+        let Ok(dl) = service.save_page(&active.id, None, "page").await else {
+            panic!("저장 실패");
+        };
+        assert_eq!(service.cancel_download(&dl.id).await, Ok(false));
+
+        // 8) 데이터 초기화 조합별 분리 동작
+        assert_eq!(service.clear_browsing_data(true, false, false).await, Ok(true));
+        assert_eq!(service.clear_browsing_data(false, true, false).await, Ok(true));
+        let calls = webview
+            .cleared_browsing_data_calls
+            .lock()
+            .map(|v| v.clone())
+            .unwrap_or_default();
+        assert_eq!(calls, vec![(true, false), (false, true)]);
+    }
+
+    #[tokio::test]
+    async fn 유닛3_세부_경계값_업서트갱신_파일보존_세션동기화_음소거재적용을_검증한다() {
+        let temp_dir =
+            std::env::temp_dir().join(format!("glance-unit3-edge-{}", uuid::Uuid::new_v4()));
+        let _ = std::fs::create_dir_all(&temp_dir);
+
+        let Ok(pool) = init_in_memory_pool().await else {
+            panic!("DB 생성 실패");
+        };
+        let repo = BrowserRepository::new(pool.clone());
+        let webview = Arc::new(MockWebviewController::default());
+        let emitter = Arc::new(MockBrowserEventEmitter::default());
+        let dl_client = Arc::new(crate::clients::download::MockDownloadClient::new(
+            temp_dir.clone(),
+        ));
+        let service = BrowserService::new_with_deps(
+            BrowserRepository::new(pool),
+            Arc::clone(&webview) as Arc<dyn crate::clients::webview::WebviewController>,
+            Arc::clone(&emitter) as Arc<dyn super::BrowserEventEmitter>,
+            dl_client,
+            Arc::new(crate::domains::context::service::ContextReaderService::new()),
+            crate::domains::browser::adblock::AdblockConfigStore::default(),
+        );
+
+        // 1) restore_session_on_startup 직후 splitState.activeTabId 복원 + 음소거 절전 탭 activate_tab 재적용
+        let Ok(tab_a) = repo
+            .create_tab_with_meta("https://a.example.com", "A", None, false, false, true)
+            .await
+        else {
+            panic!("탭 A 생성 실패");
+        };
+        let Ok(tab_b) = repo
+            .create_tab_with_meta("https://b.example.com", "B", None, false, true, false)
+            .await
+        else {
+            panic!("탭 B 생성 실패");
+        };
+        assert!(service.restore_session_on_startup().await.is_ok());
+        let Ok((tabs_after_boot, _, split_after_boot)) = service.get_tabs().await else {
+            panic!("부팅 후 탭 조회 실패");
+        };
+        assert_eq!(split_after_boot.active_tab_id.as_deref(), Some(tab_a.id.as_str()));
+        assert!(tabs_after_boot.iter().any(|t| t.id == tab_b.id && t.is_sleeping));
+
+        assert!(service.activate_tab(&tab_b.id).await.is_ok());
+        assert!(webview.get_entry(&tab_b.id).is_some_and(|e| e.muted));
+
+        // 2) 동일 domainPattern upsert_boost 재호출 시 UNIQUE 충돌 없이 갱신
+        assert!(service
+            .upsert_boost("same.example.com", "body{color:red;}", "", true)
+            .await
+            .is_ok());
+        let Ok(updated_boost) = service
+            .upsert_boost("same.example.com", "body{color:blue;}", "", true)
+            .await
+        else {
+            panic!("동일 도메인 Boost 갱신 실패");
+        };
+        assert_eq!(updated_boost.custom_css, "body{color:blue;}");
+        assert_eq!(service.list_boosts().await.map(|v| v.len()), Ok(1));
+
+        // 3) 자동완성 빈 문자열 및 limit 0 / 대용량 경계
+        assert_eq!(service.get_autocomplete("", Some(0)).await, Ok((None, Vec::new())));
+        let Ok((_, items_capped)) = service.get_autocomplete("example.com", Some(0)).await else {
+            panic!("limit 0 자동완성 실패");
+        };
+        assert!(items_capped.len() <= 1);
+        let Ok((_, items_large)) = service.get_autocomplete("example.com", Some(500)).await else {
+            panic!("대용량 limit 자동완성 실패");
+        };
+        assert!(items_large.len() <= 20);
+
+        // 4) clear_download_history 시 DB 레코드만 삭제되고 실제 OS 파일은 잔존함 검증
+        let real_file = temp_dir.join("keep-me.txt");
+        assert!(std::fs::write(&real_file, b"hello").is_ok());
+        let Ok(dl_rec) = repo
+            .create_download(
+                Some(&tab_a.id),
+                "https://example.com/keep-me.txt",
+                "keep-me.txt",
+                &real_file.to_string_lossy(),
+            )
+            .await
+        else {
+            panic!("다운로드 레코드 생성 실패");
+        };
+        assert_eq!(service.clear_download_history(Some(&dl_rec.id)).await, Ok(true));
+        assert!(repo.get_download(&dl_rec.id).await.is_ok_and(|o| o.is_none()));
+        assert!(real_file.exists());
+
+        // 5) clear_browsing_data(false, false, true) 시 webview 캐시/쿠키 미호출 + DB 방문 기록만 삭제
+        assert!(repo.record_history_visit("https://hist.example.com", "Hist").await.is_ok());
+        assert_eq!(service.clear_browsing_data(false, false, true).await, Ok(true));
+        assert!(webview
+            .cleared_browsing_data_calls
+            .lock()
+            .map(|v| v.is_empty())
+            .unwrap_or(false));
+        assert!(service
+            .list_history(None, None, 10)
+            .await
+            .is_ok_and(|p| p.items.is_empty()));
+
+        let _ = std::fs::remove_dir_all(&temp_dir);
     }
 }
