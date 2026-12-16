@@ -18,11 +18,14 @@
   - `"UnitN에 대한 개발명세를 알려주세요"`로 질의해 `CURRENT_UNIT_SPEC.md`에 저장한다.
   - 응답에 `[1/M]` 형태의 분할 헤더가 포함된 경우, 마지막 파트(`[M/M]`)를 받을 때까지 `"UnitN 개발명세 [k/M] 이어서 알려주세요"`(`k=2..M`) 고정 문구로 루프 질의하여 `CURRENT_UNIT_SPEC.md`에 순서대로 이어 붙인다(Append).
   - **`attrib +R CURRENT_UNIT_SPEC.md` 읽기 전용 잠금은 모든 파트의 수신·병합이 완료된 직후에만 실행**한다. (단일 응답인 경우 저장 직후 잠금)
-- **1.5단계**: `/plan` → `/grill-me` 인터뷰 후 구현
+- **1.5단계 (구현 계획 승인 및 설계 인터뷰 필수 게이트)**:
+  - 명세 잠금 직후 코드 작성에 들어가기 전, 반드시 **구현 계획 아티팩트(`implementation_plan.md`, `RequestFeedback: true`)를 먼저 작성해 사용자에게 제출**한다.
+  - 동시에 모호하거나 선택이 필요한 설계 의사결정 항목을 `ask_question`(`/grill-me` 인터뷰)으로 질의해 **사용자의 명시적 진행 승인(`Proceed`)을 받은 후에만** 구현을 시작한다.
 - **2단계 (PR 오픈 및 검증)**:
   - 커밋·푸시 → `gh pr create --base develop` → `"UnitN에 대한 테스트 명세를 알려주세요"`로 질의해 `CURRENT_TEST_SPEC.md`에 저장한다.
   - 응답에 `[1/M]` 분할 헤더가 포함된 경우, `"UnitN 테스트 명세 [k/M] 이어서 알려주세요"`로 `[M/M]`까지 순차 병합한 뒤 `attrib +R CURRENT_TEST_SPEC.md`를 실행한다.
-  - 잠금 완료 후 `agy -p` 호출.
+  - 잠금 완료 후 `agy --dangerously-skip-permissions -p=...` 호출.
+  - **Rust 빌드·테스트 경로 고정**: Windows GNU 툴체인 한글 경로 이슈 방지를 위해 `cargo test`/`cargo check` 실행 시 `CARGO_TARGET_DIR=C:\cargo-target\glance`를 사용한다.
 - **PR 본문 고위험 리뷰 포인트 필수 기재**: `gh pr create --base develop` 시 일반 요약 외에 아래 5가지 항목을 별도 섹션으로 반드시 작성합니다. (해당 사항이 없으면 `'해당 없음'` 표기)
   1. DB 스키마·데이터 변경
   2. 보안·권한·민감 정보 마스킹·경로 가드
