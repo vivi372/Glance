@@ -792,13 +792,17 @@ impl BrowserService {
     }
 
     fn schedule_navigation_timeout(&self, tab_id: &str, url: &str, timeout_secs: u64) {
+        self.schedule_navigation_timeout_duration(tab_id, url, Duration::from_secs(timeout_secs));
+    }
+
+    fn schedule_navigation_timeout_duration(&self, tab_id: &str, url: &str, duration: Duration) {
         self.cancel_navigation_timeout(tab_id);
         let tab_id_owned = tab_id.to_string();
         let url_owned = url.to_string();
         let emitter = Arc::clone(&self.emitter);
 
         let handle = tokio::spawn(async move {
-            tokio::time::sleep(Duration::from_secs(timeout_secs)).await;
+            tokio::time::sleep(duration).await;
             emitter.emit_navigation_updated(NavigationUpdatedEvent {
                 tab_id: tab_id_owned,
                 url: url_owned.clone(),
@@ -816,6 +820,14 @@ impl BrowserService {
         if let Ok(mut guard) = self.timeout_tasks.lock() {
             guard.insert(tab_id.to_string(), handle);
         }
+    }
+
+    #[cfg(test)]
+    fn has_pending_timeout(&self, tab_id: &str) -> bool {
+        self.timeout_tasks
+            .lock()
+            .map(|guard| guard.contains_key(tab_id))
+            .unwrap_or(false)
     }
 
     fn cancel_navigation_timeout(&self, tab_id: &str) {
@@ -1239,13 +1251,35 @@ mod tests {
             panic!("탭3 생성 실패");
         };
 
-        // 1) 타임아웃 실제 취소 검증 (on_navigation_finished / HistoryAction::Stop / on_webview_crash)
-        service.schedule_navigation_timeout(&tab1.id, "https://left.example.com", 0);
-        // 0초라도 abort 후에는 에러 메시지가 발행되지 않아야 함 (50ms 타이머 테스트)
-        service.schedule_navigation_timeout(&tab1.id, "https://left.example.com", 1);
+        // 1) 타임아웃 실제 취소 및 회수 검증 (on_navigation_finished / HistoryAction::Stop / on_webview_crash 각각)
+        service.schedule_navigation_timeout_duration(
+            &tab1.id,
+            "https://left.example.com",
+            std::time::Duration::from_millis(50),
+        );
+        assert!(service.has_pending_timeout(&tab1.id));
         service.on_navigation_finished(&tab1.id, "https://left.example.com");
+        assert!(!service.has_pending_timeout(&tab1.id));
+
+        service.schedule_navigation_timeout_duration(
+            &tab1.id,
+            "https://left.example.com",
+            std::time::Duration::from_millis(50),
+        );
+        assert!(service.has_pending_timeout(&tab1.id));
         assert!(service.history_action(&tab1.id, HistoryAction::Stop).await.is_ok());
+        assert!(!service.has_pending_timeout(&tab1.id));
+
+        service.schedule_navigation_timeout_duration(
+            &tab1.id,
+            "https://left.example.com",
+            std::time::Duration::from_millis(50),
+        );
+        assert!(service.has_pending_timeout(&tab1.id));
         service.on_webview_crash(&tab1.id, "crashed");
+        assert!(!service.has_pending_timeout(&tab1.id));
+
+        tokio::time::sleep(std::time::Duration::from_millis(80)).await;
         let has_err = emitter
             .navigations
             .lock()
@@ -1303,5 +1337,76 @@ mod tests {
         let tab_json = serde_json::to_string(&tab1).unwrap_or_default();
         assert!(tab_json.contains("\"isActive\":"));
         assert!(tab_json.contains("\"lastActiveAt\":"));
+
+        let split_json = serde_json::to_string(&super::SplitStateDto {
+            enabled: true,
+            active_tab_id: Some("t1".to_string()),
+            split_tab_id: Some("t2".to_string()),
+            focused_pane: FocusedPane::Right,
+            split_ratio: 0.5,
+        })
+        .unwrap_or_default();
+        assert!(split_json.contains("\"activeTabId\":"));
+        assert!(split_json.contains("\"splitTabId\":"));
+        assert!(split_json.contains("\"focusedPane\":\"right\""));
+        assert!(split_json.contains("\"splitRatio\":0.5"));
+
+        let nav_json = serde_json::to_string(&super::NavigationUpdatedEvent {
+            tab_id: "t1".to_string(),
+            url: "https://example.com".to_string(),
+            title: "Example".to_string(),
+            is_loading: false,
+            can_go_back: true,
+            can_go_forward: false,
+            is_translated: Some(false),
+            error_message: None,
+        })
+        .unwrap_or_default();
+        assert!(nav_json.contains("\"tabId\":"));
+        assert!(nav_json.contains("\"isLoading\":"));
+        assert!(nav_json.contains("\"canGoBack\":"));
+        assert!(nav_json.contains("\"canGoForward\":"));
+
+        let tab_state_json = serde_json::to_string(&super::TabStateChangedEvent {
+            tab_id: "t1".to_string(),
+            is_active: true,
+            is_sleeping: false,
+            is_pinned: false,
+            is_muted: false,
+            is_audible: false,
+            focused_pane: Some(FocusedPane::Left),
+        })
+        .unwrap_or_default();
+        assert!(tab_state_json.contains("\"isSleeping\":"));
+        assert!(tab_state_json.contains("\"isPinned\":"));
+        assert!(tab_state_json.contains("\"isMuted\":"));
+        assert!(tab_state_json.contains("\"isAudible\":"));
+
+        let crash_evt_json = serde_json::to_string(&super::WebviewCrashedEvent {
+            tab_id: "t1".to_string(),
+            reason: "crash".to_string(),
+        })
+        .unwrap_or_default();
+        assert!(crash_evt_json.contains("\"tabId\":"));
+
+        let ctx_evt_json = serde_json::to_string(&super::ContextMenuActionEvent {
+            tab_id: "t1".to_string(),
+            action: "new_tab".to_string(),
+            link_url: Some("https://example.com".to_string()),
+            image_url: None,
+        })
+        .unwrap_or_default();
+        assert!(ctx_evt_json.contains("\"linkUrl\":"));
+
+        let invalid_url_json =
+            serde_json::to_string(&crate::shared::error::AppError::browser_invalid_url("오류"))
+                .unwrap_or_default();
+        assert!(invalid_url_json.contains("\"code\":\"BROWSER_TOAST_INVALID_URL\""));
+        assert!(invalid_url_json.contains("\"message\":"));
+
+        let crash_err_json =
+            serde_json::to_string(&crate::shared::error::AppError::browser_webview_crash("종료"))
+                .unwrap_or_default();
+        assert!(crash_err_json.contains("\"code\":\"BROWSER_MODAL_WEBVIEW_CRASH\""));
     }
 }
