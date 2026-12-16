@@ -1020,7 +1020,7 @@ pub fn crop_region_to_base64(
     height: u32,
 ) -> AppResult<String> {
     use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
-    let jpeg = crate::domains::context::service::crop_region_jpeg(png_bytes, x, y, width, height)?;
+    let jpeg = crate::shared::image_codec::crop_region_jpeg(png_bytes, x, y, width, height)?;
     Ok(BASE64.encode(jpeg))
 }
 
