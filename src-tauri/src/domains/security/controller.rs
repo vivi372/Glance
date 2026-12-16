@@ -4,7 +4,7 @@ use uuid::Uuid;
 
 use crate::domains::security::repository::BlockedDomainDto;
 use crate::shared::error::AppResult;
-use crate::shared::logger::log_info;
+use crate::shared::logger::{log_error, log_info};
 use crate::AppState;
 
 #[derive(Debug, Serialize)]
@@ -31,24 +31,42 @@ pub async fn security_list_blocked_domains(
 ) -> AppResult<BlockedDomainListResponse> {
     let trace_id = Uuid::new_v4().to_string();
     log_info(&trace_id, "security::controller", "security_list_blocked_domains 호출");
-    let items = state.security.list_blocked_domains().await?;
-    Ok(BlockedDomainListResponse { items })
+    match state.security.list_blocked_domains().await {
+        Ok(items) => Ok(BlockedDomainListResponse { items }),
+        Err(err) => {
+            log_error(
+                &trace_id,
+                "security::controller",
+                &format!("security_list_blocked_domains 실패 [{}]: {}", err.code, err.message),
+            );
+            Err(err)
+        }
+    }
 }
 
 #[tauri::command]
-#[allow(non_snake_case)]
 pub async fn security_upsert_blocked_domain(
     state: State<'_, AppState>,
-    domainPattern: String,
-    isEnabled: bool,
+    domain_pattern: String,
+    is_enabled: bool,
 ) -> AppResult<BlockedDomainItemResponse> {
     let trace_id = Uuid::new_v4().to_string();
     log_info(&trace_id, "security::controller", "security_upsert_blocked_domain 호출");
-    let item = state
+    match state
         .security
-        .upsert_blocked_domain(&domainPattern, isEnabled)
-        .await?;
-    Ok(BlockedDomainItemResponse { item })
+        .upsert_blocked_domain(&domain_pattern, is_enabled)
+        .await
+    {
+        Ok(item) => Ok(BlockedDomainItemResponse { item }),
+        Err(err) => {
+            log_error(
+                &trace_id,
+                "security::controller",
+                &format!("security_upsert_blocked_domain 실패 [{}]: {}", err.code, err.message),
+            );
+            Err(err)
+        }
+    }
 }
 
 #[tauri::command]
@@ -58,6 +76,15 @@ pub async fn security_delete_blocked_domain(
 ) -> AppResult<DeleteSuccessResponse> {
     let trace_id = Uuid::new_v4().to_string();
     log_info(&trace_id, "security::controller", "security_delete_blocked_domain 호출");
-    let success = state.security.delete_blocked_domain(&id).await?;
-    Ok(DeleteSuccessResponse { success })
+    match state.security.delete_blocked_domain(&id).await {
+        Ok(success) => Ok(DeleteSuccessResponse { success }),
+        Err(err) => {
+            log_error(
+                &trace_id,
+                "security::controller",
+                &format!("security_delete_blocked_domain 실패 [{}]: {}", err.code, err.message),
+            );
+            Err(err)
+        }
+    }
 }

@@ -145,4 +145,14 @@ mod tests {
             .unwrap_or((0,));
         assert!(count.0 >= 11, "기본 시드 개수가 부족합니다: {}", count.0);
     }
+
+    #[tokio::test]
+    async fn db_초기화_실패시_표준_모달_에러를_반환한다() {
+        let invalid_db_path = std::env::temp_dir();
+        let res = super::init_sqlite_pool(&invalid_db_path, "test-fail").await;
+        assert!(res.is_err());
+        if let Err(err) = res {
+            assert_eq!(err.code, "SYSTEM_MODAL_DB_INIT_FAILED");
+        }
+    }
 }

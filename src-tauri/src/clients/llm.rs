@@ -47,7 +47,7 @@ impl HttpLlmClient {
         let http = reqwest::Client::builder()
             .timeout(Duration::from_secs(5))
             .build()
-            .map_err(|_| AppError::connection_failed("HTTP 클라이언트를 초기화할 수 없습니다."))?;
+            .map_err(|_| AppError::connection_failed("연결 확인을 준비할 수 없습니다."))?;
         Ok(Self { http })
     }
 }
@@ -65,6 +65,8 @@ impl LlmClient for HttpLlmClient {
                 let base = input
                     .base_url
                     .as_deref()
+                    .map(str::trim)
+                    .filter(|u| !u.is_empty())
                     .unwrap_or("https://api.openai.com/v1")
                     .trim_end_matches('/');
                 let mut req = self.http.get(format!("{base}/models"));
@@ -77,6 +79,8 @@ impl LlmClient for HttpLlmClient {
                 let base = input
                     .base_url
                     .as_deref()
+                    .map(str::trim)
+                    .filter(|u| !u.is_empty())
                     .unwrap_or("http://localhost:11434")
                     .trim_end_matches('/');
                 self.http.get(format!("{base}/api/tags")).send().await
@@ -85,6 +89,8 @@ impl LlmClient for HttpLlmClient {
                 let base = input
                     .base_url
                     .as_deref()
+                    .map(str::trim)
+                    .filter(|u| !u.is_empty())
                     .unwrap_or("https://generativelanguage.googleapis.com")
                     .trim_end_matches('/');
                 let key = input

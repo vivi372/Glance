@@ -73,6 +73,11 @@ pub fn run() {
             ));
             let security_service = Arc::new(SecurityService::new(SecurityRepository::new(pool)));
 
+            if let Err(keychain_err) = tauri::async_runtime::block_on(settings_service.check_keyring_availability()) {
+                log_error(&trace_id, "app::setup", &keychain_err.to_string());
+                let _ = app.emit("settings:keychain_unavailable", keychain_err);
+            }
+
             spawn_theme_watcher(app.handle().clone(), Arc::clone(&settings_service));
 
             app.manage(AppState {

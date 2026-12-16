@@ -34,14 +34,15 @@ pub fn init_logger(app_data_dir: &Path) -> Result<(), String> {
 pub fn mask_sensitive(input: &str) -> String {
     let mut masked = input.to_string();
 
-    // OpenAI / Gemini / Bearer 스타일 시크릿 패턴
-    let patterns: [(&str, &str); 6] = [
+    // OpenAI / Gemini / Bearer / JSON 키-값 / 복수 쿠키 헤더 스타일 시크릿 패턴
+    let patterns: [(&str, &str); 7] = [
         (r"(?i)(bearer\s+)[A-Za-z0-9\-._~+/]+=*", "${1}***"),
         (r"sk-[A-Za-z0-9\-_]{8,}", "***"),
         (r"AIza[0-9A-Za-z\-_]{10,}", "***"),
+        (r"(?i)(cookie\s*[:=]\s*)[^,\r\n}]+", "${1}***"),
         (
-            r#"(?i)(api[_-]?key|token|cookie|password|secret)\s*([:=])\s*["']?([^"'\s,;]+)["']?"#,
-            "${1}${2}***",
+            r#"(?i)(["']?(?:api[_-]?key|token|cookie|password|secret)["']?\s*[:=]\s*["']?)([^"'\s,;}\]]+)(["']?)"#,
+            "${1}***${3}",
         ),
         (r"\b\d{6}-[1-4]\d{6}\b", "[MASKED]"),
         (r"\b(?:\d{4}[-\s]?){3}\d{4}\b", "[MASKED]"),
@@ -97,14 +98,16 @@ mod tests {
     use super::mask_sensitive;
 
     #[test]
-    fn 민감_정보_패턴을_모두_마스킹한다() {
-        let raw = "Authorization: Bearer abcdef123456, apiKey=sk-secretkey123456, AIzaSyD1234567890, cookie=session_xyz, rrn=900101-1234567, card=1234-5678-9012-3456";
+    fn 민감_정보_패턴과_json_복수_쿠키를_모두_마스킹한다() {
+        let raw = r#"Authorization: Bearer abcdef123456, {"apiKey":"sk-secretkey123456","token":"tok_999"}, AIzaSyD1234567890, Cookie: sid=abc123; csrf=xyz789; theme=dark, rrn=900101-1234567, card=1234-5678-9012-3456"#;
         let masked = mask_sensitive(raw);
 
         assert!(!masked.contains("abcdef123456"));
         assert!(!masked.contains("sk-secretkey123456"));
+        assert!(!masked.contains("tok_999"));
         assert!(!masked.contains("AIzaSyD1234567890"));
-        assert!(!masked.contains("session_xyz"));
+        assert!(!masked.contains("sid=abc123"));
+        assert!(!masked.contains("csrf=xyz789"));
         assert!(!masked.contains("900101-1234567"));
         assert!(!masked.contains("1234-5678-9012-3456"));
         assert!(masked.contains("***"));

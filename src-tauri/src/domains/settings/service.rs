@@ -44,6 +44,7 @@ pub struct AppSettingsPatch {
 #[serde(rename_all = "camelCase")]
 pub struct ProviderConfigDto {
     pub provider_type: ProviderType,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub base_url: Option<String>,
     pub model: String,
     pub has_api_key: bool,
@@ -216,6 +217,7 @@ impl SettingsService {
         model: String,
         api_key: Option<String>,
         set_active: bool,
+        trace_id: &str,
     ) -> AppResult<SaveProviderResult> {
         let trimmed_model = model.trim().to_string();
         if trimmed_model.is_empty() {
@@ -224,7 +226,7 @@ impl SettingsService {
 
         let storage_backend = if let Some(key) = api_key.filter(|k| !k.trim().is_empty()) {
             self.keyring
-                .save_secret(&keyring_account(provider_type), key.trim())
+                .save_secret(&keyring_account(provider_type), key.trim(), trace_id)
                 .await?
         } else {
             StorageBackend::CredentialManager
@@ -294,6 +296,10 @@ impl SettingsService {
         self.os.detect_system_theme().await
     }
 
+    pub async fn check_keyring_availability(&self) -> AppResult<()> {
+        self.keyring.check_availability().await
+    }
+
     async fn resolve_theme(&self, pref: &str) -> OsTheme {
         match pref {
             "dark" => OsTheme::Dark,
@@ -304,7 +310,7 @@ impl SettingsService {
 
     async fn upsert_json<T: Serialize>(&self, key: &str, value: &T) -> AppResult<()> {
         let json = serde_json::to_string(value)
-            .map_err(|_| AppError::internal_toast("설정 직렬화에 실패했습니다."))?;
+            .map_err(|_| AppError::internal_toast("설정 정보를 저장할 수 없습니다."))?;
         self.repo.upsert_setting(key, &json).await
     }
 }
@@ -416,6 +422,7 @@ mod tests {
                 "gemini-2.5-flash".to_string(),
                 Some("AIzaSySecretKey12345".to_string()),
                 true,
+                "test-trace",
             )
             .await;
         assert!(saved.is_ok());

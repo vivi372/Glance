@@ -26,7 +26,13 @@ pub enum StorageBackend {
 
 #[async_trait]
 pub trait KeyringClient: Send + Sync {
-    async fn save_secret(&self, account: &str, secret: &str) -> AppResult<StorageBackend>;
+    async fn check_availability(&self) -> AppResult<()>;
+    async fn save_secret(
+        &self,
+        account: &str,
+        secret: &str,
+        trace_id: &str,
+    ) -> AppResult<StorageBackend>;
     async fn get_secret(&self, account: &str) -> AppResult<Option<String>>;
     async fn delete_secret(&self, account: &str) -> AppResult<()>;
 }
@@ -118,7 +124,7 @@ impl HybridKeyringClient {
         }
 
         let plaintext = serde_json::to_vec(map)
-            .map_err(|_| AppError::internal_toast("자격 증명 직렬화에 실패했습니다."))?;
+            .map_err(|_| AppError::internal_toast("자격 증명 데이터를 준비할 수 없습니다."))?;
         let encrypted = encrypt_blob(&plaintext, self.path_guard.app_data_dir())?;
         std::fs::write(&path, encrypted)
             .map_err(|_| AppError::internal_toast("암호화된 자격 증명 저장에 실패했습니다."))?;
@@ -128,13 +134,25 @@ impl HybridKeyringClient {
 
 #[async_trait]
 impl KeyringClient for HybridKeyringClient {
-    async fn save_secret(&self, account: &str, secret: &str) -> AppResult<StorageBackend> {
+    async fn check_availability(&self) -> AppResult<()> {
+        match self.try_credential_manager_get("__glance_probe__") {
+            Ok(_) => Ok(()),
+            Err(_) => Err(AppError::keychain_unavailable()),
+        }
+    }
+
+    async fn save_secret(
+        &self,
+        account: &str,
+        secret: &str,
+        trace_id: &str,
+    ) -> AppResult<StorageBackend> {
         if self.try_credential_manager_save(account, secret).is_ok() {
             return Ok(StorageBackend::CredentialManager);
         }
 
         log_warn(
-            "keyring",
+            trace_id,
             "clients::keyring",
             "Credential Manager 저장 불가로 암호화 로컬 파일 폴백으로 전환합니다.",
         );
@@ -187,40 +205,40 @@ struct EncryptedEnvelope {
 fn encrypt_blob(plaintext: &[u8], app_data_dir: &Path) -> AppResult<Vec<u8>> {
     #[cfg(windows)]
     if let Ok(dpapi_bytes) = dpapi_protect(plaintext) {
-        let env = EncryptedEnvelope {
-            mode: "dpapi".to_string(),
-            nonce_b64: None,
-            cipher_b64: BASE64.encode(dpapi_bytes),
-        };
-        return serde_json::to_vec(&env)
-            .map_err(|_| AppError::internal_toast("자격 증명 암호화 인코딩에 실패했습니다."));
-    }
-
-    let key = derive_aes_key(app_data_dir);
-    let cipher = Aes256Gcm::new_from_slice(&key)
-        .map_err(|_| AppError::internal_toast("암호화 키 초기화에 실패했습니다."))?;
-    let mut nonce_bytes = [0u8; 12];
-    rand::thread_rng().fill_bytes(&mut nonce_bytes);
-    let nonce = Nonce::from_slice(&nonce_bytes);
-    let ciphertext = cipher
-        .encrypt(nonce, plaintext)
-        .map_err(|_| AppError::internal_toast("자격 증명 암호화에 실패했습니다."))?;
-
     let env = EncryptedEnvelope {
-        mode: "aes256gcm".to_string(),
-        nonce_b64: Some(BASE64.encode(nonce_bytes)),
-        cipher_b64: BASE64.encode(ciphertext),
+        mode: "dpapi".to_string(),
+        nonce_b64: None,
+        cipher_b64: BASE64.encode(dpapi_bytes),
     };
-    serde_json::to_vec(&env)
-        .map_err(|_| AppError::internal_toast("자격 증명 암호화 인코딩에 실패했습니다."))
+    return serde_json::to_vec(&env)
+        .map_err(|_| AppError::internal_toast("자격 증명을 암호화하여 저장할 수 없습니다."));
+}
+
+let key = derive_aes_key(app_data_dir);
+let cipher = Aes256Gcm::new_from_slice(&key)
+    .map_err(|_| AppError::internal_toast("암호화 키를 준비할 수 없습니다."))?;
+let mut nonce_bytes = [0u8; 12];
+rand::thread_rng().fill_bytes(&mut nonce_bytes);
+let nonce = Nonce::from_slice(&nonce_bytes);
+let ciphertext = cipher
+    .encrypt(nonce, plaintext)
+    .map_err(|_| AppError::internal_toast("자격 증명 암호화에 실패했습니다."))?;
+
+let env = EncryptedEnvelope {
+    mode: "aes256gcm".to_string(),
+    nonce_b64: Some(BASE64.encode(nonce_bytes)),
+    cipher_b64: BASE64.encode(ciphertext),
+};
+serde_json::to_vec(&env)
+    .map_err(|_| AppError::internal_toast("자격 증명을 암호화하여 저장할 수 없습니다."))
 }
 
 fn decrypt_blob(blob: &[u8], app_data_dir: &Path) -> AppResult<Vec<u8>> {
     let env: EncryptedEnvelope = serde_json::from_slice(blob)
-        .map_err(|_| AppError::internal_toast("자격 증명 파일 디코딩에 실패했습니다."))?;
+        .map_err(|_| AppError::internal_toast("저장된 자격 증명 형식이 올바르지 않습니다."))?;
     let cipher_bytes = BASE64
         .decode(&env.cipher_b64)
-        .map_err(|_| AppError::internal_toast("자격 증명 암호문 디코딩에 실패했습니다."))?;
+        .map_err(|_| AppError::internal_toast("저장된 자격 증명을 읽을 수 없습니다."))?;
 
     if env.mode == "dpapi" {
         #[cfg(windows)]
@@ -230,20 +248,25 @@ fn decrypt_blob(blob: &[u8], app_data_dir: &Path) -> AppResult<Vec<u8>> {
         #[cfg(not(windows))]
         {
             return Err(AppError::internal_toast(
-                "현재 환경에서는 DPAPI 복호화를 지원하지 않습니다.",
+                "현재 환경에서는 저장된 자격 증명을 복호화할 수 없습니다.",
             ));
         }
     }
 
     let nonce_b64 = env
         .nonce_b64
-        .ok_or_else(|| AppError::internal_toast("암호화 논스가 누락되었습니다."))?;
+        .ok_or_else(|| AppError::internal_toast("저장된 자격 증명 형식이 올바르지 않습니다."))?;
     let nonce_bytes = BASE64
         .decode(nonce_b64)
-        .map_err(|_| AppError::internal_toast("암호화 논스 디코딩에 실패했습니다."))?;
+        .map_err(|_| AppError::internal_toast("저장된 자격 증명을 읽을 수 없습니다."))?;
+    if nonce_bytes.len() != 12 {
+        return Err(AppError::internal_toast(
+            "저장된 자격 증명 형식이 손상되어 읽을 수 없습니다.",
+        ));
+    }
     let key = derive_aes_key(app_data_dir);
     let cipher = Aes256Gcm::new_from_slice(&key)
-        .map_err(|_| AppError::internal_toast("복호화 키 초기화에 실패했습니다."))?;
+        .map_err(|_| AppError::internal_toast("복호화 키를 준비할 수 없습니다."))?;
     let nonce = Nonce::from_slice(&nonce_bytes);
     cipher
         .decrypt(nonce, cipher_bytes.as_ref())
@@ -359,11 +382,29 @@ impl InMemoryKeyringClient {
 
 #[async_trait]
 impl KeyringClient for InMemoryKeyringClient {
-    async fn save_secret(&self, account: &str, secret: &str) -> AppResult<StorageBackend> {
+    async fn check_availability(&self) -> AppResult<()> {
+        let backend = self
+            .backend
+            .lock()
+            .map(|b| *b)
+            .unwrap_or(StorageBackend::CredentialManager);
+        if backend == StorageBackend::EncryptedFile {
+            Err(AppError::keychain_unavailable())
+        } else {
+            Ok(())
+        }
+    }
+
+    async fn save_secret(
+        &self,
+        account: &str,
+        secret: &str,
+        _trace_id: &str,
+    ) -> AppResult<StorageBackend> {
         let mut guard = self
             .secrets
             .lock()
-            .map_err(|_| AppError::internal_toast("인메모리 키링 잠금 실패"))?;
+            .map_err(|_| AppError::internal_toast("자격 증명 저장소에 접근할 수 없습니다."))?;
         guard.insert(account.to_string(), secret.to_string());
         let backend = self
             .backend
@@ -377,7 +418,7 @@ impl KeyringClient for InMemoryKeyringClient {
         let guard = self
             .secrets
             .lock()
-            .map_err(|_| AppError::internal_toast("인메모리 키링 잠금 실패"))?;
+            .map_err(|_| AppError::internal_toast("자격 증명 저장소에 접근할 수 없습니다."))?;
         Ok(guard.get(account).cloned())
     }
 
@@ -385,7 +426,7 @@ impl KeyringClient for InMemoryKeyringClient {
         let mut guard = self
             .secrets
             .lock()
-            .map_err(|_| AppError::internal_toast("인메모리 키링 잠금 실패"))?;
+            .map_err(|_| AppError::internal_toast("자격 증명 저장소에 접근할 수 없습니다."))?;
         guard.remove(account);
         Ok(())
     }
@@ -403,9 +444,13 @@ mod tests {
         let client = HybridKeyringClient::new_with_forced_fallback(guard);
 
         let backend = client
-            .save_secret("provider:openai_compat", "sk-test-secret-123456")
+            .save_secret("provider:openai_compat", "sk-test-secret-123456", "test-trace")
             .await;
         assert_eq!(backend, Ok(StorageBackend::EncryptedFile));
+        assert_eq!(
+            client.check_availability().await.err().map(|e| e.code),
+            Some("SETTINGS_MODAL_KEYCHAIN_UNAVAILABLE".to_string())
+        );
 
         let loaded = client.get_secret("provider:openai_compat").await;
         assert_eq!(loaded, Ok(Some("sk-test-secret-123456".to_string())));
@@ -416,5 +461,12 @@ mod tests {
         assert!(!raw_text.contains("sk-test-secret-123456"));
 
         let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn 잘못된_길이_논스_복호화시_패닉없이_에러를_반환한다() {
+        let bad_blob = br#"{"mode":"aes256gcm","nonce_b64":"AAAA","cipher_b64":"AAAA"}"#;
+        let res = super::decrypt_blob(bad_blob, std::path::Path::new("C:/temp"));
+        assert!(res.is_err());
     }
 }
