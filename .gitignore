@@ -1,0 +1,25 @@
+# 임시 명세 파일 (AGENTS.md 규칙)
+CURRENT_UNIT_SPEC.md
+CURRENT_TEST_SPEC.md
+
+# Node / WebdriverIO
+node_modules/
+dist/
+npm-debug.log*
+
+# Rust / Tauri
+target/
+src-tauri/target/
+
+# 환경 변수 및 로컬 DB/시크릿
+.env
+.env.*
+!.env.example
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+
+# OS / IDE
+.DS_Store
+Thumbs.db
