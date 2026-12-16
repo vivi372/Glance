@@ -144,8 +144,7 @@ impl ContextService {
                 } else {
                     raw.title
                 };
-                let is_visual_limit =
-                    raw.is_visual_limit || (body_text.chars().count() < 200 && elements.is_empty());
+                let is_visual_limit = raw.is_visual_limit && body_text.chars().count() < 200;
 
                 CollectedTabContext {
                     tab_id: tab_id.to_string(),
@@ -405,5 +404,34 @@ mod tests {
         ctx.cache_thumbnail("active-tab", resized_jpeg);
         let b64_map = ctx.get_thumbnails_base64(&["active-tab".to_string()]);
         assert!(b64_map.contains_key("active-tab"));
+
+        // 5) 상호작용 요소 150개 상한 절단 및 짧은 텍스트 비시각 페이지 오판 방지
+        let many_elements: Vec<crate::clients::webview::RawDomElement> = (0..180)
+            .map(|i| crate::clients::webview::RawDomElement {
+                ai_id: format!("ai-{i}"),
+                tag: "button".to_string(),
+                role: None,
+                input_type: None,
+                label: Some("버튼".to_string()),
+            })
+            .collect();
+        if let Ok(mut map) = webview.mock_dom_by_tab.lock() {
+            map.insert(
+                "cap-tab".to_string(),
+                RawDomContext {
+                    url: "https://example.com/cap".to_string(),
+                    title: "상한 테스트".to_string(),
+                    body_text: "짧은 안내문".to_string(),
+                    elements: many_elements,
+                    has_sensitive_input: false,
+                    is_visual_limit: false,
+                },
+            );
+        }
+        let cap_ctx = ctx
+            .collect_tab_context("cap-tab", "https://example.com/cap", "상한 테스트", false)
+            .await;
+        assert_eq!(cap_ctx.elements.len(), 150);
+        assert!(!cap_ctx.is_visual_limit);
     }
 }

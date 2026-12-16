@@ -13,6 +13,7 @@
   const CTX_TOKEN = '__GLANCE_CTX_TOKEN__';
 
   const MENU_ITEMS = [
+    { action: 'region_capture', label: '영역 캡처해서 AI에게 묻기' },
     { action: 'new_tab', label: '새 탭으로 열기', requiresLink: true },
     { action: 'preview', label: '미니 프리뷰로 열기', requiresLink: true },
     { action: 'copy_link', label: '링크 주소 복사', requiresLink: true },
@@ -36,6 +37,12 @@
 
   function dispatchAction(action, linkUrl, imageUrl) {
     removeMenu();
+    if (action === 'region_capture') {
+      if (window.__GLANCE_COLLECT_API__ && window.__GLANCE_COLLECT_API__.startRegionCapture) {
+        window.__GLANCE_COLLECT_API__.startRegionCapture();
+      }
+      return;
+    }
     if (action === 'copy_link' && linkUrl && navigator.clipboard) {
       navigator.clipboard.writeText(linkUrl).catch(() => {});
     }

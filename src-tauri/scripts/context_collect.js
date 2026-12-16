@@ -16,6 +16,14 @@
   function isVisible(el) {
     const rect = el.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) return false;
+    if (
+      rect.bottom < 0 ||
+      rect.right < 0 ||
+      rect.top > window.innerHeight ||
+      rect.left > window.innerWidth
+    ) {
+      return false;
+    }
     const style = window.getComputedStyle(el);
     return style.visibility !== 'hidden' && style.display !== 'none' && style.opacity !== '0';
   }
@@ -76,9 +84,22 @@
     }
 
     const bodyText = (document.body?.innerText || '').trim().slice(0, MAX_TEXT_CHARS);
-    const hasVisualMedia =
-      document.querySelectorAll('canvas,svg,img,embed[type="application/pdf"]').length > 0;
-    const isPdf = (document.contentType || '').includes('pdf');
+    const hasCanvasOrSvg = Array.from(document.querySelectorAll('canvas,svg')).some((el) => {
+      const r = el.getBoundingClientRect();
+      return r.width >= 48 && r.height >= 48;
+    });
+    const hasHighResImg = Array.from(document.querySelectorAll('img')).some((img) => {
+      const r = img.getBoundingClientRect();
+      return (
+        img.naturalWidth >= 300 ||
+        img.naturalHeight >= 300 ||
+        r.width >= 300 ||
+        r.height >= 300
+      );
+    });
+    const hasPdfEmbed = document.querySelectorAll('embed[type="application/pdf"]').length > 0;
+    const isPdf = (document.contentType || '').includes('pdf') || hasPdfEmbed;
+    const hasVisualMedia = hasCanvasOrSvg || hasHighResImg;
 
     return {
       url: window.location.href,
@@ -91,8 +112,8 @@
   }
 
   function showCaptureMask(durationMs) {
-    const targets = Array.from(
-      document.querySelectorAll('input[type="password"],input[autocomplete*="cc-"]'),
+    const targets = Array.from(document.querySelectorAll('input,textarea')).filter((el) =>
+      isSensitiveField(el),
     );
     const overlays = [];
     for (const el of targets) {
@@ -115,12 +136,12 @@
     }, durationMs || 50);
   }
 
-  let selectionBtn = null;
+  let selectionHost = null;
   function removeSelectionBtn() {
-    if (selectionBtn && selectionBtn.parentNode) {
-      selectionBtn.parentNode.removeChild(selectionBtn);
+    if (selectionHost && selectionHost.parentNode) {
+      selectionHost.parentNode.removeChild(selectionHost);
     }
-    selectionBtn = null;
+    selectionHost = null;
   }
 
   document.addEventListener('mouseup', (event) => {
@@ -129,13 +150,16 @@
     removeSelectionBtn();
     if (!sel) return;
 
+    const host = document.createElement('div');
+    host.style.position = 'fixed';
+    host.style.left = `${Math.min(event.clientX + 8, window.innerWidth - 110)}px`;
+    host.style.top = `${Math.min(event.clientY + 8, window.innerHeight - 36)}px`;
+    host.style.zIndex = '2147483647';
+
+    const shadow = host.attachShadow({ mode: 'open' });
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.textContent = 'AI에게 묻기';
-    btn.style.position = 'fixed';
-    btn.style.left = `${Math.min(event.clientX + 8, window.innerWidth - 110)}px`;
-    btn.style.top = `${Math.min(event.clientY + 8, window.innerHeight - 36)}px`;
-    btn.style.zIndex = '2147483647';
     btn.style.padding = '5px 10px';
     btn.style.borderRadius = '8px';
     btn.style.border = '1px solid rgba(255,255,255,0.2)';
@@ -149,12 +173,98 @@
       const params = new URLSearchParams({ token: CTX_TOKEN, text: sel.slice(0, 2000) });
       window.location.href = `glance-cmd://selection-asked?${params.toString()}`;
     });
-    document.documentElement.appendChild(btn);
-    selectionBtn = btn;
+    shadow.appendChild(btn);
+    document.documentElement.appendChild(host);
+    selectionHost = host;
   });
+
+  function startRegionCapture() {
+    const host = document.createElement('div');
+    host.style.position = 'fixed';
+    host.style.inset = '0';
+    host.style.zIndex = '2147483647';
+    const shadow = host.attachShadow({ mode: 'open' });
+
+    const backdrop = document.createElement('div');
+    backdrop.style.position = 'fixed';
+    backdrop.style.inset = '0';
+    backdrop.style.background = 'rgba(0,0,0,0.25)';
+    backdrop.style.cursor = 'crosshair';
+
+    const box = document.createElement('div');
+    box.style.position = 'fixed';
+    box.style.border = '2px solid #60a5fa';
+    box.style.background = 'rgba(96,165,250,0.15)';
+    box.style.display = 'none';
+    backdrop.appendChild(box);
+    shadow.appendChild(backdrop);
+
+    let startX = 0;
+    let startY = 0;
+    let dragging = false;
+
+    backdrop.addEventListener('mousedown', (e) => {
+      if (!e.isTrusted) return;
+      dragging = true;
+      startX = e.clientX;
+      startY = e.clientY;
+      box.style.left = `${startX}px`;
+      box.style.top = `${startY}px`;
+      box.style.width = '0px';
+      box.style.height = '0px';
+      box.style.display = 'block';
+    });
+
+    backdrop.addEventListener('mousemove', (e) => {
+      if (!dragging) return;
+      const x = Math.min(startX, e.clientX);
+      const y = Math.min(startY, e.clientY);
+      const w = Math.abs(e.clientX - startX);
+      const h = Math.abs(e.clientY - startY);
+      box.style.left = `${x}px`;
+      box.style.top = `${y}px`;
+      box.style.width = `${w}px`;
+      box.style.height = `${h}px`;
+    });
+
+    backdrop.addEventListener('mouseup', (e) => {
+      if (!dragging) return;
+      dragging = false;
+      const x = Math.round(Math.min(startX, e.clientX));
+      const y = Math.round(Math.min(startY, e.clientY));
+      const width = Math.round(Math.abs(e.clientX - startX));
+      const height = Math.round(Math.abs(e.clientY - startY));
+      if (host.parentNode) host.parentNode.removeChild(host);
+      if (width >= 8 && height >= 8) {
+        const dpr = window.devicePixelRatio || 1;
+        const params = new URLSearchParams({
+          token: CTX_TOKEN,
+          x: String(Math.round(x * dpr)),
+          y: String(Math.round(y * dpr)),
+          width: String(Math.round(width * dpr)),
+          height: String(Math.round(height * dpr)),
+        });
+        window.location.href = `glance-cmd://region-captured?${params.toString()}`;
+      }
+    });
+
+    document.documentElement.appendChild(host);
+  }
+
+  function sendDomToHost(requestId) {
+    const data = collectDomAndText();
+    const params = new URLSearchParams({
+      token: CTX_TOKEN,
+      requestId: String(requestId || ''),
+      payload: JSON.stringify(data),
+    });
+    window.location.href = `glance-cmd://dom-collected?${params.toString()}`;
+  }
 
   window.__GLANCE_COLLECT_API__ = {
     collectDomAndText,
     showCaptureMask,
+    startRegionCapture,
+    sendDomToHost,
   };
 })();

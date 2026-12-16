@@ -105,6 +105,10 @@ impl AppError {
             "페이지 내용이 너무 길어 처리할 수 없습니다. 새 대화를 시작해 주세요.",
         )
     }
+
+    pub fn ai_inline_max_steps_reached(message: impl Into<String>) -> Self {
+        Self::new("AI_INLINE_MAX_STEPS_REACHED", message)
+    }
 }
 
 impl fmt::Display for AppError {

@@ -1,10 +1,8 @@
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use sqlx::SqlitePool;
-use std::collections::HashMap;
 use uuid::Uuid;
 
-use crate::clients::llm::ProviderType;
 use crate::shared::error::{AppError, AppResult};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -27,24 +25,6 @@ pub struct ChatMessageDto {
     pub attachments_json: Option<String>,
     pub is_aborted: bool,
     pub created_at: String,
-}
-
-#[derive(Debug, Clone)]
-pub struct TabMeta {
-    pub id: String,
-    pub url: String,
-    pub title: String,
-    pub is_sleeping: bool,
-}
-
-#[derive(Debug, Clone)]
-pub struct RuntimeLlmSettings {
-    pub active_provider: ProviderType,
-    pub active_model: String,
-    pub auto_switch_vision: bool,
-    pub autonomous_default: bool,
-    pub providers_base_urls: HashMap<String, Option<String>>,
-    pub providers_models: HashMap<String, String>,
 }
 
 #[derive(Debug, sqlx::FromRow)]
@@ -204,90 +184,5 @@ impl AiAgentRepository {
         .await
         .map_err(|_| AppError::internal_toast("대화 내역을 불러올 수 없습니다."))?;
         Ok(rows.into_iter().map(ChatMessageDto::from).collect())
-    }
-
-    pub async fn get_tab_meta(&self, tab_id: &str) -> AppResult<Option<TabMeta>> {
-        let row: Option<(String, String, String, i64)> =
-            sqlx::query_as("SELECT id, url, title, is_sleeping FROM tabs WHERE id = ?")
-                .bind(tab_id)
-                .fetch_optional(&self.pool)
-                .await
-                .map_err(|_| AppError::internal_toast("탭 정보를 조회할 수 없습니다."))?;
-        Ok(row.map(|(id, url, title, sleeping)| TabMeta {
-            id,
-            url,
-            title,
-            is_sleeping: sleeping != 0,
-        }))
-    }
-
-    pub async fn set_autonomous_mode(&self, enabled: bool) -> AppResult<bool> {
-        let now = Utc::now().to_rfc3339();
-        let val = if enabled { "true" } else { "false" };
-        sqlx::query(
-            "INSERT INTO app_settings (key, value_json, updated_at) VALUES ('autonomous_default', ?, ?)
-             ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at",
-        )
-        .bind(val)
-        .bind(&now)
-        .execute(&self.pool)
-        .await
-        .map_err(|_| AppError::internal_toast("자율 실행 설정을 저장할 수 없습니다."))?;
-        Ok(enabled)
-    }
-
-    pub async fn load_runtime_llm_settings(&self) -> AppResult<RuntimeLlmSettings> {
-        let rows: Vec<(String, String)> = sqlx::query_as(
-            "SELECT key, value_json FROM app_settings WHERE key IN ('active_provider', 'active_model', 'auto_switch_vision', 'autonomous_default', 'providers_config')",
-        )
-        .fetch_all(&self.pool)
-        .await
-        .map_err(|_| AppError::internal_toast("AI 설정을 불러올 수 없습니다."))?;
-
-        let map: HashMap<String, String> = rows.into_iter().collect();
-        let active_provider = map
-            .get("active_provider")
-            .and_then(|v| serde_json::from_str::<ProviderType>(v).ok())
-            .unwrap_or(ProviderType::OpenaiCompat);
-        let active_model = map
-            .get("active_model")
-            .and_then(|v| serde_json::from_str::<String>(v).ok())
-            .unwrap_or_default();
-        let auto_switch_vision = map
-            .get("auto_switch_vision")
-            .and_then(|v| serde_json::from_str::<bool>(v).ok())
-            .unwrap_or(true);
-        let autonomous_default = map
-            .get("autonomous_default")
-            .and_then(|v| serde_json::from_str::<bool>(v).ok())
-            .unwrap_or(false);
-
-        #[derive(Deserialize)]
-        #[serde(rename_all = "camelCase")]
-        struct Meta {
-            base_url: Option<String>,
-            model: String,
-        }
-
-        let meta_map: HashMap<String, Meta> = map
-            .get("providers_config")
-            .and_then(|v| serde_json::from_str(v).ok())
-            .unwrap_or_default();
-
-        let mut providers_base_urls = HashMap::new();
-        let mut providers_models = HashMap::new();
-        for (k, v) in meta_map {
-            providers_base_urls.insert(k.clone(), v.base_url);
-            providers_models.insert(k, v.model);
-        }
-
-        Ok(RuntimeLlmSettings {
-            active_provider,
-            active_model,
-            auto_switch_vision,
-            autonomous_default,
-            providers_base_urls,
-            providers_models,
-        })
     }
 }

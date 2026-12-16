@@ -90,6 +90,31 @@ impl SecurityService {
         Ok(())
     }
 
+    /// 1단계 보안: 수집 전 URL/차단 도메인 사전 검사(`[1회 허용]` 토큰을 소모하지 않음, 0바이트 차단용).
+    pub async fn peek_url_collection_gate(
+        &self,
+        tab_id: &str,
+        url: &str,
+    ) -> AppResult<Option<String>> {
+        self.ensure_not_blocked_domain(url).await?;
+        let host = Url::parse(url)
+            .ok()
+            .and_then(|u| u.host_str().map(|h| h.to_ascii_lowercase()))
+            .unwrap_or_default();
+
+        if let Some(reason) = detect_sensitive_reason(url, &host, false) {
+            let has_override = self
+                .sensitive_overrides
+                .lock()
+                .map(|set| set.contains(tab_id))
+                .unwrap_or(false);
+            if !has_override {
+                return Ok(Some(reason));
+            }
+        }
+        Ok(None)
+    }
+
     /// 1단계 보안: 사용자 차단 도메인 및 민감 페이지(Auto-Pause) 여부를 검사합니다.
     pub async fn check_collection_gate(
         &self,

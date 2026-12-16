@@ -118,13 +118,14 @@ impl LlmClient for HttpLlmClient {
                 req.send().await
             }
             ProviderType::Ollama => {
-                let base = input
+                let raw_base = input
                     .base_url
                     .as_deref()
                     .map(str::trim)
                     .filter(|u| !u.is_empty())
                     .unwrap_or("http://localhost:11434")
                     .trim_end_matches('/');
+                let base = raw_base.strip_suffix("/v1").unwrap_or(raw_base);
                 self.test_http.get(format!("{base}/api/tags")).send().await
             }
             ProviderType::Gemini => {
@@ -255,13 +256,20 @@ async fn send_stream_request(
             } else {
                 "https://api.openai.com/v1"
             };
-            let base = input
+            let raw_base = input
                 .base_url
                 .as_deref()
                 .map(str::trim)
                 .filter(|u| !u.is_empty())
                 .unwrap_or(default_base)
                 .trim_end_matches('/');
+            let base = if input.provider_type == ProviderType::Ollama
+                && !raw_base.ends_with("/v1")
+            {
+                format!("{raw_base}/v1")
+            } else {
+                raw_base.to_string()
+            };
 
             let mut msgs = Vec::with_capacity(input.messages.len() + 1);
             if !input.system_prefix.is_empty() {

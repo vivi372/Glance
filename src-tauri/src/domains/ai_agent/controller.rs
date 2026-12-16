@@ -137,6 +137,7 @@ pub async fn ai_send_message(
     match state
         .ai_agent
         .send_message(SendMessageInput {
+            trace_id: Some(trace_id.clone()),
             session_id,
             tab_id,
             text,

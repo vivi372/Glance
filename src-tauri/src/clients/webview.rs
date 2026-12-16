@@ -137,6 +137,7 @@ pub struct TauriWebviewController {
     tab_hosts: Arc<RwLock<HashMap<String, String>>>,
     hooks: Arc<RwLock<Option<Arc<dyn WebviewRuntimeHooks>>>>,
     boosts: Arc<RwLock<Vec<BoostScriptEntry>>>,
+    pending_dom_collect: Arc<RwLock<HashMap<String, tokio::sync::oneshot::Sender<RawDomContext>>>>,
 }
 
 impl TauriWebviewController {
@@ -146,6 +147,7 @@ impl TauriWebviewController {
             tab_hosts: Arc::new(RwLock::new(HashMap::new())),
             hooks: Arc::new(RwLock::new(None)),
             boosts: Arc::new(RwLock::new(Vec::new())),
+            pending_dom_collect: Arc::new(RwLock::new(HashMap::new())),
         }
     }
 
@@ -218,6 +220,7 @@ impl WebviewController for TauriWebviewController {
         let tab_for_nav = webview_id.to_string();
         let hosts_for_nav = Arc::clone(&self.tab_hosts);
         let hooks_for_nav = Arc::clone(&self.hooks);
+        let pending_dom_for_nav = Arc::clone(&self.pending_dom_collect);
 
         let hooks_for_load = Arc::clone(&self.hooks);
         let tab_for_load = webview_id.to_string();
@@ -276,6 +279,29 @@ impl WebviewController for TauriWebviewController {
                                 }
                             }
                         }
+                    } else if nav_url.host_str() == Some("dom-collected") {
+                        let mut token: Option<String> = None;
+                        let mut request_id: Option<String> = None;
+                        let mut payload: Option<String> = None;
+                        for (k, v) in nav_url.query_pairs() {
+                            match k.as_ref() {
+                                "token" => token = Some(v.into_owned()),
+                                "requestId" => request_id = Some(v.into_owned()),
+                                "payload" => payload = Some(v.into_owned()),
+                                _ => {}
+                            }
+                        }
+                        if token.as_deref() == Some(ctx_token.as_str()) {
+                            if let (Some(req_id), Some(json_str)) = (request_id, payload) {
+                                if let Ok(parsed_dom) = serde_json::from_str::<RawDomContext>(&json_str) {
+                                    if let Ok(mut guard) = pending_dom_for_nav.write() {
+                                        if let Some(tx) = guard.remove(&req_id) {
+                                            let _ = tx.send(parsed_dom);
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     } else if nav_url.host_str() == Some("region-captured") {
                         let mut token: Option<String> = None;
                         let mut crop: Option<String> = None;
@@ -291,8 +317,9 @@ impl WebviewController for TauriWebviewController {
                             }
                         }
                         if token.as_deref() == Some(ctx_token.as_str()) {
-                            if let (Some(b64), Ok(guard)) = (crop, hooks_for_nav.read()) {
+                            if let Ok(guard) = hooks_for_nav.read() {
                                 if let Some(hooks) = guard.as_ref() {
+                                    let b64 = crop.unwrap_or_default();
                                     hooks.on_region_captured(&tab_for_nav, &b64, width, height);
                                 }
                             }
@@ -593,6 +620,25 @@ impl WebviewController for TauriWebviewController {
     }
 
     async fn collect_dom_context(&self, webview_id: &str) -> AppResult<RawDomContext> {
+        if let Some(wv) = self.child_webview(webview_id) {
+            let req_id = Uuid::new_v4().to_string();
+            let (tx, rx) = tokio::sync::oneshot::channel();
+            if let Ok(mut guard) = self.pending_dom_collect.write() {
+                guard.insert(req_id.clone(), tx);
+            }
+            let script = format!("window.__GLANCE_COLLECT_API__?.sendDomToHost?.(\"{req_id}\");");
+            if wv.eval(&script).is_ok() {
+                if let Ok(Ok(dom)) =
+                    tokio::time::timeout(std::time::Duration::from_millis(500), rx).await
+                {
+                    return Ok(dom);
+                }
+            }
+            if let Ok(mut guard) = self.pending_dom_collect.write() {
+                guard.remove(&req_id);
+            }
+        }
+
         let host = self
             .tab_hosts
             .read()
@@ -613,8 +659,9 @@ impl WebviewController for TauriWebviewController {
     async fn capture_screenshot_png(&self, webview_id: &str, apply_mask: bool) -> AppResult<Vec<u8>> {
         if apply_mask {
             if let Some(wv) = self.child_webview(webview_id) {
+                // 3단계 보안: 캡처 직전 0.05초 마스킹 오버레이를 표시하고 렌더링 반영 후 즉시 캡처
                 let _ = wv.eval("window.__GLANCE_COLLECT_API__?.showCaptureMask?.(50);");
-                tokio::time::sleep(std::time::Duration::from_millis(55)).await;
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
             }
         }
         Ok(Vec::new())

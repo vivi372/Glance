@@ -185,11 +185,26 @@ pub fn run() {
 
             let security_service =
                 Arc::new(SecurityService::new(SecurityRepository::new(pool.clone())));
+            let browser_for_hook = Arc::clone(&browser_service);
+            let settings_service = Arc::new(
+                SettingsService::new(
+                    SettingsRepository::new(pool.clone()),
+                    Arc::clone(&keyring_client) as Arc<dyn crate::clients::keyring::KeyringClient>,
+                    os_client,
+                    Arc::clone(&llm_client) as Arc<dyn crate::clients::llm::LlmClient>,
+                )
+                .with_adblock_hook(Arc::new(move |enabled, exceptions| {
+                    browser_for_hook.update_adblock_config(enabled, exceptions);
+                })),
+            );
+
             let ai_emitter = Arc::new(TauriAiEmitter {
                 app_handle: app.handle().clone(),
             });
             let ai_agent_service = Arc::new(AiAgentService::new_with_deps(
-                Arc::new(AiAgentRepository::new(pool.clone())),
+                Arc::new(AiAgentRepository::new(pool)),
+                Arc::clone(&browser_service),
+                Arc::clone(&settings_service),
                 context_service,
                 Arc::clone(&security_service),
                 Arc::clone(&keyring_client) as Arc<dyn crate::clients::keyring::KeyringClient>,
@@ -197,19 +212,6 @@ pub fn run() {
                 webview_controller as Arc<dyn crate::clients::webview::WebviewController>,
                 ai_emitter,
             ));
-
-            let browser_for_hook = Arc::clone(&browser_service);
-            let settings_service = Arc::new(
-                SettingsService::new(
-                    SettingsRepository::new(pool),
-                    keyring_client,
-                    os_client,
-                    llm_client,
-                )
-                .with_adblock_hook(Arc::new(move |enabled, exceptions| {
-                    browser_for_hook.update_adblock_config(enabled, exceptions);
-                })),
-            );
 
             if let Err(keychain_err) =
                 tauri::async_runtime::block_on(settings_service.check_keyring_availability())

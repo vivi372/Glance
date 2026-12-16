@@ -1,6 +1,7 @@
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::sync::{oneshot, watch};
@@ -12,13 +13,18 @@ use crate::clients::llm::{
 };
 use crate::clients::webview::{OverlayMode, WebviewController};
 use crate::domains::ai_agent::repository::{AiAgentRepository, ChatSessionDto};
+use crate::domains::browser::repository::TabDto;
+use crate::domains::browser::service::BrowserService;
 use crate::domains::context::service::{CollectedTabContext, ContextService};
 use crate::domains::security::service::SecurityService;
+use crate::domains::settings::service::{AppSettingsPatch, SettingsService};
 use crate::shared::error::{AppError, AppResult};
 use crate::shared::logger::{log_error, log_info};
 
 const STATIC_SYSTEM_PREFIX: &str = "당신은 Glance 브라우저의 AI 코파일럿 어시스턴트입니다. 사용자의 현재 화면 맥락을 바탕으로 정확하고 간결하게 한국어로 응답하세요.";
 const CHUNK_FLUSH_MS: u64 = 40;
+const MAX_PLAN_STEPS: usize = 20;
+const PLAN_TIMEOUT_SECS: u64 = 180;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -182,8 +188,9 @@ impl AiEventEmitter for MockAiEventEmitter {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct SendMessageInput {
+    pub trace_id: Option<String>,
     pub session_id: String,
     pub tab_id: String,
     pub text: String,
@@ -206,6 +213,7 @@ pub struct PlanResolution {
 pub struct PlanExecutionOutcome {
     pub completed: bool,
     pub stopped_step_id: Option<String>,
+    pub blocker_prompt: Option<String>,
 }
 
 /// Unit 5(10종 도구 루프·가짜 커서·인라인 HITL) 진입 접점 트레이트입니다.
@@ -233,6 +241,13 @@ impl ToolLoopExecutor for DefaultPlanStepExecutor {
         cancel_rx: watch::Receiver<bool>,
         emitter: Arc<dyn AiEventEmitter>,
     ) -> AppResult<PlanExecutionOutcome> {
+        let included_count = steps.iter().filter(|s| s.included).count();
+        if included_count > MAX_PLAN_STEPS {
+            return Err(AppError::ai_inline_max_steps_reached(
+                "실행 계획 단계는 최대 20개까지만 실행할 수 있습니다.",
+            ));
+        }
+
         for step in steps {
             if !step.included {
                 emitter.emit_plan_step_updated(AiPlanStepUpdatedEvent {
@@ -251,6 +266,7 @@ impl ToolLoopExecutor for DefaultPlanStepExecutor {
                 return Ok(PlanExecutionOutcome {
                     completed: false,
                     stopped_step_id: Some(step.id.clone()),
+                    blocker_prompt: None,
                 });
             }
 
@@ -268,6 +284,7 @@ impl ToolLoopExecutor for DefaultPlanStepExecutor {
         Ok(PlanExecutionOutcome {
             completed: true,
             stopped_step_id: None,
+            blocker_prompt: None,
         })
     }
 }
@@ -290,6 +307,8 @@ impl Default for TaskControlRegistry {
 
 pub struct AiAgentService {
     repo: Arc<AiAgentRepository>,
+    browser: Arc<BrowserService>,
+    settings: Arc<SettingsService>,
     context: Arc<ContextService>,
     security: Arc<SecurityService>,
     keyring: Arc<dyn KeyringClient>,
@@ -301,8 +320,11 @@ pub struct AiAgentService {
 }
 
 impl AiAgentService {
+    #[allow(clippy::too_many_arguments)]
     pub fn new_with_deps(
         repo: Arc<AiAgentRepository>,
+        browser: Arc<BrowserService>,
+        settings: Arc<SettingsService>,
         context: Arc<ContextService>,
         security: Arc<SecurityService>,
         keyring: Arc<dyn KeyringClient>,
@@ -312,6 +334,8 @@ impl AiAgentService {
     ) -> Self {
         Self {
             repo,
+            browser,
+            settings,
             context,
             security,
             keyring,
@@ -347,18 +371,19 @@ impl AiAgentService {
 
     pub async fn get_active_session(&self) -> AppResult<(ChatSessionDto, bool, bool)> {
         let session = self.repo.get_or_create_active_session().await?;
-        let runtime = self.repo.load_runtime_llm_settings().await?;
-        let is_configured = match runtime.active_provider {
-            ProviderType::Ollama => !runtime.active_model.trim().is_empty(),
+        let all_settings = self.settings.get_all().await?;
+        let active_provider = all_settings.settings.active_provider;
+        let is_configured = match active_provider {
+            ProviderType::Ollama => !all_settings.settings.active_model.trim().is_empty(),
             ProviderType::OpenaiCompat | ProviderType::Gemini => {
-                let acc = provider_keyring_account(runtime.active_provider);
+                let acc = provider_keyring_account(active_provider);
                 self.keyring
                     .get_secret(&acc)
                     .await?
                     .is_some_and(|k| !k.trim().is_empty())
             }
         };
-        Ok((session, is_configured, runtime.autonomous_default))
+        Ok((session, is_configured, all_settings.settings.autonomous_default))
     }
 
     pub async fn reset_session(&self) -> AppResult<ChatSessionDto> {
@@ -375,7 +400,14 @@ impl AiAgentService {
     }
 
     pub async fn set_autonomous_mode(&self, enabled: bool) -> AppResult<bool> {
-        self.repo.set_autonomous_mode(enabled).await
+        let updated = self
+            .settings
+            .update(AppSettingsPatch {
+                autonomous_default: Some(enabled),
+                ..Default::default()
+            })
+            .await?;
+        Ok(updated.settings.autonomous_default)
     }
 
     pub async fn grant_sensitive_override(&self, tab_id: &str) -> AppResult<bool> {
@@ -459,7 +491,7 @@ impl AiAgentService {
         }
 
         // 차단 도메인 사전 검사 (SECURITY_TOAST_BLOCKED_DOMAIN 즉시 반환, 1회 허용 토큰은 파이프라인에서 소비)
-        if let Some(tab_meta) = self.repo.get_tab_meta(&req.tab_id).await? {
+        if let Some(tab_meta) = find_tab_meta(&self.browser, &req.tab_id).await? {
             self.security
                 .ensure_not_blocked_domain(&tab_meta.url)
                 .await?;
@@ -478,6 +510,8 @@ impl AiAgentService {
 
         let ctx = PipelineDeps {
             repo: Arc::clone(&self.repo),
+            browser: Arc::clone(&self.browser),
+            settings: Arc::clone(&self.settings),
             context: Arc::clone(&self.context),
             security: Arc::clone(&self.security),
             keyring: Arc::clone(&self.keyring),
@@ -487,8 +521,9 @@ impl AiAgentService {
             controls: Arc::clone(&self.controls),
         };
         let task_id_owned = task_id.clone();
+        let user_msg_id = user_msg.id.clone();
         tokio::spawn(async move {
-            run_task_pipeline(ctx, task_id_owned, req, cancel_rx).await;
+            run_task_pipeline(ctx, task_id_owned, user_msg_id, req, cancel_rx).await;
         });
 
         Ok((task_id, user_msg.id))
@@ -497,6 +532,8 @@ impl AiAgentService {
 
 struct PipelineDeps {
     repo: Arc<AiAgentRepository>,
+    browser: Arc<BrowserService>,
+    settings: Arc<SettingsService>,
     context: Arc<ContextService>,
     security: Arc<SecurityService>,
     keyring: Arc<dyn KeyringClient>,
@@ -506,13 +543,19 @@ struct PipelineDeps {
     controls: Arc<TaskControlRegistry>,
 }
 
+async fn find_tab_meta(browser: &BrowserService, tab_id: &str) -> AppResult<Option<TabDto>> {
+    let (tabs, _, _) = browser.get_tabs().await?;
+    Ok(tabs.into_iter().find(|t| t.id == tab_id))
+}
+
 async fn run_task_pipeline(
     deps: PipelineDeps,
     task_id: String,
+    user_msg_id: String,
     req: SendMessageInput,
     mut cancel_rx: watch::Receiver<bool>,
 ) {
-    let trace_id = task_id.clone();
+    let trace_id = req.trace_id.clone().unwrap_or_else(|| task_id.clone());
     log_info(&trace_id, "ai_agent::service", "AI 태스크 파이프라인을 시작합니다.");
 
     let assistant_msg = match deps
@@ -541,24 +584,25 @@ async fn run_task_pipeline(
     );
 
     let mut collected_contexts: Vec<CollectedTabContext> = Vec::new();
-    if let Ok(Some(main_tab)) = deps.repo.get_tab_meta(&req.tab_id).await {
-        let collected = deps
-            .context
-            .collect_tab_context(
-                &main_tab.id,
-                &main_tab.url,
-                &main_tab.title,
-                main_tab.is_sleeping,
-            )
-            .await;
+    let all_tabs = deps
+        .browser
+        .get_tabs()
+        .await
+        .map(|(t, _, _)| t)
+        .unwrap_or_default();
 
+    if let Some(main_tab) = all_tabs.iter().find(|t| t.id == req.tab_id) {
+        // 1단계 0바이트 선검사: URL/도메인만으로 차단/민감 판별 시 웹뷰 수집을 호출하지 않음
         match deps
             .security
-            .check_collection_gate(&main_tab.id, &main_tab.url, collected.has_sensitive_input)
+            .peek_url_collection_gate(&main_tab.id, &main_tab.url)
             .await
         {
             Ok(Some(reason)) => {
-                // 1단계 Auto-Pause 발동 -> 0바이트 차단
+                let _ = deps
+                    .repo
+                    .update_message_result(&assistant_msg.id, "", true)
+                    .await;
                 emit_status(
                     &deps.emitter,
                     &task_id,
@@ -581,6 +625,91 @@ async fn run_task_pipeline(
                 return;
             }
             Err(blocked_err) => {
+                let _ = deps
+                    .repo
+                    .update_message_result(&assistant_msg.id, "", true)
+                    .await;
+                emit_status(
+                    &deps.emitter,
+                    &task_id,
+                    &req.session_id,
+                    &req.tab_id,
+                    "ErrorOrAborted",
+                    "Idle",
+                    None,
+                    None,
+                );
+                cleanup_task_controls(&deps.controls, &task_id);
+                emit_error_finish(
+                    &deps.emitter,
+                    &task_id,
+                    &req.session_id,
+                    &assistant_msg.id,
+                    None,
+                    blocked_err,
+                );
+                return;
+            }
+            Ok(None) => {}
+        }
+
+        let collected = deps
+            .context
+            .collect_tab_context(
+                &main_tab.id,
+                &main_tab.url,
+                &main_tab.title,
+                main_tab.is_sleeping,
+            )
+            .await;
+
+        match deps
+            .security
+            .check_collection_gate(&main_tab.id, &main_tab.url, collected.has_sensitive_input)
+            .await
+        {
+            Ok(Some(reason)) => {
+                // 1단계 Auto-Pause 발동 -> 수집 결과 폐기 및 중단
+                let _ = deps
+                    .repo
+                    .update_message_result(&assistant_msg.id, "", true)
+                    .await;
+                emit_status(
+                    &deps.emitter,
+                    &task_id,
+                    &req.session_id,
+                    &req.tab_id,
+                    "Protected",
+                    "Idle",
+                    Some(reason),
+                    None,
+                );
+                cleanup_task_controls(&deps.controls, &task_id);
+                deps.emitter.emit_task_finished(AiTaskFinishedEvent {
+                    task_id,
+                    session_id: req.session_id,
+                    message_id: assistant_msg.id,
+                    outcome: "aborted".to_string(),
+                    stopped_step_id: None,
+                    inline_error: None,
+                });
+                return;
+            }
+            Err(blocked_err) => {
+                let _ = deps
+                    .repo
+                    .update_message_result(&assistant_msg.id, "", true)
+                    .await;
+                emit_status(
+                    &deps.emitter,
+                    &task_id,
+                    &req.session_id,
+                    &req.tab_id,
+                    "ErrorOrAborted",
+                    "Idle",
+                    None,
+                    None,
+                );
                 cleanup_task_controls(&deps.controls, &task_id);
                 emit_error_finish(
                     &deps.emitter,
@@ -598,28 +727,94 @@ async fn run_task_pipeline(
         }
     }
 
-    // @탭 멘션 수집 (절전 탭은 웹뷰를 깨우지 않고 URL·제목만 전달)
+    // @탭 멘션 수집 (절전 탭은 웹뷰를 깨우지 않고 URL·제목만 전달, 차단/민감 검사 동일 적용)
     if let Some(ref extra_ids) = req.mentioned_tab_ids {
         for extra_id in extra_ids {
             if extra_id == &req.tab_id {
                 continue;
             }
-            if let Ok(Some(tab_meta)) = deps.repo.get_tab_meta(extra_id).await {
-                if let Ok(None) = deps
+            if let Some(tab_meta) = all_tabs.iter().find(|t| &t.id == extra_id) {
+                match deps
                     .security
-                    .check_collection_gate(&tab_meta.id, &tab_meta.url, false)
+                    .peek_url_collection_gate(&tab_meta.id, &tab_meta.url)
                     .await
                 {
-                    let extra_ctx = deps
-                        .context
-                        .collect_tab_context(
-                            &tab_meta.id,
-                            &tab_meta.url,
-                            &tab_meta.title,
-                            tab_meta.is_sleeping,
-                        )
-                        .await;
-                    collected_contexts.push(extra_ctx);
+                    Ok(Some(_)) => continue,
+                    Err(blocked_err) => {
+                        let _ = deps
+                            .repo
+                            .update_message_result(&assistant_msg.id, "", true)
+                            .await;
+                        emit_status(
+                            &deps.emitter,
+                            &task_id,
+                            &req.session_id,
+                            &req.tab_id,
+                            "ErrorOrAborted",
+                            "Idle",
+                            None,
+                            None,
+                        );
+                        cleanup_task_controls(&deps.controls, &task_id);
+                        emit_error_finish(
+                            &deps.emitter,
+                            &task_id,
+                            &req.session_id,
+                            &assistant_msg.id,
+                            None,
+                            blocked_err,
+                        );
+                        return;
+                    }
+                    Ok(None) => {}
+                }
+
+                let extra_ctx = deps
+                    .context
+                    .collect_tab_context(
+                        &tab_meta.id,
+                        &tab_meta.url,
+                        &tab_meta.title,
+                        tab_meta.is_sleeping,
+                    )
+                    .await;
+                match deps
+                    .security
+                    .check_collection_gate(
+                        &tab_meta.id,
+                        &tab_meta.url,
+                        extra_ctx.has_sensitive_input,
+                    )
+                    .await
+                {
+                    Ok(None) => collected_contexts.push(extra_ctx),
+                    Ok(Some(_)) => continue,
+                    Err(blocked_err) => {
+                        let _ = deps
+                            .repo
+                            .update_message_result(&assistant_msg.id, "", true)
+                            .await;
+                        emit_status(
+                            &deps.emitter,
+                            &task_id,
+                            &req.session_id,
+                            &req.tab_id,
+                            "ErrorOrAborted",
+                            "Idle",
+                            None,
+                            None,
+                        );
+                        cleanup_task_controls(&deps.controls, &task_id);
+                        emit_error_finish(
+                            &deps.emitter,
+                            &task_id,
+                            &req.session_id,
+                            &assistant_msg.id,
+                            None,
+                            blocked_err,
+                        );
+                        return;
+                    }
                 }
             }
         }
@@ -646,20 +841,36 @@ async fn run_task_pipeline(
         deps.emitter.emit_interview_requested(AiInterviewRequestedEvent {
             task_id: task_id.clone(),
             reason: Some("clarification".to_string()),
-            questions: vec![InterviewQuestionDto {
-                id: "scope".to_string(),
-                prompt: "원하시는 처리 범위를 선택해 주세요.".to_string(),
-                options: vec![
-                    InterviewOptionDto {
-                        value: "summary".to_string(),
-                        label: "핵심만 간단히".to_string(),
-                    },
-                    InterviewOptionDto {
-                        value: "detailed".to_string(),
-                        label: "상세하게 비교 정리".to_string(),
-                    },
-                ],
-            }],
+            questions: vec![
+                InterviewQuestionDto {
+                    id: "scope".to_string(),
+                    prompt: "원하시는 처리 범위를 선택해 주세요.".to_string(),
+                    options: vec![
+                        InterviewOptionDto {
+                            value: "summary".to_string(),
+                            label: "핵심만 간단히".to_string(),
+                        },
+                        InterviewOptionDto {
+                            value: "detailed".to_string(),
+                            label: "상세하게 비교 정리".to_string(),
+                        },
+                    ],
+                },
+                InterviewQuestionDto {
+                    id: "format".to_string(),
+                    prompt: "선호하시는 출력 형식을 선택해 주세요.".to_string(),
+                    options: vec![
+                        InterviewOptionDto {
+                            value: "bullets".to_string(),
+                            label: "핵심 목록형".to_string(),
+                        },
+                        InterviewOptionDto {
+                            value: "table".to_string(),
+                            label: "비교 표 형식".to_string(),
+                        },
+                    ],
+                },
+            ],
         });
 
         let answers = tokio::select! {
@@ -699,9 +910,11 @@ async fn run_task_pipeline(
         }
     }
 
-    // 3) 에이전트 플랜 모드 (@plan 또는 planMode: true)
+    // 3) 에이전트 플랜 모드 (@plan, planMode: true, 또는 AI 자동 판단)
     let mut stopped_step_id: Option<String> = None;
-    let is_plan = req.plan_mode.unwrap_or(false) || req.text.to_ascii_lowercase().contains("@plan");
+    let is_plan = req.plan_mode.unwrap_or(false)
+        || req.text.to_ascii_lowercase().contains("@plan")
+        || should_auto_plan(&req.text);
     if is_plan {
         let mut steps = vec![
             AiPlanStepDto {
@@ -789,15 +1002,17 @@ async fn run_task_pipeline(
                     return;
                 }
                 "revise" => {
-                    if let Some(ref rev) = resolution.revision_prompt {
-                        steps.push(AiPlanStepDto {
-                            id: format!("step-{}", steps.len() + 1),
-                            order: (steps.len() + 1) as u32,
-                            title: rev.trim().to_string(),
-                            description: None,
-                            target_tab_id: Some(req.tab_id.clone()),
-                            included: true,
-                        });
+                    if steps.len() < MAX_PLAN_STEPS {
+                        if let Some(ref rev) = resolution.revision_prompt {
+                            steps.push(AiPlanStepDto {
+                                id: format!("step-{}", steps.len() + 1),
+                                order: (steps.len() + 1) as u32,
+                                title: rev.trim().to_string(),
+                                description: None,
+                                target_tab_id: Some(req.tab_id.clone()),
+                                included: true,
+                            });
+                        }
                     }
                     continue;
                 }
@@ -806,6 +1021,34 @@ async fn run_task_pipeline(
                         for step in &mut steps {
                             step.included = selected.iter().any(|id| id == &step.id);
                         }
+                    }
+                    if steps.iter().filter(|s| s.included).count() > MAX_PLAN_STEPS {
+                        let _ = deps
+                            .repo
+                            .update_message_result(&assistant_msg.id, "", true)
+                            .await;
+                        emit_status(
+                            &deps.emitter,
+                            &task_id,
+                            &req.session_id,
+                            &req.tab_id,
+                            "ErrorOrAborted",
+                            "Idle",
+                            None,
+                            None,
+                        );
+                        cleanup_task_controls(&deps.controls, &task_id);
+                        emit_error_finish(
+                            &deps.emitter,
+                            &task_id,
+                            &req.session_id,
+                            &assistant_msg.id,
+                            None,
+                            AppError::ai_inline_max_steps_reached(
+                                "실행 계획 단계는 최대 20개까지만 실행할 수 있습니다.",
+                            ),
+                        );
+                        return;
                     }
                     break;
                 }
@@ -823,33 +1066,198 @@ async fn run_task_pipeline(
             None,
         );
 
-        match deps
-            .tool_executor
-            .execute_plan_steps(
+        let plan_exec_res = tokio::time::timeout(
+            Duration::from_secs(PLAN_TIMEOUT_SECS),
+            deps.tool_executor.execute_plan_steps(
                 &task_id,
                 &steps,
                 cancel_rx.clone(),
                 Arc::clone(&deps.emitter),
-            )
-            .await
-        {
-            Ok(outcome) if !outcome.completed => {
+            ),
+        )
+        .await;
+
+        match plan_exec_res {
+            Err(_) => {
+                let _ = deps
+                    .repo
+                    .update_message_result(&assistant_msg.id, "", true)
+                    .await;
+                emit_status(
+                    &deps.emitter,
+                    &task_id,
+                    &req.session_id,
+                    &req.tab_id,
+                    "ErrorOrAborted",
+                    "Idle",
+                    None,
+                    None,
+                );
                 cleanup_task_controls(&deps.controls, &task_id);
-                let _ = deps.repo.update_message_result(&assistant_msg.id, "", true).await;
-                deps.emitter.emit_task_finished(AiTaskFinishedEvent {
-                    task_id,
-                    session_id: req.session_id,
-                    message_id: assistant_msg.id,
-                    outcome: "aborted".to_string(),
-                    stopped_step_id: outcome.stopped_step_id,
-                    inline_error: None,
-                });
+                emit_error_finish(
+                    &deps.emitter,
+                    &task_id,
+                    &req.session_id,
+                    &assistant_msg.id,
+                    None,
+                    AppError::ai_inline_timeout(),
+                );
                 return;
             }
-            Ok(outcome) => {
+            Ok(Ok(mut outcome)) if !outcome.completed => {
+                if let Some(blocker_prompt) = outcome.blocker_prompt.take() {
+                    emit_status(
+                        &deps.emitter,
+                        &task_id,
+                        &req.session_id,
+                        &req.tab_id,
+                        "Interviewing",
+                        "HITL",
+                        None,
+                        None,
+                    );
+                    let (btx, brx) = oneshot::channel();
+                    if let Ok(mut guard) = deps.controls.interview_waiters.lock() {
+                        guard.insert(task_id.clone(), btx);
+                    }
+                    deps.emitter.emit_interview_requested(AiInterviewRequestedEvent {
+                        task_id: task_id.clone(),
+                        reason: Some("unexpected_blocker".to_string()),
+                        questions: vec![
+                            InterviewQuestionDto {
+                                id: "recovery".to_string(),
+                                prompt: blocker_prompt,
+                                options: vec![
+                                    InterviewOptionDto {
+                                        value: "continue".to_string(),
+                                        label: "대안 경로로 계속 진행".to_string(),
+                                    },
+                                    InterviewOptionDto {
+                                        value: "abort".to_string(),
+                                        label: "작업 중단".to_string(),
+                                    },
+                                ],
+                            },
+                            InterviewQuestionDto {
+                                id: "note".to_string(),
+                                prompt: "진행 방식을 선택해 주세요.".to_string(),
+                                options: vec![
+                                    InterviewOptionDto {
+                                        value: "auto".to_string(),
+                                        label: "자동 재시도".to_string(),
+                                    },
+                                    InterviewOptionDto {
+                                        value: "manual".to_string(),
+                                        label: "현재 상태로 요약".to_string(),
+                                    },
+                                ],
+                            },
+                        ],
+                    });
+                    let blocker_ans = tokio::select! {
+                        _ = wait_cancel(&mut cancel_rx) => None,
+                        res = brx => res.ok(),
+                    };
+                    if let Some(ans) = blocker_ans {
+                        if ans.get("recovery").map(String::as_str) != Some("abort") {
+                            stopped_step_id = outcome.stopped_step_id;
+                        } else {
+                            let _ = deps
+                                .repo
+                                .update_message_result(&assistant_msg.id, "", true)
+                                .await;
+                            emit_status(
+                                &deps.emitter,
+                                &task_id,
+                                &req.session_id,
+                                &req.tab_id,
+                                "ErrorOrAborted",
+                                "Idle",
+                                None,
+                                None,
+                            );
+                            cleanup_task_controls(&deps.controls, &task_id);
+                            deps.emitter.emit_task_finished(AiTaskFinishedEvent {
+                                task_id,
+                                session_id: req.session_id,
+                                message_id: assistant_msg.id,
+                                outcome: "aborted".to_string(),
+                                stopped_step_id: outcome.stopped_step_id,
+                                inline_error: None,
+                            });
+                            return;
+                        }
+                    } else {
+                        let _ = deps
+                            .repo
+                            .update_message_result(&assistant_msg.id, "", true)
+                            .await;
+                        emit_status(
+                            &deps.emitter,
+                            &task_id,
+                            &req.session_id,
+                            &req.tab_id,
+                            "ErrorOrAborted",
+                            "Idle",
+                            None,
+                            None,
+                        );
+                        cleanup_task_controls(&deps.controls, &task_id);
+                        deps.emitter.emit_task_finished(AiTaskFinishedEvent {
+                            task_id,
+                            session_id: req.session_id,
+                            message_id: assistant_msg.id,
+                            outcome: "aborted".to_string(),
+                            stopped_step_id: outcome.stopped_step_id,
+                            inline_error: None,
+                        });
+                        return;
+                    }
+                } else {
+                    let _ = deps
+                        .repo
+                        .update_message_result(&assistant_msg.id, "", true)
+                        .await;
+                    emit_status(
+                        &deps.emitter,
+                        &task_id,
+                        &req.session_id,
+                        &req.tab_id,
+                        "ErrorOrAborted",
+                        "Idle",
+                        None,
+                        None,
+                    );
+                    cleanup_task_controls(&deps.controls, &task_id);
+                    deps.emitter.emit_task_finished(AiTaskFinishedEvent {
+                        task_id,
+                        session_id: req.session_id,
+                        message_id: assistant_msg.id,
+                        outcome: "aborted".to_string(),
+                        stopped_step_id: outcome.stopped_step_id,
+                        inline_error: None,
+                    });
+                    return;
+                }
+            }
+            Ok(Ok(outcome)) => {
                 stopped_step_id = outcome.stopped_step_id;
             }
-            Err(err) => {
+            Ok(Err(err)) => {
+                let _ = deps
+                    .repo
+                    .update_message_result(&assistant_msg.id, "", true)
+                    .await;
+                emit_status(
+                    &deps.emitter,
+                    &task_id,
+                    &req.session_id,
+                    &req.tab_id,
+                    "ErrorOrAborted",
+                    "Idle",
+                    None,
+                    None,
+                );
                 cleanup_task_controls(&deps.controls, &task_id);
                 emit_error_finish(
                     &deps.emitter,
@@ -864,10 +1272,20 @@ async fn run_task_pipeline(
         }
     }
 
-    // 4) 일회성 비전 라우팅 판단 및 모델/키 해석
-    let runtime = match deps.repo.load_runtime_llm_settings().await {
+    // 4) 일회성 비전 라우팅 판단 및 모델/키 해석 (SettingsService 단방향 조회)
+    let all_settings = match deps.settings.get_all().await {
         Ok(r) => r,
         Err(err) => {
+            emit_status(
+                &deps.emitter,
+                &task_id,
+                &req.session_id,
+                &req.tab_id,
+                "ErrorOrAborted",
+                "Idle",
+                None,
+                None,
+            );
             cleanup_task_controls(&deps.controls, &task_id);
             emit_error_finish(
                 &deps.emitter,
@@ -894,20 +1312,21 @@ async fn run_task_pipeline(
         collected_contexts.first().is_some_and(|c| c.is_visual_limit),
     );
 
-    let mut active_provider = runtime.active_provider;
-    let mut active_model = runtime.active_model.clone();
+    let mut active_provider = all_settings.settings.active_provider;
+    let mut active_model = all_settings.settings.active_model.clone();
     let mut switched_info: Option<SwitchedModelInfo> = None;
     let mut vision_jpeg_b64 = req.region_crop_base64.clone();
 
     if let Some(reason) = vision_reason {
-        if runtime.auto_switch_vision {
+        if all_settings.settings.auto_switch_vision {
             if let Some(ref g_key) = gemini_key {
                 let _ = g_key;
-                let gemini_model = runtime
-                    .providers_models
-                    .get("gemini")
+                let gemini_model = all_settings
+                    .providers
+                    .iter()
+                    .find(|p| p.provider_type == ProviderType::Gemini)
+                    .map(|p| p.model.clone())
                     .filter(|m| !m.trim().is_empty())
-                    .cloned()
                     .unwrap_or_else(|| "gemini-3.8-flash".to_string());
                 active_provider = ProviderType::Gemini;
                 active_model = gemini_model.clone();
@@ -935,24 +1354,19 @@ async fn run_task_pipeline(
         .await
         .ok()
         .flatten();
-    let base_url = runtime
-        .providers_base_urls
-        .get(provider_key_name(active_provider))
-        .cloned()
-        .flatten();
+    let base_url = all_settings
+        .providers
+        .iter()
+        .find(|p| p.provider_type == active_provider)
+        .and_then(|p| p.base_url.clone());
 
-    emit_status(
-        &deps.emitter,
-        &task_id,
-        &req.session_id,
-        &req.tab_id,
-        "StreamingOverlay",
-        "Idle",
-        None,
-        switched_info,
-    );
+    // 5) 프롬프트 조립 + 기존 세션 이력 포함 + 30~50ms 청크 버퍼링 + 첫 토큰 시 StreamingOverlay 전이
+    let prior_messages = deps
+        .repo
+        .list_messages(&req.session_id)
+        .await
+        .unwrap_or_default();
 
-    // 5) 프롬프트 조립 + 30~50ms 청크 버퍼링 스트리밍 + 컨텍스트 초과 시 1회 압축 재시도
     let mut compressed = false;
     let accumulated = Arc::new(Mutex::new(String::new()));
     let chunk_buffer = Arc::new(Mutex::new(String::new()));
@@ -966,16 +1380,32 @@ async fn run_task_pipeline(
         );
         let user_prompt = format!("{}{}{}", req.text.trim(), interview_summary, context_prompt);
 
+        let mut messages: Vec<ChatPromptMessage> = prior_messages
+            .iter()
+            .filter(|m| {
+                m.id != assistant_msg.id && m.id != user_msg_id && !m.content.trim().is_empty()
+            })
+            .map(|m| ChatPromptMessage {
+                role: m.role.clone(),
+                content: if m.is_aborted && m.role == "assistant" {
+                    format!("[중단된 이전 응답]: {}", m.content)
+                } else {
+                    m.content.clone()
+                },
+            })
+            .collect();
+        messages.push(ChatPromptMessage {
+            role: "user".to_string(),
+            content: user_prompt,
+        });
+
         let stream_input = StreamChatInput {
             provider_type: active_provider,
             base_url: base_url.clone(),
             model: active_model.clone(),
             api_key: api_key.clone(),
             system_prefix: STATIC_SYSTEM_PREFIX.to_string(),
-            messages: vec![ChatPromptMessage {
-                role: "user".to_string(),
-                content: user_prompt,
-            }],
+            messages,
             vision_jpeg_base64: vision_jpeg_b64.clone(),
         };
 
@@ -984,9 +1414,28 @@ async fn run_task_pipeline(
         let emitter_for_delta = Arc::clone(&deps.emitter);
         let tid = task_id.clone();
         let sid = req.session_id.clone();
+        let tab_for_delta = req.tab_id.clone();
         let mid = assistant_msg.id.clone();
+        let first_token = Arc::new(AtomicBool::new(false));
+        let switched_for_delta = switched_info.clone();
+        let cancel_check = cancel_rx.clone();
 
         let delta_cb = Arc::new(move |delta: &str| {
+            if *cancel_check.borrow() {
+                return;
+            }
+            if !first_token.swap(true, Ordering::SeqCst) {
+                emit_status(
+                    &emitter_for_delta,
+                    &tid,
+                    &sid,
+                    &tab_for_delta,
+                    "StreamingOverlay",
+                    "Idle",
+                    None,
+                    switched_for_delta.clone(),
+                );
+            }
             if let Ok(mut acc) = acc_ref.lock() {
                 acc.push_str(delta);
             }
@@ -1014,12 +1463,16 @@ async fn run_task_pipeline(
         let tid_timer = task_id.clone();
         let sid_timer = req.session_id.clone();
         let mid_timer = assistant_msg.id.clone();
+        let cancel_timer = cancel_rx.clone();
         let flusher = tokio::spawn(async move {
             let mut interval = tokio::time::interval(Duration::from_millis(CHUNK_FLUSH_MS));
             loop {
                 tokio::select! {
                     _ = flush_stop_rx.notified() => break,
                     _ = interval.tick() => {
+                        if *cancel_timer.borrow() {
+                            break;
+                        }
                         if let Ok(mut buf) = buf_timer.lock() {
                             if !buf.is_empty() {
                                 let text = std::mem::take(&mut *buf);
@@ -1043,16 +1496,20 @@ async fn run_task_pipeline(
 
         flush_stop.notify_one();
         let _ = flusher.await;
-        if let Ok(mut buf) = chunk_buffer.lock() {
-            if !buf.is_empty() {
-                let text = std::mem::take(&mut *buf);
-                deps.emitter.emit_stream_chunk(AiStreamChunkEvent {
-                    task_id: task_id.clone(),
-                    session_id: req.session_id.clone(),
-                    message_id: assistant_msg.id.clone(),
-                    delta: text,
-                });
+        if matches!(stream_res, Ok(StreamFinishReason::Completed)) && !*cancel_rx.borrow() {
+            if let Ok(mut buf) = chunk_buffer.lock() {
+                if !buf.is_empty() {
+                    let text = std::mem::take(&mut *buf);
+                    deps.emitter.emit_stream_chunk(AiStreamChunkEvent {
+                        task_id: task_id.clone(),
+                        session_id: req.session_id.clone(),
+                        message_id: assistant_msg.id.clone(),
+                        delta: text,
+                    });
+                }
             }
+        } else if let Ok(mut buf) = chunk_buffer.lock() {
+            buf.clear();
         }
 
         match stream_res {
@@ -1079,6 +1536,16 @@ async fn run_task_pipeline(
                     .repo
                     .update_message_result(&assistant_msg.id, &partial, true)
                     .await;
+                emit_status(
+                    &deps.emitter,
+                    &task_id,
+                    &req.session_id,
+                    &req.tab_id,
+                    "ErrorOrAborted",
+                    "Idle",
+                    None,
+                    None,
+                );
                 cleanup_task_controls(&deps.controls, &task_id);
                 deps.emitter.emit_task_finished(AiTaskFinishedEvent {
                     task_id,
@@ -1106,6 +1573,16 @@ async fn run_task_pipeline(
                     .repo
                     .update_message_result(&assistant_msg.id, &partial, true)
                     .await;
+                emit_status(
+                    &deps.emitter,
+                    &task_id,
+                    &req.session_id,
+                    &req.tab_id,
+                    "ErrorOrAborted",
+                    "Idle",
+                    None,
+                    None,
+                );
                 cleanup_task_controls(&deps.controls, &task_id);
                 emit_error_finish(
                     &deps.emitter,
@@ -1145,7 +1622,7 @@ fn build_sanitized_context_prompt(
             let elem_summary: Vec<String> = ctx
                 .elements
                 .iter()
-                .take(40)
+                .take(150)
                 .map(|e| format!("{}<{}>({})", e.ai_id, e.tag, e.label.as_deref().unwrap_or("")))
                 .collect();
             out.push_str("\n상호작용 요소: ");
@@ -1153,6 +1630,13 @@ fn build_sanitized_context_prompt(
         }
     }
     out
+}
+
+fn should_auto_plan(text: &str) -> bool {
+    let trimmed = text.trim();
+    ["단계별", "순서대로", "자동으로", "계획 세워", "작성하고"]
+        .iter()
+        .any(|kw| trimmed.contains(kw))
 }
 
 fn detect_vision_reason(req: &SendMessageInput, is_visual_limit: bool) -> Option<&'static str> {
@@ -1265,25 +1749,37 @@ fn emit_error_finish(
 
 #[cfg(test)]
 mod tests {
-    use super::{AiAgentService, MockAiEventEmitter, SendMessageInput};
+    use super::{
+        AiAgentService, AiPlanStepDto, MockAiEventEmitter, PlanExecutionOutcome, SendMessageInput,
+        ToolLoopExecutor,
+    };
+    use crate::AdblockConfigStore;
+    use crate::clients::download::MockDownloadClient;
     use crate::clients::keyring::{InMemoryKeyringClient, KeyringClient, StorageBackend};
     use crate::clients::llm::MockLlmClient;
+    use crate::clients::os::{MockOsClient, OsTheme};
     use crate::clients::webview::{MockWebviewController, RawDomContext, WebviewController};
     use crate::domains::ai_agent::repository::AiAgentRepository;
     use crate::domains::browser::repository::BrowserRepository;
-    use crate::domains::context::service::ContextService;
+    use crate::domains::browser::service::{BrowserService, MockBrowserEventEmitter};
+    use crate::domains::context::service::{ContextReaderService, ContextService};
     use crate::domains::security::repository::SecurityRepository;
     use crate::domains::security::service::SecurityService;
+    use crate::domains::settings::repository::SettingsRepository;
+    use crate::domains::settings::service::SettingsService;
     use crate::shared::db::init_in_memory_pool;
-    use crate::shared::error::AppError;
+    use crate::shared::error::{AppError, AppResult};
+    use async_trait::async_trait;
     use std::collections::HashMap;
     use std::sync::Arc;
+    use tokio::sync::watch;
     use tokio::time::{sleep, Duration};
 
     struct TestAiHarness {
         service: AiAgentService,
         repo: Arc<AiAgentRepository>,
         browser_repo: BrowserRepository,
+        security: Arc<SecurityService>,
         llm: Arc<MockLlmClient>,
         emitter: Arc<MockAiEventEmitter>,
         webview: Arc<MockWebviewController>,
@@ -1294,10 +1790,18 @@ mod tests {
         let repo = Arc::new(AiAgentRepository::new(pool.clone()));
         let browser_repo = BrowserRepository::new(pool.clone());
         let webview = Arc::new(MockWebviewController::default());
+        let browser = Arc::new(BrowserService::new_with_deps(
+            BrowserRepository::new(pool.clone()),
+            Arc::clone(&webview) as Arc<dyn WebviewController>,
+            Arc::new(MockBrowserEventEmitter::default()),
+            Arc::new(MockDownloadClient::new(std::env::temp_dir().join("glance-test-dl"))),
+            Arc::new(ContextReaderService::new()),
+            AdblockConfigStore::new(true, Vec::new()),
+        ));
         let context = Arc::new(ContextService::new(
             Arc::clone(&webview) as Arc<dyn WebviewController>,
         ));
-        let security = Arc::new(SecurityService::new(SecurityRepository::new(pool)));
+        let security = Arc::new(SecurityService::new(SecurityRepository::new(pool.clone())));
         let keyring = Arc::new(InMemoryKeyringClient::new(StorageBackend::CredentialManager));
         let _ = keyring
             .save_secret("provider:openai_compat", "sk-openai-test", "t")
@@ -1309,12 +1813,20 @@ mod tests {
         let mut llm_raw = MockLlmClient::new(true, 10);
         llm_raw.delay_per_chunk_ms = delay_ms;
         let llm = Arc::new(llm_raw);
+        let settings = Arc::new(SettingsService::new(
+            SettingsRepository::new(pool),
+            Arc::clone(&keyring) as Arc<dyn KeyringClient>,
+            Arc::new(MockOsClient::new(OsTheme::Light, true)),
+            Arc::clone(&llm) as Arc<dyn crate::clients::llm::LlmClient>,
+        ));
         let emitter = Arc::new(MockAiEventEmitter::default());
 
         let service = AiAgentService::new_with_deps(
             Arc::clone(&repo),
+            browser,
+            settings,
             context,
-            security,
+            Arc::clone(&security),
             keyring,
             Arc::clone(&llm) as Arc<dyn crate::clients::llm::LlmClient>,
             Arc::clone(&webview) as Arc<dyn WebviewController>,
@@ -1325,6 +1837,7 @@ mod tests {
             service,
             repo,
             browser_repo,
+            security,
             llm,
             emitter,
             webview,
@@ -1359,12 +1872,8 @@ mod tests {
                 session_id: session.id.clone(),
                 tab_id: pay_tab.id.clone(),
                 text: "이 페이지 요약해 줘".to_string(),
-                quote_text: None,
-                region_crop_base64: None,
-                mentioned_tab_ids: None,
-                use_vision: None,
                 skip_interview: Some(true),
-                plan_mode: None,
+                ..Default::default()
             })
             .await
             .is_ok());
@@ -1396,12 +1905,8 @@ mod tests {
                 session_id: session.id.clone(),
                 tab_id: pay_tab.id.clone(),
                 text: "이 화면 스크린샷 설명해 줘".to_string(),
-                quote_text: None,
-                region_crop_base64: None,
-                mentioned_tab_ids: None,
-                use_vision: None,
                 skip_interview: Some(true),
-                plan_mode: None,
+                ..Default::default()
             })
             .await
             .is_ok());
@@ -1438,12 +1943,8 @@ mod tests {
                 session_id: session.id.clone(),
                 tab_id: normal_tab.id.clone(),
                 text: "핵심 내용 알려줘".to_string(),
-                quote_text: None,
-                region_crop_base64: None,
-                mentioned_tab_ids: None,
-                use_vision: None,
                 skip_interview: Some(true),
-                plan_mode: None,
+                ..Default::default()
             })
             .await
             .is_ok());
@@ -1480,12 +1981,9 @@ mod tests {
                 session_id: session.id.clone(),
                 tab_id: tab.id.clone(),
                 text: "@plan 정리해줘".to_string(),
-                quote_text: None,
-                region_crop_base64: None,
-                mentioned_tab_ids: None,
-                use_vision: None,
                 skip_interview: Some(false),
                 plan_mode: Some(true),
+                ..Default::default()
             })
             .await
         else {
@@ -1528,12 +2026,9 @@ mod tests {
                 session_id: session.id.clone(),
                 tab_id: tab.id.clone(),
                 text: "다시 요약해 줘".to_string(),
-                quote_text: None,
-                region_crop_base64: None,
-                mentioned_tab_ids: None,
-                use_vision: None,
                 skip_interview: Some(true),
                 plan_mode: Some(false),
+                ..Default::default()
             })
             .await
             .is_ok());
@@ -1553,12 +2048,9 @@ mod tests {
                 session_id: session.id.clone(),
                 tab_id: tab.id.clone(),
                 text: "인증 테스트".to_string(),
-                quote_text: None,
-                region_crop_base64: None,
-                mentioned_tab_ids: None,
-                use_vision: None,
                 skip_interview: Some(true),
                 plan_mode: Some(false),
+                ..Default::default()
             })
             .await
             .is_ok());
@@ -1604,12 +2096,9 @@ mod tests {
                 session_id: session.id.clone(),
                 tab_id: tab.id.clone(),
                 text: "길게 설명해 줘".to_string(),
-                quote_text: None,
-                region_crop_base64: None,
-                mentioned_tab_ids: None,
-                use_vision: None,
                 skip_interview: Some(true),
                 plan_mode: Some(false),
+                ..Default::default()
             })
             .await
         else {
@@ -1627,6 +2116,361 @@ mod tests {
             .finished
             .lock()
             .map(|v| v.last().is_some_and(|f| f.outcome == "aborted"))
+            .unwrap_or(false));
+    }
+
+    #[tokio::test]
+    async fn 본문_200자미만_비전전환_및_단일세션_이력전달을_검증한다() {
+        let Some(h) = setup_ai_harness(0).await else {
+            panic!("하네스 생성 실패");
+        };
+        let Ok((session, _, _)) = h.service.get_active_session().await else {
+            panic!("세션 조회 실패");
+        };
+        let Ok(tab) = h
+            .browser_repo
+            .create_tab("https://chart.example.com", "차트", true)
+            .await
+        else {
+            panic!("탭 생성 실패");
+        };
+        if let Ok(mut dom_map) = h.webview.mock_dom_by_tab.lock() {
+            dom_map.insert(
+                tab.id.clone(),
+                RawDomContext {
+                    url: "https://chart.example.com".to_string(),
+                    title: "차트".to_string(),
+                    body_text: "짧은 본문".to_string(),
+                    is_visual_limit: true,
+                    ..Default::default()
+                },
+            );
+        }
+
+        // 1턴: dom_limit 기반 비전 전환
+        assert!(h
+            .service
+            .send_message(SendMessageInput {
+                session_id: session.id.clone(),
+                tab_id: tab.id.clone(),
+                text: "설명해 줘".to_string(),
+                skip_interview: Some(true),
+                ..Default::default()
+            })
+            .await
+            .is_ok());
+        sleep(Duration::from_millis(120)).await;
+        assert!(h
+            .emitter
+            .statuses
+            .lock()
+            .map(|v| v.iter().any(|s| {
+                s.overlay_state == "StreamingOverlay"
+                    && s.switched_model
+                        .as_ref()
+                        .is_some_and(|m| m.reason == "dom_limit")
+            }))
+            .unwrap_or(false));
+
+        // 2턴: 동일 세션의 이전 대화 이력이 LLM messages에 포함됨
+        assert!(h
+            .service
+            .send_message(SendMessageInput {
+                session_id: session.id.clone(),
+                tab_id: tab.id.clone(),
+                text: "이어서 질문".to_string(),
+                skip_interview: Some(true),
+                ..Default::default()
+            })
+            .await
+            .is_ok());
+        sleep(Duration::from_millis(120)).await;
+        let last_msg_count = h
+            .llm
+            .recorded_inputs
+            .lock()
+            .ok()
+            .and_then(|v| v.last().map(|i| i.messages.len()))
+            .unwrap_or(0);
+        assert!(last_msg_count >= 3);
+    }
+
+    #[tokio::test]
+    async fn 속도제한_타임아웃_및_컨텍스트_2차초과_중단을_검증한다() {
+        let Some(h) = setup_ai_harness(0).await else {
+            panic!("하네스 생성 실패");
+        };
+        let Ok((session, _, _)) = h.service.get_active_session().await else {
+            panic!("세션 조회 실패");
+        };
+        let Ok(tab) = h
+            .browser_repo
+            .create_tab("https://docs.example.com", "문서", true)
+            .await
+        else {
+            panic!("탭 생성 실패");
+        };
+
+        // 1) 429 Rate Limited -> retry
+        h.llm.push_next_error(AppError::ai_inline_rate_limited());
+        assert!(h
+            .service
+            .send_message(SendMessageInput {
+                session_id: session.id.clone(),
+                tab_id: tab.id.clone(),
+                text: "429 테스트".to_string(),
+                skip_interview: Some(true),
+                ..Default::default()
+            })
+            .await
+            .is_ok());
+        sleep(Duration::from_millis(100)).await;
+        assert!(h
+            .emitter
+            .finished
+            .lock()
+            .map(|v| v.last().is_some_and(|f| f.inline_error.as_ref().is_some_and(|e| {
+                e.code == "AI_INLINE_RATE_LIMITED" && e.action_type.as_deref() == Some("retry")
+            })))
+            .unwrap_or(false));
+
+        // 2) 30초 Timeout -> retry
+        h.llm.push_next_error(AppError::ai_inline_timeout());
+        assert!(h
+            .service
+            .send_message(SendMessageInput {
+                session_id: session.id.clone(),
+                tab_id: tab.id.clone(),
+                text: "타임아웃 테스트".to_string(),
+                skip_interview: Some(true),
+                ..Default::default()
+            })
+            .await
+            .is_ok());
+        sleep(Duration::from_millis(100)).await;
+        assert!(h
+            .emitter
+            .finished
+            .lock()
+            .map(|v| v.last().is_some_and(|f| f.inline_error.as_ref().is_some_and(|e| {
+                e.code == "AI_INLINE_TIMEOUT" && e.action_type.as_deref() == Some("retry")
+            })))
+            .unwrap_or(false));
+
+        // 3) 컨텍스트 초과 2회 연속 -> ErrorOrAborted + AI_INLINE_CONTEXT_EXCEEDED
+        h.llm.push_next_error(AppError::ai_inline_context_exceeded());
+        h.llm.push_next_error(AppError::ai_inline_context_exceeded());
+        assert!(h
+            .service
+            .send_message(SendMessageInput {
+                session_id: session.id.clone(),
+                tab_id: tab.id.clone(),
+                text: "2차 초과 테스트".to_string(),
+                skip_interview: Some(true),
+                ..Default::default()
+            })
+            .await
+            .is_ok());
+        sleep(Duration::from_millis(120)).await;
+        assert!(h
+            .emitter
+            .statuses
+            .lock()
+            .map(|v| v.last().is_some_and(|s| s.overlay_state == "ErrorOrAborted"))
+            .unwrap_or(false));
+        assert!(h
+            .emitter
+            .finished
+            .lock()
+            .map(|v| v.last().is_some_and(|f| f.inline_error.as_ref().is_some_and(|e| {
+                e.code == "AI_INLINE_CONTEXT_EXCEEDED"
+            })))
+            .unwrap_or(false));
+    }
+
+    #[tokio::test]
+    async fn 일회허용_타탭_비재사용_및_멘션탭_차단도메인_거부를_검증한다() {
+        let Some(h) = setup_ai_harness(0).await else {
+            panic!("하네스 생성 실패");
+        };
+        let Ok((session, _, _)) = h.service.get_active_session().await else {
+            panic!("세션 조회 실패");
+        };
+        let Ok(tab_a) = h
+            .browser_repo
+            .create_tab("https://pay.example.com/a", "결제A", true)
+            .await
+        else {
+            panic!("탭A 생성 실패");
+        };
+        let Ok(tab_b) = h
+            .browser_repo
+            .create_tab("https://pay.example.com/b", "결제B", false)
+            .await
+        else {
+            panic!("탭B 생성 실패");
+        };
+
+        assert_eq!(h.service.grant_sensitive_override(&tab_a.id).await, Ok(true));
+        // tab_a 토큰은 tab_b에서 재사용 불가
+        assert!(h
+            .service
+            .send_message(SendMessageInput {
+                session_id: session.id.clone(),
+                tab_id: tab_b.id.clone(),
+                text: "결제B 요약".to_string(),
+                skip_interview: Some(true),
+                ..Default::default()
+            })
+            .await
+            .is_ok());
+        sleep(Duration::from_millis(80)).await;
+        assert!(h
+            .emitter
+            .statuses
+            .lock()
+            .map(|v| v.iter().any(|s| s.tab_id == tab_b.id && s.overlay_state == "Protected"))
+            .unwrap_or(false));
+
+        // 멘션 탭이 차단 도메인에 속하면 SECURITY_TOAST_BLOCKED_DOMAIN으로 거부
+        assert!(h
+            .security
+            .upsert_blocked_domain("secret.example.com", true)
+            .await
+            .is_ok());
+        let Ok(normal_tab) = h
+            .browser_repo
+            .create_tab("https://normal.example.com", "일반", true)
+            .await
+        else {
+            panic!("일반 탭 생성 실패");
+        };
+        let Ok(blocked_tab) = h
+            .browser_repo
+            .create_tab("https://secret.example.com/page", "차단", false)
+            .await
+        else {
+            panic!("차단 탭 생성 실패");
+        };
+        assert!(h
+            .service
+            .send_message(SendMessageInput {
+                session_id: session.id.clone(),
+                tab_id: normal_tab.id.clone(),
+                text: "@탭 비교해 줘".to_string(),
+                mentioned_tab_ids: Some(vec![blocked_tab.id.clone()]),
+                skip_interview: Some(true),
+                ..Default::default()
+            })
+            .await
+            .is_ok());
+        sleep(Duration::from_millis(80)).await;
+        assert!(h
+            .emitter
+            .finished
+            .lock()
+            .map(|v| v.last().is_some_and(|f| f.inline_error.as_ref().is_some_and(|e| {
+                e.code == "SECURITY_TOAST_BLOCKED_DOMAIN"
+            })))
+            .unwrap_or(false));
+    }
+
+    struct AbortAtStep2Executor;
+
+    #[async_trait]
+    impl ToolLoopExecutor for AbortAtStep2Executor {
+        async fn execute_plan_steps(
+            &self,
+            _task_id: &str,
+            _steps: &[AiPlanStepDto],
+            _cancel_rx: watch::Receiver<bool>,
+            _emitter: Arc<dyn super::AiEventEmitter>,
+        ) -> AppResult<PlanExecutionOutcome> {
+            Ok(PlanExecutionOutcome {
+                completed: false,
+                stopped_step_id: Some("step-2".to_string()),
+                blocker_prompt: None,
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn 플랜_취소_및_중단시_stopped_step_id_보존을_검증한다() {
+        let Some(h) = setup_ai_harness(0).await else {
+            panic!("하네스 생성 실패");
+        };
+        let Ok((session, _, _)) = h.service.get_active_session().await else {
+            panic!("세션 조회 실패");
+        };
+        let Ok(tab) = h
+            .browser_repo
+            .create_tab("https://work.example.com", "작업", true)
+            .await
+        else {
+            panic!("탭 생성 실패");
+        };
+
+        // 1) 플랜 cancel 분기
+        let Ok((cancel_tid, _)) = h
+            .service
+            .send_message(SendMessageInput {
+                session_id: session.id.clone(),
+                tab_id: tab.id.clone(),
+                text: "@plan 취소 테스트".to_string(),
+                skip_interview: Some(true),
+                plan_mode: Some(true),
+                ..Default::default()
+            })
+            .await
+        else {
+            panic!("전송 실패");
+        };
+        sleep(Duration::from_millis(50)).await;
+        assert_eq!(
+            h.service.resolve_plan(&cancel_tid, "cancel", None, None).await,
+            Ok(true)
+        );
+        sleep(Duration::from_millis(60)).await;
+        assert!(h
+            .emitter
+            .finished
+            .lock()
+            .map(|v| v.last().is_some_and(|f| f.outcome == "aborted" && f.stopped_step_id.is_none()))
+            .unwrap_or(false));
+
+        // 2) 플랜 실행 중 중단 시 stoppedStepId 보존
+        let service_with_abort = AiAgentService {
+            tool_executor: Arc::new(AbortAtStep2Executor),
+            ..h.service
+        };
+        let Ok((abort_tid, _)) = service_with_abort
+            .send_message(SendMessageInput {
+                session_id: session.id.clone(),
+                tab_id: tab.id.clone(),
+                text: "@plan 중단 지점 테스트".to_string(),
+                skip_interview: Some(true),
+                plan_mode: Some(true),
+                ..Default::default()
+            })
+            .await
+        else {
+            panic!("전송 실패");
+        };
+        sleep(Duration::from_millis(50)).await;
+        assert_eq!(
+            service_with_abort
+                .resolve_plan(&abort_tid, "execute", None, None)
+                .await,
+            Ok(true)
+        );
+        sleep(Duration::from_millis(80)).await;
+        assert!(h
+            .emitter
+            .finished
+            .lock()
+            .map(|v| v.last().is_some_and(|f| {
+                f.outcome == "aborted" && f.stopped_step_id.as_deref() == Some("step-2")
+            }))
             .unwrap_or(false));
     }
 }
