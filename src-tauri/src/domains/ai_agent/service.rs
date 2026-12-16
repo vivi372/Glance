@@ -19,7 +19,7 @@ impl AiAgentService {
     ) -> AppResult<bool> {
         if let Some(op) = opacity {
             if !(0.0..=1.0).contains(&op) {
-                return Err(AppError::validation_failed(
+                return Err(AppError::ai_validation_failed(
                     "오버레이 투명도는 0.0에서 1.0 사이여야 합니다.",
                 ));
             }

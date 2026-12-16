@@ -302,7 +302,7 @@ pub async fn browser_dispatch_context_menu_action(
     );
     match state
         .browser
-        .dispatch_context_menu_action(&action, link_url, image_url)
+        .dispatch_context_menu_action(None, &action, link_url, image_url)
     {
         Ok(()) => Ok(BrowserSuccessResponse { success: true }),
         Err(err) => {

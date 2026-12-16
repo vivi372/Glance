@@ -12,9 +12,8 @@ use crate::clients::filesystem::PathGuard;
 use crate::clients::keyring::HybridKeyringClient;
 use crate::clients::llm::HttpLlmClient;
 use crate::clients::os::{OsTheme, WindowsOsClient};
-use crate::clients::webview::TauriWebviewController;
+use crate::clients::webview::{AdblockConfigStore, TauriWebviewController, WebviewRuntimeHooks};
 use crate::domains::ai_agent::service::AiAgentService;
-use crate::domains::browser::adblock::should_block_request;
 use crate::domains::browser::repository::BrowserRepository;
 use crate::domains::browser::service::{
     BrowserEventEmitter, BrowserService, ContextMenuActionEvent, NavigationUpdatedEvent,
@@ -34,6 +33,7 @@ pub struct AppState {
     pub security: Arc<SecurityService>,
     pub browser: Arc<BrowserService>,
     pub ai_agent: Arc<AiAgentService>,
+    pub adblock_store: AdblockConfigStore,
     pub path_guard: PathGuard,
 }
 
@@ -111,13 +111,11 @@ pub fn run() {
             let (adblock_enabled, adblock_exceptions) =
                 tauri::async_runtime::block_on(browser_repo.get_adblock_config())
                     .unwrap_or((true, Vec::new()));
-            let ad_filter = Arc::new(move |req_url: &str, page_host: &str| {
-                should_block_request(req_url, page_host, adblock_enabled, &adblock_exceptions)
-            });
+            let adblock_store = AdblockConfigStore::new(adblock_enabled, adblock_exceptions);
 
             let webview_controller = Arc::new(TauriWebviewController::new(
                 app.handle().clone(),
-                Some(ad_filter),
+                adblock_store.clone(),
             ));
             let browser_emitter = Arc::new(TauriBrowserEmitter {
                 app_handle: app.handle().clone(),
@@ -127,6 +125,8 @@ pub fn run() {
                 Arc::clone(&webview_controller) as Arc<dyn crate::clients::webview::WebviewController>,
                 browser_emitter,
             ));
+            webview_controller
+                .set_hooks(Arc::clone(&browser_service) as Arc<dyn WebviewRuntimeHooks>);
             let ai_agent_service = Arc::new(AiAgentService::new(
                 webview_controller as Arc<dyn crate::clients::webview::WebviewController>,
             ));
@@ -145,6 +145,7 @@ pub fn run() {
                 security: security_service,
                 browser: browser_service,
                 ai_agent: ai_agent_service,
+                adblock_store,
                 path_guard,
             });
 

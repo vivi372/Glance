@@ -65,6 +65,10 @@ impl AppError {
     pub fn browser_validation_failed(reason: impl Into<String>) -> Self {
         Self::new("BROWSER_TOAST_VALIDATION_FAILED", reason)
     }
+
+    pub fn ai_validation_failed(reason: impl Into<String>) -> Self {
+        Self::new("AI_TOAST_VALIDATION_FAILED", reason)
+    }
 }
 
 impl fmt::Display for AppError {

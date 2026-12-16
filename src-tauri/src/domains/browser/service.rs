@@ -6,7 +6,9 @@ use tokio::task::JoinHandle;
 use url::Url;
 use uuid::Uuid;
 
-use crate::clients::webview::{HistoryAction, ViewportBounds, WebviewController};
+use crate::clients::webview::{
+    HistoryAction, ViewportBounds, WebviewController, WebviewRuntimeHooks,
+};
 use crate::domains::browser::adblock::should_block_request;
 use crate::domains::browser::repository::{BrowserRepository, TabDto};
 use crate::shared::error::{AppError, AppResult};
@@ -204,7 +206,13 @@ impl BrowserService {
                 .lock()
                 .map_err(|_| AppError::internal_toast("브라우저 상태를 갱신할 수 없습니다."))?;
             guard.active_tab_id = Some(tab.id.clone());
-            (guard.viewport_bounds, guard.webview_visible)
+            let target_bounds =
+                if guard.split_enabled && guard.viewport_bounds.width >= MIN_PANE_WIDTH * 2.0 {
+                    compute_split_bounds(guard.viewport_bounds, guard.split_ratio).0
+                } else {
+                    guard.viewport_bounds
+                };
+            (target_bounds, guard.webview_visible)
         };
 
         let should_show = global_visible && !is_internal;
@@ -244,7 +252,18 @@ impl BrowserService {
             if guard.active_tab_id.is_none() {
                 guard.active_tab_id = Some(tab_id.to_string());
             }
-            (guard.viewport_bounds, guard.webview_visible)
+            let target_bounds =
+                if guard.split_enabled && guard.viewport_bounds.width >= MIN_PANE_WIDTH * 2.0 {
+                    let (lb, rb) = compute_split_bounds(guard.viewport_bounds, guard.split_ratio);
+                    if guard.split_tab_id.as_deref() == Some(tab_id) {
+                        rb
+                    } else {
+                        lb
+                    }
+                } else {
+                    guard.viewport_bounds
+                };
+            (target_bounds, guard.webview_visible)
         };
 
         if is_internal {
@@ -342,6 +361,38 @@ impl BrowserService {
         focused_pane: Option<FocusedPane>,
         split_ratio: Option<f64>,
     ) -> AppResult<SplitStateDto> {
+        if enabled {
+            let candidate_right = {
+                let guard = self
+                    .state
+                    .lock()
+                    .map_err(|_| AppError::internal_toast("화면 분할 상태를 읽을 수 없습니다."))?;
+                if guard.viewport_bounds.width < MIN_PANE_WIDTH * 2.0 {
+                    return Err(AppError::browser_validation_failed(
+                        "화면 너비가 좁아 2분할 모드를 사용할 수 없습니다.",
+                    ));
+                }
+                let target_right = split_tab_id.clone().or_else(|| guard.split_tab_id.clone());
+                let Some(rtab_id) = target_right else {
+                    return Err(AppError::browser_validation_failed(
+                        "분할 화면에 표시할 탭을 선택해 주세요.",
+                    ));
+                };
+                if guard.active_tab_id.as_deref() == Some(rtab_id.as_str()) {
+                    return Err(AppError::browser_validation_failed(
+                        "같은 탭을 양쪽 화면에 동시에 분할할 수 없습니다.",
+                    ));
+                }
+                rtab_id
+            };
+
+            if self.repo.get_tab(&candidate_right).await?.is_none() {
+                return Err(AppError::browser_validation_failed(
+                    "분할 화면에 표시할 탭을 찾을 수 없습니다.",
+                ));
+            }
+        }
+
         let (left_id, right_id, left_bounds, right_bounds, visible, dto) = {
             let mut guard = self
                 .state
@@ -349,12 +400,6 @@ impl BrowserService {
                 .map_err(|_| AppError::internal_toast("화면 분할 상태를 갱신할 수 없습니다."))?;
 
             if enabled {
-                if guard.viewport_bounds.width < MIN_PANE_WIDTH * 2.0 {
-                    return Err(AppError::browser_validation_failed(
-                        "화면 너비가 좁아 2분할 모드를 사용할 수 없습니다.",
-                    ));
-                }
-
                 let target_right = split_tab_id.or_else(|| guard.split_tab_id.clone());
                 let Some(right_tab) = target_right else {
                     return Err(AppError::browser_validation_failed(
@@ -413,16 +458,21 @@ impl BrowserService {
 
         if enabled {
             if let (Some(lid), Some(lb)) = (&left_id, left_bounds) {
+                let left_internal = self
+                    .repo
+                    .get_tab(lid)
+                    .await?
+                    .is_some_and(|t| is_internal_glance_url(&t.url));
                 self.webview.set_webview_bounds(lid, lb).await?;
-                self.webview.set_webview_visible(lid, visible).await?;
+                self.webview
+                    .set_webview_visible(lid, visible && !left_internal)
+                    .await?;
             }
             if let (Some(rid), Some(rb)) = (&right_id, right_bounds) {
                 if let Some(rtab) = self.repo.get_tab(rid).await? {
                     self.webview
                         .ensure_tab_webview(rid, &rtab.url, rb, visible && !is_internal_glance_url(&rtab.url))
                         .await?;
-                } else {
-                    self.webview.set_webview_bounds(rid, rb).await?;
                 }
             }
         } else {
@@ -430,7 +480,15 @@ impl BrowserService {
                 let _ = self.webview.set_webview_visible(rid, false).await;
             }
             if let (Some(lid), Some(lb)) = (&left_id, left_bounds) {
+                let left_internal = self
+                    .repo
+                    .get_tab(lid)
+                    .await?
+                    .is_some_and(|t| is_internal_glance_url(&t.url));
                 self.webview.set_webview_bounds(lid, lb).await?;
+                self.webview
+                    .set_webview_visible(lid, visible && !left_internal)
+                    .await?;
             }
         }
 
@@ -444,7 +502,7 @@ impl BrowserService {
             ));
         }
 
-        let (split_enabled, left_id, right_id, ratio, preview_id) = {
+        let (split_enabled, left_id, right_id, ratio, preview_id, global_visible) = {
             let mut guard = self
                 .state
                 .lock()
@@ -459,6 +517,7 @@ impl BrowserService {
                 guard.split_tab_id.clone(),
                 guard.split_ratio,
                 guard.preview.as_ref().map(|p| p.preview_id.clone()),
+                guard.webview_visible,
             )
         };
 
@@ -468,10 +527,25 @@ impl BrowserService {
                 self.webview.set_webview_bounds(&lid, lb).await?;
             }
             if let Some(rid) = right_id {
+                let right_internal = self
+                    .repo
+                    .get_tab(&rid)
+                    .await?
+                    .is_some_and(|t| is_internal_glance_url(&t.url));
                 self.webview.set_webview_bounds(&rid, rb).await?;
+                self.webview
+                    .set_webview_visible(&rid, global_visible && !right_internal)
+                    .await?;
             }
-        } else if let Some(lid) = left_id {
-            self.webview.set_webview_bounds(&lid, bounds).await?;
+        } else {
+            if let Some(lid) = left_id {
+                self.webview.set_webview_bounds(&lid, bounds).await?;
+            }
+            if split_enabled {
+                if let Some(rid) = right_id {
+                    let _ = self.webview.set_webview_visible(&rid, false).await;
+                }
+            }
         }
 
         if let Some(pid) = preview_id {
@@ -624,17 +698,46 @@ impl BrowserService {
 
     pub fn dispatch_context_menu_action(
         &self,
+        tab_id_override: Option<&str>,
         action: &str,
         link_url: Option<String>,
         image_url: Option<String>,
     ) -> AppResult<()> {
-        let tab_id = self
-            .state
-            .lock()
-            .map_err(|_| AppError::internal_toast("현재 탭 정보를 읽을 수 없습니다."))?
-            .active_tab_id
-            .clone()
-            .unwrap_or_default();
+        if !matches!(
+            action,
+            "new_tab"
+                | "preview"
+                | "reader_mode"
+                | "split_view"
+                | "print"
+                | "save_page"
+                | "save_image"
+                | "open_external"
+                | "open_settings"
+                | "copy_link"
+        ) {
+            return Err(AppError::browser_validation_failed(
+                "지원하지 않는 우클릭 메뉴 동작입니다.",
+            ));
+        }
+
+        let tab_id = if let Some(explicit) = tab_id_override.filter(|t| !t.trim().is_empty()) {
+            explicit.to_string()
+        } else {
+            let guard = self
+                .state
+                .lock()
+                .map_err(|_| AppError::internal_toast("현재 탭 정보를 읽을 수 없습니다."))?;
+            if guard.split_enabled && guard.focused_pane == FocusedPane::Right {
+                guard
+                    .split_tab_id
+                    .clone()
+                    .or_else(|| guard.active_tab_id.clone())
+                    .unwrap_or_default()
+            } else {
+                guard.active_tab_id.clone().unwrap_or_default()
+            }
+        };
 
         self.emitter.emit_context_menu_action(ContextMenuActionEvent {
             tab_id,
@@ -700,6 +803,36 @@ impl BrowserService {
                 handle.abort();
             }
         }
+    }
+}
+
+impl WebviewRuntimeHooks for BrowserService {
+    fn on_navigation_finished(&self, tab_id: &str, url: &str) {
+        self.mark_navigation_completed(tab_id);
+        self.emitter.emit_navigation_updated(NavigationUpdatedEvent {
+            tab_id: tab_id.to_string(),
+            url: url.to_string(),
+            title: url.to_string(),
+            is_loading: false,
+            can_go_back: false,
+            can_go_forward: false,
+            is_translated: None,
+            error_message: None,
+        });
+    }
+
+    fn on_context_menu_action(
+        &self,
+        tab_id: &str,
+        action: &str,
+        link_url: Option<String>,
+        image_url: Option<String>,
+    ) {
+        let _ = self.dispatch_context_menu_action(Some(tab_id), action, link_url, image_url);
+    }
+
+    fn on_webview_crash(&self, tab_id: &str, reason: &str) {
+        self.report_webview_crash(tab_id, reason);
     }
 }
 
@@ -799,7 +932,9 @@ mod tests {
     use super::{
         resolve_navigation_input, BrowserService, FocusedPane, MockBrowserEventEmitter,
     };
-    use crate::clients::webview::{HistoryAction, MockWebviewController, ViewportBounds};
+    use crate::clients::webview::{
+        HistoryAction, MockWebviewController, ViewportBounds, WebviewRuntimeHooks,
+    };
     use crate::domains::browser::repository::BrowserRepository;
     use crate::shared::db::init_in_memory_pool;
     use std::sync::Arc;
@@ -942,5 +1077,125 @@ mod tests {
             .map(|v| v.iter().any(|n| n.error_message.is_some()))
             .unwrap_or(false);
         assert!(has_timeout_msg);
+    }
+
+    #[tokio::test]
+    async fn 로드_완료시_타임아웃이_취소되고_크래시_보고시_이벤트가_발행된다() {
+        let Some((service, repo, _, emitter)) = create_test_browser().await else {
+            panic!("브라우저 테스트 서비스 생성 실패");
+        };
+        let Ok(tab) = repo.create_tab("https://fast.example.com", "Fast", true).await else {
+            panic!("탭 생성 실패");
+        };
+
+        service.schedule_navigation_timeout(&tab.id, "https://fast.example.com", 1);
+        service.on_navigation_finished(&tab.id, "https://fast.example.com");
+        let finished_ok = emitter
+            .navigations
+            .lock()
+            .map(|v| v.iter().any(|n| !n.is_loading && n.error_message.is_none()))
+            .unwrap_or(false);
+        assert!(finished_ok);
+
+        service.on_webview_crash(&tab.id, "renderer crashed");
+        let crash_ok = emitter
+            .crashes
+            .lock()
+            .map(|v| v.iter().any(|c| c.tab_id == tab.id))
+            .unwrap_or(false);
+        assert!(crash_ok);
+    }
+
+    #[tokio::test]
+    async fn 육백사십픽셀_미만_이분할_가드_및_가시성_프리뷰닫기_번역거부를_검증한다() {
+        let Some((service, repo, webview, emitter)) = create_test_browser().await else {
+            panic!("브라우저 테스트 서비스 생성 실패");
+        };
+        let Ok(tab1) = repo.create_tab("https://a.example.com", "A", true).await else {
+            panic!("탭1 생성 실패");
+        };
+        let Ok(tab2) = repo.create_tab("https://b.example.com", "B", false).await else {
+            panic!("탭2 생성 실패");
+        };
+        let Ok(glance_tab) = repo.create_tab("glance://downloads", "다운로드", false).await else {
+            panic!("내부 탭 생성 실패");
+        };
+
+        assert!(service.activate_tab(&tab1.id).await.is_ok());
+
+        // 동일 탭 분할 및 미존재 탭 분할 거부
+        assert!(service
+            .set_split_view(true, Some(tab1.id.clone()), None, None)
+            .await
+            .is_err());
+        assert!(service
+            .set_split_view(true, Some("missing-id".to_string()), None, None)
+            .await
+            .is_err());
+
+        // 정상 2분할 후 640px 미만으로 축소하면 우측 웹뷰 숨김
+        assert!(service
+            .set_split_view(true, Some(tab2.id.clone()), Some(FocusedPane::Right), Some(0.5))
+            .await
+            .is_ok());
+        assert!(service
+            .set_viewport_bounds(ViewportBounds {
+                x: 0.0,
+                y: 0.0,
+                width: 500.0,
+                height: 700.0,
+            })
+            .await
+            .is_ok());
+        assert!(webview.get_entry(&tab2.id).is_some_and(|e| !e.visible));
+
+        // 640px 이상 복귀 시 우측 웹뷰 재표시
+        assert!(service
+            .set_viewport_bounds(ViewportBounds {
+                x: 0.0,
+                y: 0.0,
+                width: 1000.0,
+                height: 700.0,
+            })
+            .await
+            .is_ok());
+        assert!(webview.get_entry(&tab2.id).is_some_and(|e| e.visible));
+
+        // 우클릭 액션 화이트리스트 검증 및 포커스 패널(tab2) 타겟팅
+        assert!(service
+            .dispatch_context_menu_action(None, "unknown_action", None, None)
+            .is_err());
+        assert!(service
+            .dispatch_context_menu_action(None, "split_view", None, None)
+            .is_ok());
+        let right_targeted = emitter
+            .context_actions
+            .lock()
+            .map(|v| v.last().is_some_and(|a| a.tab_id == tab2.id))
+            .unwrap_or(false);
+        assert!(right_targeted);
+
+        // 웹뷰 가시성 전환/복원 및 close_preview 파기 검증
+        assert!(service.set_webview_visibility(false).await.is_ok());
+        assert!(webview.get_entry(&tab1.id).is_some_and(|e| !e.visible));
+        assert!(service.set_webview_visibility(true).await.is_ok());
+        assert!(webview.get_entry(&tab1.id).is_some_and(|e| e.visible));
+
+        let Ok((preview_id, _)) = service.open_preview("https://mini.example.com").await else {
+            panic!("프리뷰 열기 실패");
+        };
+        assert_eq!(service.close_preview().await, Ok(true));
+        assert!(webview.get_entry(&preview_id).is_none());
+
+        // 비-http(s) 탭 번역 거부 검증
+        let err = service.toggle_translate(&glance_tab.id).await;
+        assert!(err.is_err());
+        if let Err(app_err) = err {
+            assert_eq!(app_err.code, "BROWSER_TOAST_INVALID_URL");
+        }
+
+        // 표준 크래시 에러 직렬화 확인
+        let crash_err = crate::shared::error::AppError::browser_webview_crash("종료됨");
+        assert_eq!(crash_err.code, "BROWSER_MODAL_WEBVIEW_CRASH");
     }
 }

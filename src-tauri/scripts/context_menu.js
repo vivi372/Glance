@@ -37,14 +37,11 @@
       navigator.clipboard.writeText(linkUrl).catch(() => {});
     }
 
-    const tauriInvoke = window.__TAURI__?.core?.invoke;
-    if (typeof tauriInvoke === 'function') {
-      tauriInvoke('browser_dispatch_context_menu_action', {
-        action,
-        linkUrl: linkUrl || null,
-        imageUrl: imageUrl || null,
-      }).catch(() => {});
-    }
+    // 외부 웹뷰에 Tauri IPC 권한을 노출하지 않고 전용 스킴을 백엔드 on_navigation에서 인터셉트합니다.
+    const params = new URLSearchParams({ action });
+    if (linkUrl) params.set('linkUrl', linkUrl);
+    if (imageUrl) params.set('imageUrl', imageUrl);
+    window.location.href = `glance-cmd://context-menu?${params.toString()}`;
   }
 
   window.addEventListener(

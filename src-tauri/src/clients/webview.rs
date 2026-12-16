@@ -1,10 +1,11 @@
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, RwLock};
+use tauri::webview::{NewWindowResponse, PageLoadEvent};
 use tauri::{AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, Url, WebviewBuilder, WebviewUrl};
-use tauri::webview::NewWindowResponse;
 
+use crate::domains::browser::adblock::should_block_request;
 use crate::shared::error::{AppError, AppResult};
 use crate::shared::logger::{log_info, log_warn};
 
@@ -37,7 +38,46 @@ pub enum OverlayMode {
     MarkdownOverlay,
 }
 
-pub type AdblockFilterFn = Arc<dyn Fn(&str, &str) -> bool + Send + Sync>;
+/// 런타임에 동적으로 갱신되는 광고 차단 설정 공유 상태입니다.
+#[derive(Debug, Clone)]
+pub struct AdblockConfigStore {
+    inner: Arc<RwLock<(bool, Vec<String>)>>,
+}
+
+impl AdblockConfigStore {
+    pub fn new(enabled: bool, exceptions: Vec<String>) -> Self {
+        Self {
+            inner: Arc::new(RwLock::new((enabled, exceptions))),
+        }
+    }
+
+    pub fn update(&self, enabled: bool, exceptions: Vec<String>) {
+        if let Ok(mut guard) = self.inner.write() {
+            *guard = (enabled, exceptions);
+        }
+    }
+
+    pub fn should_block(&self, request_url: &str, page_host: &str) -> bool {
+        if let Ok(guard) = self.inner.read() {
+            should_block_request(request_url, page_host, guard.0, &guard.1)
+        } else {
+            false
+        }
+    }
+}
+
+/// 웹뷰 런타임 콜백(로드 완료, 커스텀 우클릭, 크래시 포착)을 서비스 계층으로 전달합니다.
+pub trait WebviewRuntimeHooks: Send + Sync {
+    fn on_navigation_finished(&self, tab_id: &str, url: &str);
+    fn on_context_menu_action(
+        &self,
+        tab_id: &str,
+        action: &str,
+        link_url: Option<String>,
+        image_url: Option<String>,
+    );
+    fn on_webview_crash(&self, tab_id: &str, reason: &str);
+}
 
 #[async_trait]
 pub trait WebviewController: Send + Sync {
@@ -61,14 +101,24 @@ pub trait WebviewController: Send + Sync {
 /// Tauri v2 `add_child` 기반 자식 WebView2 및 투명 플로팅 오버레이 창 제어 어댑터입니다.
 pub struct TauriWebviewController {
     app_handle: AppHandle,
-    adblock_filter: Option<AdblockFilterFn>,
+    adblock_store: AdblockConfigStore,
+    tab_hosts: Arc<RwLock<HashMap<String, String>>>,
+    hooks: Arc<RwLock<Option<Arc<dyn WebviewRuntimeHooks>>>>,
 }
 
 impl TauriWebviewController {
-    pub fn new(app_handle: AppHandle, adblock_filter: Option<AdblockFilterFn>) -> Self {
+    pub fn new(app_handle: AppHandle, adblock_store: AdblockConfigStore) -> Self {
         Self {
             app_handle,
-            adblock_filter,
+            adblock_store,
+            tab_hosts: Arc::new(RwLock::new(HashMap::new())),
+            hooks: Arc::new(RwLock::new(None)),
+        }
+    }
+
+    pub fn set_hooks(&self, hooks: Arc<dyn WebviewRuntimeHooks>) {
+        if let Ok(mut guard) = self.hooks.write() {
+            *guard = Some(hooks);
         }
     }
 
@@ -80,6 +130,14 @@ impl TauriWebviewController {
 
     fn child_webview(&self, webview_id: &str) -> Option<tauri::Webview> {
         self.app_handle.get_webview(webview_id)
+    }
+
+    fn notify_crash(&self, tab_id: &str, reason: &str) {
+        if let Ok(guard) = self.hooks.read() {
+            if let Some(hooks) = guard.as_ref() {
+                hooks.on_webview_crash(tab_id, reason);
+            }
+        }
     }
 }
 
@@ -106,20 +164,63 @@ impl WebviewController for TauriWebviewController {
         let parsed = Url::parse(url)
             .map_err(|_| AppError::browser_invalid_url("올바르지 않은 페이지 주소입니다."))?;
         let main_win = self.main_window()?;
+
+        if let Ok(mut hosts) = self.tab_hosts.write() {
+            hosts.insert(
+                webview_id.to_string(),
+                parsed.host_str().unwrap_or_default().to_string(),
+            );
+        }
+
         let app_for_nav = self.app_handle.clone();
-        let tab_label = webview_id.to_string();
+        let tab_for_nav = webview_id.to_string();
+        let hosts_for_nav = Arc::clone(&self.tab_hosts);
+        let hooks_for_nav = Arc::clone(&self.hooks);
+
+        let hooks_for_load = Arc::clone(&self.hooks);
+        let tab_for_load = webview_id.to_string();
+
         let app_for_popup = self.app_handle.clone();
         let tab_for_popup = webview_id.to_string();
-        let page_host = parsed.host_str().unwrap_or_default().to_string();
-        let filter = self.adblock_filter.clone();
 
-        let mut builder = WebviewBuilder::new(webview_id, WebviewUrl::External(parsed))
+        let adblock_store = self.adblock_store.clone();
+        let hosts_for_req = Arc::clone(&self.tab_hosts);
+        let tab_for_req = webview_id.to_string();
+
+        let builder = WebviewBuilder::new(webview_id, WebviewUrl::External(parsed))
             .initialization_script(CONTEXT_MENU_SCRIPT)
             .on_navigation(move |nav_url| {
+                if nav_url.scheme() == "glance-cmd" && nav_url.host_str() == Some("context-menu") {
+                    let mut action: Option<String> = None;
+                    let mut link_url: Option<String> = None;
+                    let mut image_url: Option<String> = None;
+                    for (k, v) in nav_url.query_pairs() {
+                        match k.as_ref() {
+                            "action" => action = Some(v.into_owned()),
+                            "linkUrl" => link_url = Some(v.into_owned()),
+                            "imageUrl" => image_url = Some(v.into_owned()),
+                            _ => {}
+                        }
+                    }
+                    if let (Some(act), Ok(guard)) = (action, hooks_for_nav.read()) {
+                        if let Some(hooks) = guard.as_ref() {
+                            hooks.on_context_menu_action(&tab_for_nav, &act, link_url, image_url);
+                        }
+                    }
+                    return false;
+                }
+
+                if let Ok(mut hosts) = hosts_for_nav.write() {
+                    hosts.insert(
+                        tab_for_nav.clone(),
+                        nav_url.host_str().unwrap_or_default().to_string(),
+                    );
+                }
+
                 let _ = app_for_nav.emit(
                     "browser:navigation_updated",
                     serde_json::json!({
-                        "tabId": tab_label,
+                        "tabId": tab_for_nav,
                         "url": nav_url.as_str(),
                         "title": nav_url.host_str().unwrap_or("페이지"),
                         "isLoading": true,
@@ -128,6 +229,15 @@ impl WebviewController for TauriWebviewController {
                     }),
                 );
                 true
+            })
+            .on_page_load(move |_webview, payload| {
+                if matches!(payload.event(), PageLoadEvent::Finished) {
+                    if let Ok(guard) = hooks_for_load.read() {
+                        if let Some(hooks) = guard.as_ref() {
+                            hooks.on_navigation_finished(&tab_for_load, payload.url().as_str());
+                        }
+                    }
+                }
             })
             .on_new_window(move |popup_url, _features| {
                 let url_str = popup_url.as_str();
@@ -144,17 +254,19 @@ impl WebviewController for TauriWebviewController {
                     );
                     NewWindowResponse::Deny
                 }
-            });
-
-        if let Some(ad_filter) = filter {
-            builder = builder.on_web_resource_request(move |req, resp| {
+            })
+            .on_web_resource_request(move |req, resp| {
+                let current_host = hosts_for_req
+                    .read()
+                    .ok()
+                    .and_then(|m| m.get(&tab_for_req).cloned())
+                    .unwrap_or_default();
                 let req_url = req.uri().to_string();
-                if ad_filter(&req_url, &page_host) {
+                if adblock_store.should_block(&req_url, &current_host) {
                     *resp.status_mut() = tauri::http::StatusCode::FORBIDDEN;
                     *resp.body_mut() = std::borrow::Cow::Borrowed(&[]);
                 }
             });
-        }
 
         let webview = main_win
             .add_child(
@@ -162,7 +274,12 @@ impl WebviewController for TauriWebviewController {
                 LogicalPosition::new(bounds.x, bounds.y),
                 LogicalSize::new(bounds.width, bounds.height),
             )
-            .map_err(|_| AppError::internal_toast("웹 페이지 영역을 생성할 수 없습니다."))?;
+            .map_err(|_| {
+                self.notify_crash(webview_id, "웹 페이지 영역을 초기화하지 못했습니다.");
+                AppError::browser_webview_crash(
+                    "웹 페이지를 여는 중 문제가 발생했습니다. 탭을 다시 불러와 주세요.",
+                )
+            })?;
 
         if !visible {
             let _ = webview.hide();
@@ -173,13 +290,19 @@ impl WebviewController for TauriWebviewController {
     async fn navigate_webview(&self, webview_id: &str, url: &str) -> AppResult<()> {
         let parsed = Url::parse(url)
             .map_err(|_| AppError::browser_invalid_url("올바르지 않은 페이지 주소입니다."))?;
-        let webview = self
-            .child_webview(webview_id)
-            .ok_or_else(|| AppError::internal_toast("대상 탭 화면을 찾을 수 없습니다."))?;
+        let webview = self.child_webview(webview_id).ok_or_else(|| {
+            self.notify_crash(webview_id, "웹 뷰 인스턴스가 예기치 않게 종료되었습니다.");
+            AppError::browser_webview_crash(
+                "웹 페이지 연결이 끊어졌습니다. 탭을 다시 열어 주세요.",
+            )
+        })?;
 
-        webview
-            .navigate(parsed)
-            .map_err(|_| AppError::internal_toast("페이지 이동을 시작할 수 없습니다."))
+        webview.navigate(parsed).map_err(|_| {
+            self.notify_crash(webview_id, "페이지 이동 중 웹 뷰가 응답하지 않습니다.");
+            AppError::browser_webview_crash(
+                "페이지를 표시하는 중 문제가 발생했습니다. 다시 시도해 주세요.",
+            )
+        })
     }
 
     async fn set_webview_bounds(&self, webview_id: &str, bounds: ViewportBounds) -> AppResult<()> {
@@ -207,6 +330,9 @@ impl WebviewController for TauriWebviewController {
     }
 
     async fn destroy_webview(&self, webview_id: &str) -> AppResult<()> {
+        if let Ok(mut hosts) = self.tab_hosts.write() {
+            hosts.remove(webview_id);
+        }
         if let Some(webview) = self.child_webview(webview_id) {
             webview
                 .close()
