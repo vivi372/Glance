@@ -5,13 +5,21 @@ pub mod shared;
 use serde::Serialize;
 use std::sync::Arc;
 use std::time::Duration;
-use tauri::{Emitter, Manager};
+use tauri::{AppHandle, Emitter, Manager};
 use uuid::Uuid;
 
 use crate::clients::filesystem::PathGuard;
 use crate::clients::keyring::HybridKeyringClient;
 use crate::clients::llm::HttpLlmClient;
 use crate::clients::os::{OsTheme, WindowsOsClient};
+use crate::clients::webview::TauriWebviewController;
+use crate::domains::ai_agent::service::AiAgentService;
+use crate::domains::browser::adblock::should_block_request;
+use crate::domains::browser::repository::BrowserRepository;
+use crate::domains::browser::service::{
+    BrowserEventEmitter, BrowserService, ContextMenuActionEvent, NavigationUpdatedEvent,
+    TabStateChangedEvent, WebviewCrashedEvent,
+};
 use crate::domains::security::repository::SecurityRepository;
 use crate::domains::security::service::SecurityService;
 use crate::domains::settings::repository::SettingsRepository;
@@ -24,6 +32,8 @@ use crate::shared::logger::{init_logger, log_error, log_info};
 pub struct AppState {
     pub settings: Arc<SettingsService>,
     pub security: Arc<SecurityService>,
+    pub browser: Arc<BrowserService>,
+    pub ai_agent: Arc<AiAgentService>,
     pub path_guard: PathGuard,
 }
 
@@ -31,6 +41,28 @@ pub struct AppState {
 #[serde(rename_all = "camelCase")]
 struct SystemThemeChangedPayload {
     os_theme: OsTheme,
+}
+
+struct TauriBrowserEmitter {
+    app_handle: AppHandle,
+}
+
+impl BrowserEventEmitter for TauriBrowserEmitter {
+    fn emit_navigation_updated(&self, payload: NavigationUpdatedEvent) {
+        let _ = self.app_handle.emit("browser:navigation_updated", payload);
+    }
+
+    fn emit_tab_state_changed(&self, payload: TabStateChangedEvent) {
+        let _ = self.app_handle.emit("browser:tab_state_changed", payload);
+    }
+
+    fn emit_webview_crashed(&self, payload: WebviewCrashedEvent) {
+        let _ = self.app_handle.emit("browser:webview_crashed", payload);
+    }
+
+    fn emit_context_menu_action(&self, payload: ContextMenuActionEvent) {
+        let _ = self.app_handle.emit("browser:context_menu_action", payload);
+    }
 }
 
 pub fn run() {
@@ -49,7 +81,8 @@ pub fn run() {
             log_info(&trace_id, "app::setup", "Glance 백엔드 초기화를 시작합니다.");
 
             let path_guard = PathGuard::new(app_data_dir.clone(), downloads_dir);
-            let db_path = path_guard.ensure_app_data_path(std::path::Path::new("glance.db"))
+            let db_path = path_guard
+                .ensure_app_data_path(std::path::Path::new("glance.db"))
                 .map_err(|e| Box::new(e) as Box<dyn std::error::Error>)?;
 
             let pool = tauri::async_runtime::block_on(init_sqlite_pool(&db_path, &trace_id))
@@ -71,9 +104,36 @@ pub fn run() {
                 os_client,
                 llm_client,
             ));
-            let security_service = Arc::new(SecurityService::new(SecurityRepository::new(pool)));
+            let security_service =
+                Arc::new(SecurityService::new(SecurityRepository::new(pool.clone())));
 
-            if let Err(keychain_err) = tauri::async_runtime::block_on(settings_service.check_keyring_availability()) {
+            let browser_repo = BrowserRepository::new(pool);
+            let (adblock_enabled, adblock_exceptions) =
+                tauri::async_runtime::block_on(browser_repo.get_adblock_config())
+                    .unwrap_or((true, Vec::new()));
+            let ad_filter = Arc::new(move |req_url: &str, page_host: &str| {
+                should_block_request(req_url, page_host, adblock_enabled, &adblock_exceptions)
+            });
+
+            let webview_controller = Arc::new(TauriWebviewController::new(
+                app.handle().clone(),
+                Some(ad_filter),
+            ));
+            let browser_emitter = Arc::new(TauriBrowserEmitter {
+                app_handle: app.handle().clone(),
+            });
+            let browser_service = Arc::new(BrowserService::new(
+                browser_repo,
+                Arc::clone(&webview_controller) as Arc<dyn crate::clients::webview::WebviewController>,
+                browser_emitter,
+            ));
+            let ai_agent_service = Arc::new(AiAgentService::new(
+                webview_controller as Arc<dyn crate::clients::webview::WebviewController>,
+            ));
+
+            if let Err(keychain_err) =
+                tauri::async_runtime::block_on(settings_service.check_keyring_availability())
+            {
                 log_error(&trace_id, "app::setup", &keychain_err.to_string());
                 let _ = app.emit("settings:keychain_unavailable", keychain_err);
             }
@@ -83,6 +143,8 @@ pub fn run() {
             app.manage(AppState {
                 settings: settings_service,
                 security: security_service,
+                browser: browser_service,
+                ai_agent: ai_agent_service,
                 path_guard,
             });
 
@@ -100,6 +162,20 @@ pub fn run() {
             domains::security::controller::security_list_blocked_domains,
             domains::security::controller::security_upsert_blocked_domain,
             domains::security::controller::security_delete_blocked_domain,
+            domains::browser::controller::browser_activate_tab,
+            domains::browser::controller::browser_navigate,
+            domains::browser::controller::browser_toggle_translate,
+            domains::browser::controller::browser_set_split_view,
+            domains::browser::controller::browser_open_preview,
+            domains::browser::controller::browser_close_preview,
+            domains::browser::controller::browser_promote_preview,
+            domains::browser::controller::browser_history_action,
+            domains::browser::controller::browser_set_zoom,
+            domains::browser::controller::browser_set_viewport_bounds,
+            domains::browser::controller::browser_set_webview_visibility,
+            domains::browser::controller::browser_toggle_always_on_top,
+            domains::browser::controller::browser_dispatch_context_menu_action,
+            domains::ai_agent::controller::ai_set_overlay_window,
         ]);
 
     if let Err(err) = builder.run(tauri::generate_context!()) {
