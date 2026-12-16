@@ -1,0 +1,25 @@
+# HELPER_INDEX.md — Glance 공용 헬퍼 및 유틸리티 인덱스
+
+> 공용 헬퍼·유틸리티 추가 또는 수정 시 이 문서를 함께 갱신합니다.
+
+## Backend (`src-tauri/src/`)
+
+| 모듈 | 주요 심볼 | 역할 |
+| :--- | :--- | :--- |
+| `shared::error` | `AppError`, `AppResult<T>` | UX 태그(`_MODAL_`, `_TOAST_`, `AI_INLINE_`) 기반 표준 IPC 에러 직렬화 및 민감 정보 마스킹 |
+| `shared::logger` | `init_logger`, `mask_sensitive`, `log_info`, `log_warn`, `log_error` | `traceId` 포함 구조화 런타임 로깅 및 API 키/토큰/쿠키/개인정보 패턴 마스킹 |
+| `shared::db` | `init_sqlite_pool`, `init_in_memory_pool` | SQLite 풀 초기화, 11개 테이블 마이그레이션, `app_settings` 기본 시드 삽입 |
+| `clients::filesystem` | `PathGuard` | `app_data_dir` 및 OS 다운로드 폴더 외 파일 쓰기 차단 |
+| `clients::keyring` | `KeyringClient`, `HybridKeyringClient`, `InMemoryKeyringClient` | Windows Credential Manager 우선 저장 및 DPAPI/AES-256-GCM 로컬 암호화 파일 폴백 |
+| `clients::os` | `OsClient`, `WindowsOsClient`, `MockOsClient` | Windows OS 테마 감지(`AppsUseLightTheme`) 및 기본 브라우저 설정 열기 |
+| `clients::llm` | `LlmClient`, `HttpLlmClient`, `MockLlmClient` | `openai_compat` / `ollama` / `gemini` 프로바이더 연결 테스트 어댑터 |
+
+## Frontend (`src/shared/`)
+
+| 모듈 | 주요 심볼 | 역할 |
+| :--- | :--- | :--- |
+| `shared/api/tauriClient` | `invokeCommand`, `listenEvent`, `IpcAppError` | Tauri IPC 호출 래퍼 및 에러 UX 태그(`MODAL`/`TOAST`/`INLINE`) 자동 분기 |
+| `shared/api/feedbackStore` | `useFeedbackStore` | 공용 `MODAL`/`TOAST` 알림 상태 관리(Zustand) |
+| `shared/utils/errorClassifier` | `classifyErrorUx`, `normalizeAppError` | 표준 에러 코드 파싱 및 정규화 |
+| `shared/hooks/useSystemTheme` | `useSystemTheme` | `settings:system_theme_changed` 실시간 이벤트 구독 |
+| `shared/ui/FeedbackHost` | `FeedbackHost` | 공용 `MODAL`/`TOAST` 렌더링 골격 |
