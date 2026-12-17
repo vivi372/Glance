@@ -1,7 +1,6 @@
 import type { Unit6PublishingBindings } from './shared/types/publishingBindings';
 import { ToastBanner } from './shared/components/ToastBanner';
 import { useGlobalShellShortcuts } from './shared/hooks/useGlobalShellShortcuts';
-import { INTERVIEW_QUESTIONS } from './shared/constants/publishingMockData';
 import { TabSwitcherOverlay } from './features/browser/components/TabSwitcherOverlay';
 import { MiniPopupPreviewOverlay } from './features/browser/components/MiniPopupPreviewOverlay';
 import { FloatingDock } from './features/browser/components/FloatingDock';
@@ -12,7 +11,7 @@ import { useTabSwitcherActions } from './features/browser/hooks/useTabSwitcherAc
 import { AiFloatingOverlay } from './features/ai_overlay/components/AiFloatingOverlay';
 import { useAiRichEditor } from './features/ai_overlay/hooks/useAiRichEditor';
 import { useAiOverlaySync } from './features/ai_overlay/hooks/useAiOverlaySync';
-import { useAiOverlayDemo } from './features/ai_overlay/hooks/useAiOverlayDemo';
+import { useAiOverlayActions } from './features/ai_overlay/hooks/useAiOverlayActions';
 import { HitlInlineOverlay } from './features/hitl/components/HitlInlineOverlay';
 import { useHitlSync } from './features/hitl/hooks/useHitlSync';
 import { useAppShellState } from './hooks/useAppShellState';
@@ -146,24 +145,15 @@ export function AppShell({ bindings }: { bindings?: Unit6PublishingBindings } = 
     setDraggingBubblePane: st.setDraggingBubblePane,
   });
 
-  const aiDemo = useAiOverlayDemo({
+  const aiDemo = useAiOverlayActions({
     bindings,
-    activeTab: st.activeTab,
     activeTabId: st.activeTabId,
     apiConfigured: st.apiConfigured,
-    visionAutoSwitch: st.visionAutoSwitch,
-    protectedOneTimeAllowed: st.protectedOneTimeAllowed,
-    capturedClip: st.capturedClip,
     aiStage: st.aiStage,
-    statusStep: st.statusStep,
-    isRunningPlan: st.isRunningPlan,
     inlineApproval: st.inlineApproval,
-    timersRef: st.timersRef,
-    rafRef: st.rafRef,
-    targetEmailRef: st.targetEmailRef,
-    targetSelectRef: st.targetSelectRef,
+    isRunningPlan: st.isRunningPlan,
+    statusStep: st.statusStep,
     clearTimers: st.clearTimers,
-    assignActivePaneTab: browserActions.assignActivePaneTab,
     parseRichEditor: richEditor.parseRichEditor,
     clearRichEditor: richEditor.clearRichEditor,
     activateAiMode: richEditor.activateAiMode,
@@ -176,15 +166,8 @@ export function AppShell({ bindings }: { bindings?: Unit6PublishingBindings } = 
     setCapturedClip: st.setCapturedClip,
     setIsRunningPlan: st.setIsRunningPlan,
     setStatusChecklistOpen: st.setStatusChecklistOpen,
-    setPlanPrompt: st.setPlanPrompt,
     setPlanSteps: st.setPlanSteps,
-    setStatusStep: st.setStatusStep,
     setResultFocused: st.setResultFocused,
-    setProtectedOneTimeAllowed: st.setProtectedOneTimeAllowed,
-    setInterviewPrompt: st.setInterviewPrompt,
-    setInterviewAnswers: st.setInterviewAnswers,
-    setMockEmail: st.setMockEmail,
-    setMockFrequency: st.setMockFrequency,
   });
 
   const { commandSearchItems, handleExecuteCommandItem, handleDragAiStart } = useShellCommandSearch({
@@ -279,8 +262,6 @@ export function AppShell({ bindings }: { bindings?: Unit6PublishingBindings } = 
     browserActions,
     paneInteractions,
     richEditor,
-    aiDemo,
-    switcherActions,
   );
 
   return (
@@ -392,8 +373,6 @@ export function AppShell({ bindings }: { bindings?: Unit6PublishingBindings } = 
         bindings={bindings}
         allInterviewAnswered={allInterviewAnswered}
         setInterviewAnswers={st.setInterviewAnswers}
-        executeResultFlow={aiDemo.executeResultFlow}
-        INTERVIEW_QUESTIONS={INTERVIEW_QUESTIONS}
         activateAiMode={richEditor.activateAiMode}
         activeTab={st.activeTab}
         aiContainerRef={st.aiContainerRef}
@@ -450,9 +429,7 @@ export function AppShell({ bindings }: { bindings?: Unit6PublishingBindings } = 
         setResultFocused={st.setResultFocused}
         setStatusChecklistOpen={st.setStatusChecklistOpen}
         showToast={st.showToast}
-        simulateErrorFlow={aiDemo.simulateErrorFlow}
         splitTabId={st.splitTabId}
-        startCursorActionFlow={aiDemo.startCursorActionFlow}
         statusChecklistOpen={st.statusChecklistOpen}
         statusStep={st.statusStep}
         syncEditorState={richEditor.syncEditorState}

@@ -21,8 +21,6 @@ export function useAppShellSlots(
   browserActions: any,
   paneInteractions: any,
   richEditor: any,
-  aiDemo: any,
-  switcherActions: any,
 ) {
   const handleFocusPane = (pane: 'left' | 'right') => {
     st.setFocusedPane(pane);
@@ -61,15 +59,6 @@ export function useAppShellSlots(
   const handleAskAiFromMenu = () => {
     st.setAiStage('command');
     richEditor.activateAiMode('');
-  };
-
-  const handleOpenShiftPreview = (previewUrl: string) => {
-    void bindings?.onOpenPreview?.(previewUrl);
-    st.setMiniPreview({ title: 'Tauri v2 WebView2 컴포지션 아키텍처 문서', domain: 'docs.tauri.app', url: previewUrl });
-  };
-
-  const handleToggleAudioPlaying = (tabId: string) => {
-    st.setTabs((prev: any[]) => prev.map((t) => (t.id === tabId ? { ...t, audioPlaying: !t.audioPlaying } : t)));
   };
 
   const handleClearData = (opts: { cookies?: boolean; cache?: boolean; history?: boolean }) => {
@@ -236,13 +225,6 @@ export function useAppShellSlots(
       captureRect={st.captureRect}
       capturedClip={st.capturedClip}
       contextMenu={st.contextMenu}
-      mockEmail={st.mockEmail}
-      mockFrequency={st.mockFrequency}
-      aiCursor={st.aiCursor}
-      aiStage={st.aiStage}
-      inlineApproval={st.inlineApproval}
-      targetEmailRef={st.targetEmailRef}
-      targetSelectRef={st.targetSelectRef}
       settingsSlot={renderSettingsSlot(tab.id)}
       downloadsSlot={renderDownloadsSlot(tab.id)}
       onFocusPane={handleFocusPane}
@@ -265,14 +247,6 @@ export function useAppShellSlots(
       onAskAiFromMenu={handleAskAiFromMenu}
       onStartCaptureFromMenu={(p) => st.setCapturePane(p)}
       onOpenSettings={() => browserActions.openInternalTab('settings')}
-      onToggleAudioPlaying={handleToggleAudioPlaying}
-      onToggleMuteTab={switcherActions.onToggleMuteTab}
-      onOpenShiftPreview={handleOpenShiftPreview}
-      onStartCursorActionFlow={aiDemo.startCursorActionFlow}
-      onChangeMockEmail={st.setMockEmail}
-      onChangeMockFrequency={st.setMockFrequency}
-      onAbortAi={aiDemo.handleAbortAi}
-      onTriggerSampleDownload={browserActions.triggerSampleDownload}
     />
   );
 

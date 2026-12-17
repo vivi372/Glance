@@ -76,7 +76,7 @@ impl WebviewController for TauriWebviewController {
         url: &str,
         bounds: ViewportBounds,
         visible: bool,
-    ) -> AppResult<()> {
+    ) -> AppResult<bool> {
         if let Some(existing) = self.child_webview(webview_id) {
             let _ = existing.set_position(LogicalPosition::new(bounds.x, bounds.y));
             let _ = existing.set_size(LogicalSize::new(bounds.width, bounds.height));
@@ -85,7 +85,7 @@ impl WebviewController for TauriWebviewController {
             } else {
                 let _ = existing.hide();
             }
-            return Ok(());
+            return Ok(false);
         }
 
         let parsed = Url::parse(url)
@@ -430,10 +430,12 @@ impl WebviewController for TauriWebviewController {
                 )
             })?;
 
-        if !visible {
+        if visible {
+            let _ = webview.show();
+        } else {
             let _ = webview.hide();
         }
-        Ok(())
+        Ok(true)
     }
 
     async fn navigate_webview(&self, webview_id: &str, url: &str) -> AppResult<()> {

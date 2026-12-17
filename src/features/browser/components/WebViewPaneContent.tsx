@@ -1,8 +1,8 @@
 import { X, Pin, MessageSquare, GripVertical, ArrowLeftRight } from 'lucide-react';
 import type { Unit6PublishingBindings } from '../../../shared/types/publishingBindings';
 import { ReaderViewOverlay } from './ReaderViewOverlay';
-import { DemoWebViewPages } from './DemoWebViewPages';
 import { PaneContextMenu } from './PaneContextMenu';
+import { GlanceLogo } from '../../../shared/ui/GlanceLogo';
 
 interface WebViewPaneContentProps {
   pane: 'left' | 'right';
@@ -23,13 +23,6 @@ interface WebViewPaneContentProps {
   captureRect: { x: number; y: number; w: number; h: number } | null;
   capturedClip: any;
   contextMenu: { pane: string; x: number; y: number; isOnImage: boolean } | null;
-  mockEmail: string;
-  mockFrequency: string;
-  aiCursor: any;
-  aiStage: string;
-  inlineApproval: any;
-  targetEmailRef: React.RefObject<HTMLDivElement | null>;
-  targetSelectRef: React.RefObject<HTMLDivElement | null>;
   settingsSlot: React.ReactNode;
   downloadsSlot: React.ReactNode;
   onFocusPane: (pane: 'left' | 'right') => void;
@@ -52,14 +45,6 @@ interface WebViewPaneContentProps {
   onAskAiFromMenu: () => void;
   onStartCaptureFromMenu: (pane: string) => void;
   onOpenSettings: () => void;
-  onToggleAudioPlaying: (tabId: string) => void;
-  onToggleMuteTab: (tabId: string) => void;
-  onOpenShiftPreview: (previewUrl: string) => void;
-  onStartCursorActionFlow: (fromPlan: boolean, startAtSelectOnly: boolean) => void;
-  onChangeMockEmail: (value: string) => void;
-  onChangeMockFrequency: (value: string) => void;
-  onAbortAi: (reason: string) => void;
-  onTriggerSampleDownload: () => void;
 }
 
 /**
@@ -84,13 +69,6 @@ export function WebViewPaneContent({
   captureRect,
   capturedClip,
   contextMenu,
-  mockEmail,
-  mockFrequency,
-  aiCursor,
-  aiStage,
-  inlineApproval,
-  targetEmailRef,
-  targetSelectRef,
   settingsSlot,
   downloadsSlot,
   onFocusPane,
@@ -113,14 +91,6 @@ export function WebViewPaneContent({
   onAskAiFromMenu,
   onStartCaptureFromMenu,
   onOpenSettings,
-  onToggleAudioPlaying,
-  onToggleMuteTab,
-  onOpenShiftPreview,
-  onStartCursorActionFlow,
-  onChangeMockEmail,
-  onChangeMockFrequency,
-  onAbortAi,
-  onTriggerSampleDownload,
 }: WebViewPaneContentProps) {
   const isFocused = !splitTabId || focusedPane === pane;
   const bubblePos = splitBubblePos[pane];
@@ -245,26 +215,12 @@ export function WebViewPaneContent({
         <div className={`flex-1 overflow-y-auto select-text ${tabSwitcherOpen ? 'pointer-events-none' : ''}`}>
           {tab.type === 'settings' && settingsSlot}
           {tab.type === 'downloads' && downloadsSlot}
-          {tab.type !== 'settings' && tab.type !== 'downloads' && (
-            <DemoWebViewPages
-              tab={tab}
-              mockEmail={mockEmail}
-              mockFrequency={mockFrequency}
-              aiCursor={aiCursor}
-              aiStage={aiStage}
-              inlineApproval={inlineApproval}
-              targetEmailRef={targetEmailRef}
-              targetSelectRef={targetSelectRef}
-              onToggleAudioPlaying={onToggleAudioPlaying}
-              onToggleMuteTab={onToggleMuteTab}
-              onOpenShiftPreview={onOpenShiftPreview}
-              onShowToast={onShowToast}
-              onStartCursorActionFlow={onStartCursorActionFlow}
-              onChangeMockEmail={onChangeMockEmail}
-              onChangeMockFrequency={onChangeMockFrequency}
-              onAbortAi={onAbortAi}
-              onTriggerSampleDownload={onTriggerSampleDownload}
-            />
+          {tab.type !== 'settings' && tab.type !== 'downloads' && tab.type === 'newtab' && (
+            <div className="flex h-full min-h-[320px] flex-col items-center justify-center px-6 text-center text-[var(--text-muted)]">
+              <GlanceLogo className="mb-3 h-7 w-auto text-[var(--text-primary)]" />
+              <p className="text-[14px] font-medium text-[var(--text-primary)]">새 탭</p>
+              <p className="mt-1 text-[12px]">하단 주소창에 주소를 입력하거나 Ctrl+K로 검색을 시작하세요.</p>
+            </div>
           )}
         </div>
       )}

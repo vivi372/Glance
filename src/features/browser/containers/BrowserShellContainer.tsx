@@ -42,7 +42,21 @@ export function useBrowserShellLifecycle({
         return;
       }
       if (tabsRes.status === 'fulfilled') {
-        hydrateTabs(tabsRes.value.tabs, tabsRes.value.groups, tabsRes.value.splitState);
+        if (tabsRes.value.tabs.length > 0) {
+          hydrateTabs(tabsRes.value.tabs, tabsRes.value.groups, tabsRes.value.splitState);
+        } else {
+          try {
+            const created = await browserApi.createTab(
+              { url: 'about:blank', activate: true },
+              { suppressAutoFeedback: true },
+            );
+            if (!cancelled) {
+              hydrateTabs([created.tab], tabsRes.value.groups, tabsRes.value.splitState);
+            }
+          } catch {
+            hydrateTabs(tabsRes.value.tabs, tabsRes.value.groups, tabsRes.value.splitState);
+          }
+        }
       }
       if (bookmarksRes.status === 'fulfilled') {
         setBookmarks(bookmarksRes.value.items);

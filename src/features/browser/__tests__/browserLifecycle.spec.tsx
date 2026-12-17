@@ -205,7 +205,23 @@ describe('browser lifecycle & AppShell DOM integration', () => {
     const onFindInPage = vi.fn();
 
     const bindings: Unit6PublishingBindings = {
-      isTauri: false,
+      isTauri: true,
+      syncedTabs: [
+        {
+          id: 'tab-article',
+          groupId: undefined,
+          url: 'https://techblog.dev/browser-architecture',
+          title: 'TechBlog',
+          orderIndex: 0,
+          isActive: true,
+          isSleeping: false,
+          isPinned: false,
+          isMuted: false,
+          lastActiveAt: '2026-12-17T00:00:00Z',
+          createdAt: '2026-12-17T00:00:00Z',
+          updatedAt: '2026-12-17T00:00:00Z',
+        },
+      ],
       dockDownloadProgress: 0.6,
       errorByTab: { 'tab-article': '페이지 응답 시간이 초과되었습니다.' },
       findResult: { tabId: 'tab-article', activeMatch: 2, totalMatches: 5 },
@@ -253,6 +269,36 @@ describe('browser lifecycle & AppShell DOM integration', () => {
 
     const bindings: Unit6PublishingBindings = {
       isTauri: true,
+      syncedTabs: [
+        {
+          id: 'tab-article',
+          groupId: undefined,
+          url: 'https://techblog.dev',
+          title: 'TechBlog',
+          orderIndex: 0,
+          isActive: true,
+          isSleeping: false,
+          isPinned: false,
+          isMuted: false,
+          lastActiveAt: '2026-12-17T00:00:00Z',
+          createdAt: '2026-12-17T00:00:00Z',
+          updatedAt: '2026-12-17T00:00:00Z',
+        },
+        {
+          id: 'tab-dashboard',
+          groupId: undefined,
+          url: 'https://dashboard.acme.io',
+          title: 'Acme Dashboard',
+          orderIndex: 1,
+          isActive: false,
+          isSleeping: false,
+          isPinned: false,
+          isMuted: false,
+          lastActiveAt: '2026-12-17T00:00:00Z',
+          createdAt: '2026-12-17T00:00:00Z',
+          updatedAt: '2026-12-17T00:00:00Z',
+        },
+      ],
       onCloseTab,
       onActivateTab,
       onGetTabThumbnails,

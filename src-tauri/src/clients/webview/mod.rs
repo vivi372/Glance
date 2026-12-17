@@ -170,7 +170,7 @@ pub trait WebviewController: Send + Sync {
         url: &str,
         bounds: ViewportBounds,
         visible: bool,
-    ) -> AppResult<()>;
+    ) -> AppResult<bool>;
     async fn navigate_webview(&self, webview_id: &str, url: &str) -> AppResult<()>;
     async fn set_webview_bounds(&self, webview_id: &str, bounds: ViewportBounds) -> AppResult<()>;
     async fn set_webview_visible(&self, webview_id: &str, visible: bool) -> AppResult<()>;

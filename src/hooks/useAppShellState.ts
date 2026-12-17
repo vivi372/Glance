@@ -1,11 +1,4 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import {
-  INITIAL_GROUPS,
-  INITIAL_TABS,
-  INITIAL_DOWNLOADS,
-  INITIAL_BOOSTS,
-  DEFAULT_PLAN_STEPS,
-} from '../shared/constants/publishingMockData';
 import type { ToastState } from '../shared/components/ToastBanner';
 import type { Unit6PublishingBindings } from '../shared/types/publishingBindings';
 
@@ -18,17 +11,17 @@ export function useAppShellState(bindings?: Unit6PublishingBindings) {
   const [dockAutoHide, setDockAutoHide] = useState(false);
   const [dockRevealed, setDockRevealed] = useState(true);
   const [pinned, setPinned] = useState(false);
-  const [primaryProvider, setPrimaryProvider] = useState('K-EXAONE 2.5');
-  const [apiConfigured, setApiConfigured] = useState(true);
+  const [primaryProvider, setPrimaryProvider] = useState('');
+  const [apiConfigured, setApiConfigured] = useState(false);
   const [visionAutoSwitch, setVisionAutoSwitch] = useState(true);
   const [distractionFreeEnabled, setDistractionFreeEnabled] = useState(true);
-  const [distractionExceptions, setDistractionExceptions] = useState<string[]>(['dashboard.acme.io']);
-  const [boosts, setBoosts] = useState<any[]>(INITIAL_BOOSTS);
+  const [distractionExceptions, setDistractionExceptions] = useState<string[]>([]);
+  const [boosts, setBoosts] = useState<any[]>([]);
 
-  const [groups, setGroups] = useState<any[]>(INITIAL_GROUPS);
-  const [tabs, setTabs] = useState<any[]>(INITIAL_TABS);
+  const [groups, setGroups] = useState<any[]>([]);
+  const [tabs, setTabs] = useState<any[]>([]);
   const [closedTabs, setClosedTabs] = useState<any[]>([]);
-  const [leftTabId, setLeftTabId] = useState('tab-article');
+  const [leftTabId, setLeftTabId] = useState('');
   const [splitTabId, setSplitTabId] = useState<string | null>(null);
   const [focusedPane, setFocusedPane] = useState<'left' | 'right'>('left');
   const [splitRatio, setSplitRatio] = useState(50);
@@ -54,7 +47,7 @@ export function useAppShellState(bindings?: Unit6PublishingBindings) {
   const [findQuery, setFindQuery] = useState('');
   const [contextMenu, setContextMenu] = useState<any>(null);
   const [selectionPopup, setSelectionPopup] = useState<any>(null);
-  const [downloads, setDownloads] = useState<any[]>(INITIAL_DOWNLOADS);
+  const [downloads, setDownloads] = useState<any[]>([]);
   const dockHideTimerRef = useRef<any>(null);
 
   const [aiStage, setAiStage] = useState('closed');
@@ -73,7 +66,7 @@ export function useAppShellState(bindings?: Unit6PublishingBindings) {
   const [interviewPrompt, setInterviewPrompt] = useState('');
   const [interviewAnswers, setInterviewAnswers] = useState<Record<string, any>>({});
   const [planPrompt, setPlanPrompt] = useState('');
-  const [planSteps, setPlanSteps] = useState<any[]>(DEFAULT_PLAN_STEPS);
+  const [planSteps, setPlanSteps] = useState<any[]>([]);
   const [isRunningPlan, setIsRunningPlan] = useState(false);
   const [statusChecklistOpen, setStatusChecklistOpen] = useState(false);
   const [statusStep, setStatusStep] = useState({ key: 0, text: '대기 중...' });
@@ -83,8 +76,6 @@ export function useAppShellState(bindings?: Unit6PublishingBindings) {
   const [inlineApproval, setInlineApproval] = useState<any>(null);
   const [errorOrAborted, setErrorOrAborted] = useState<any>(null);
 
-  const [mockEmail, setMockEmail] = useState('');
-  const [mockFrequency, setMockFrequency] = useState('주간 요약');
   const [toast, setToast] = useState<ToastState | null>(null);
 
   const mainStageRef = useRef<HTMLDivElement | null>(null);
@@ -92,15 +83,19 @@ export function useAppShellState(bindings?: Unit6PublishingBindings) {
   const rightPaneRef = useRef<HTMLElement | null>(null);
   const addressInputRef = useRef<HTMLInputElement | null>(null);
   const aiContainerRef = useRef<HTMLDivElement | null>(null);
-  const targetEmailRef = useRef<HTMLDivElement | null>(null);
-  const targetSelectRef = useRef<HTMLDivElement | null>(null);
   const timersRef = useRef<any[]>([]);
   const rafRef = useRef<number | null>(null);
 
-  const leftTab = tabs.find((t) => t.id === leftTabId) || tabs[0];
+  const leftTab = tabs.find((t) => t.id === leftTabId) || tabs[0] || {
+    id: '',
+    title: '새 탭',
+    url: 'about:blank',
+    domain: '',
+    type: 'newtab',
+  };
   const rightTab = splitTabId ? tabs.find((t) => t.id === splitTabId) || null : null;
   const activeTab = focusedPane === 'right' && rightTab ? rightTab : leftTab;
-  const activeTabId = activeTab.id;
+  const activeTabId = activeTab?.id ?? '';
 
   const isProtectedActive =
     (Boolean(activeTab?.isProtected) ||
@@ -230,11 +225,9 @@ export function useAppShellState(bindings?: Unit6PublishingBindings) {
     aiCursor, setAiCursor,
     inlineApproval, setInlineApproval,
     errorOrAborted, setErrorOrAborted,
-    mockEmail, setMockEmail,
-    mockFrequency, setMockFrequency,
     toast, setToast,
     mainStageRef, leftPaneRef, rightPaneRef, addressInputRef,
-    aiContainerRef, targetEmailRef, targetSelectRef, timersRef, rafRef,
+    aiContainerRef, timersRef, rafRef,
     leftTab, rightTab, activeTab, activeTabId,
     isProtectedActive, activeDownload,
     showToast, clearTimers, revealDockNow, scheduleDockHide,

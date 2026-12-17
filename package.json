@@ -1,6 +1,7 @@
 {
   "name": "glance",
   "version": "1.0.0",
+  "type": "module",
   "main": "index.js",
   "scripts": {
     "dev": "vite",
@@ -15,6 +16,7 @@
   "license": "ISC",
   "description": "",
   "devDependencies": {
+    "@tailwindcss/vite": "^4.3.5",
     "@tauri-apps/cli": "^2.13.1",
     "@types/mocha": "^10.0.10",
     "@types/react": "^19.3.4",
@@ -26,6 +28,7 @@
     "@wdio/spec-reporter": "^9.32.0",
     "@wdio/tauri-service": "^1.5.1",
     "jsdom": "^29.1.1",
+    "tailwindcss": "^4.3.5",
     "tsx": "^4.23.16",
     "typescript": "^7.0.2",
     "vite": "^8.4.4",

@@ -317,6 +317,33 @@ impl BrowserService {
         }
     }
 
+    /// 새 탭을 생성하고 필요 시 즉시 활성화합니다.
+    pub async fn create_tab(
+        &self,
+        url: Option<String>,
+        group_id: Option<String>,
+        activate: Option<bool>,
+    ) -> AppResult<TabDto> {
+        let resolved = match url.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            Some(raw) => resolve_navigation_input(raw, "google")?,
+            None => "about:blank".to_string(),
+        };
+        let title = if resolved == "about:blank" {
+            "새 탭".to_string()
+        } else {
+            resolved.clone()
+        };
+        let created = self
+            .repo
+            .create_tab_with_meta(&resolved, &title, group_id.as_deref(), false, false, false)
+            .await?;
+        if activate.unwrap_or(true) {
+            self.activate_tab(&created.id).await
+        } else {
+            Ok(created)
+        }
+    }
+
     /// AI 에이전트 `open_new_tab` 전용 새 탭 생성 및 활성화입니다.
     pub async fn open_new_tab_from_url(&self, input: &str) -> AppResult<TabDto> {
         let resolved = resolve_navigation_input(input, "google")?;
@@ -511,10 +538,13 @@ impl BrowserService {
             self.cancel_navigation_timeout(tab_id);
             self.webview.set_webview_visible(tab_id, false).await?;
         } else {
-            self.webview
+            let created = self
+                .webview
                 .ensure_tab_webview(tab_id, &resolved_url, bounds, should_show)
                 .await?;
-            self.webview.navigate_webview(tab_id, &resolved_url).await?;
+            if !created {
+                self.webview.navigate_webview(tab_id, &resolved_url).await?;
+            }
             self.schedule_navigation_timeout(tab_id, &resolved_url, NAVIGATION_TIMEOUT_SECS);
         }
 
@@ -1022,6 +1052,9 @@ pub fn resolve_navigation_input(input: &str, default_search_engine: &str) -> App
     }
 
     let lower = trimmed.to_ascii_lowercase();
+    if lower == "about:blank" {
+        return Ok("about:blank".to_string());
+    }
     if lower.starts_with("glance://") {
         let parsed = Url::parse(trimmed)
             .map_err(|_| AppError::browser_invalid_url("올바르지 않은 내부 페이지 주소입니다."))?;

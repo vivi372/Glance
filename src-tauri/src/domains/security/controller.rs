@@ -1,10 +1,11 @@
 use serde::Serialize;
+use std::time::Instant;
 use tauri::State;
 use uuid::Uuid;
 
 use crate::domains::security::repository::BlockedDomainDto;
 use crate::shared::error::AppResult;
-use crate::shared::logger::{log_error, log_info};
+use crate::shared::logger::{log_ipc_err, log_ipc_ok};
 use crate::AppState;
 
 #[derive(Debug, Serialize)]
@@ -30,14 +31,27 @@ pub async fn security_list_blocked_domains(
     state: State<'_, AppState>,
 ) -> AppResult<BlockedDomainListResponse> {
     let trace_id = Uuid::new_v4().to_string();
-    log_info(&trace_id, "security::controller", "security_list_blocked_domains 호출");
+    let started = Instant::now();
     match state.security.list_blocked_domains().await {
-        Ok(items) => Ok(BlockedDomainListResponse { items }),
-        Err(err) => {
-            log_error(
+        Ok(items) => {
+            log_ipc_ok(
                 &trace_id,
                 "security::controller",
-                &format!("security_list_blocked_domains 실패 [{}]: {}", err.code, err.message),
+                "security_list_blocked_domains",
+                "{}",
+                &format!("count={}", items.len()),
+                started.elapsed().as_millis(),
+            );
+            Ok(BlockedDomainListResponse { items })
+        }
+        Err(err) => {
+            log_ipc_err(
+                &trace_id,
+                "security::controller",
+                "security_list_blocked_domains",
+                "{}",
+                &err,
+                started.elapsed().as_millis(),
             );
             Err(err)
         }
@@ -51,18 +65,32 @@ pub async fn security_upsert_blocked_domain(
     is_enabled: bool,
 ) -> AppResult<BlockedDomainItemResponse> {
     let trace_id = Uuid::new_v4().to_string();
-    log_info(&trace_id, "security::controller", "security_upsert_blocked_domain 호출");
+    let started = Instant::now();
+    let params = format!("domainPattern={domain_pattern},isEnabled={is_enabled}");
     match state
         .security
         .upsert_blocked_domain(&domain_pattern, is_enabled)
         .await
     {
-        Ok(item) => Ok(BlockedDomainItemResponse { item }),
-        Err(err) => {
-            log_error(
+        Ok(item) => {
+            log_ipc_ok(
                 &trace_id,
                 "security::controller",
-                &format!("security_upsert_blocked_domain 실패 [{}]: {}", err.code, err.message),
+                "security_upsert_blocked_domain",
+                &params,
+                &format!("id={}", item.id),
+                started.elapsed().as_millis(),
+            );
+            Ok(BlockedDomainItemResponse { item })
+        }
+        Err(err) => {
+            log_ipc_err(
+                &trace_id,
+                "security::controller",
+                "security_upsert_blocked_domain",
+                &params,
+                &err,
+                started.elapsed().as_millis(),
             );
             Err(err)
         }
@@ -75,14 +103,28 @@ pub async fn security_delete_blocked_domain(
     id: String,
 ) -> AppResult<DeleteSuccessResponse> {
     let trace_id = Uuid::new_v4().to_string();
-    log_info(&trace_id, "security::controller", "security_delete_blocked_domain 호출");
+    let started = Instant::now();
+    let params = format!("id={id}");
     match state.security.delete_blocked_domain(&id).await {
-        Ok(success) => Ok(DeleteSuccessResponse { success }),
-        Err(err) => {
-            log_error(
+        Ok(success) => {
+            log_ipc_ok(
                 &trace_id,
                 "security::controller",
-                &format!("security_delete_blocked_domain 실패 [{}]: {}", err.code, err.message),
+                "security_delete_blocked_domain",
+                &params,
+                &format!("success={success}"),
+                started.elapsed().as_millis(),
+            );
+            Ok(DeleteSuccessResponse { success })
+        }
+        Err(err) => {
+            log_ipc_err(
+                &trace_id,
+                "security::controller",
+                "security_delete_blocked_domain",
+                &params,
+                &err,
+                started.elapsed().as_millis(),
             );
             Err(err)
         }

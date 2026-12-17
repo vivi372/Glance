@@ -1,4 +1,5 @@
 use serde::Serialize;
+use std::time::Instant;
 use tauri::State;
 use uuid::Uuid;
 
@@ -10,7 +11,7 @@ use crate::domains::settings::service::{
     AppSettingsDto, AppSettingsPatch, ProviderConfigDto, SettingsGetAllResult, SettingsUpdateResult,
 };
 use crate::shared::error::AppResult;
-use crate::shared::logger::{log_error, log_info};
+use crate::shared::logger::{log_ipc_err, log_ipc_ok};
 use crate::AppState;
 
 #[derive(Debug, Serialize)]
@@ -53,30 +54,39 @@ pub struct SettingsUpdateResponse {
     pub resolved_theme: OsTheme,
 }
 
-fn log_cmd_err(trace_id: &str, cmd: &str, err: &crate::shared::error::AppError) {
-    log_error(
-        trace_id,
-        "settings::controller",
-        &format!("{cmd} 실패 [{}]: {}", err.code, err.message),
-    );
-}
-
 #[tauri::command]
 pub async fn settings_get_all(state: State<'_, AppState>) -> AppResult<SettingsGetAllResponse> {
     let trace_id = Uuid::new_v4().to_string();
-    log_info(&trace_id, "settings::controller", "settings_get_all 호출");
+    let started = Instant::now();
     match state.settings.get_all().await {
         Ok(SettingsGetAllResult {
             settings,
             resolved_theme,
             providers,
-        }) => Ok(SettingsGetAllResponse {
-            settings,
-            resolved_theme,
-            providers,
-        }),
+        }) => {
+            log_ipc_ok(
+                &trace_id,
+                "settings::controller",
+                "settings_get_all",
+                "{}",
+                &format!("providers={}", providers.len()),
+                started.elapsed().as_millis(),
+            );
+            Ok(SettingsGetAllResponse {
+                settings,
+                resolved_theme,
+                providers,
+            })
+        }
         Err(err) => {
-            log_cmd_err(&trace_id, "settings_get_all", &err);
+            log_ipc_err(
+                &trace_id,
+                "settings::controller",
+                "settings_get_all",
+                "{}",
+                &err,
+                started.elapsed().as_millis(),
+            );
             Err(err)
         }
     }
@@ -88,17 +98,38 @@ pub async fn settings_update(
     patch: AppSettingsPatch,
 ) -> AppResult<SettingsUpdateResponse> {
     let trace_id = Uuid::new_v4().to_string();
-    log_info(&trace_id, "settings::controller", "settings_update 호출");
+    let started = Instant::now();
+    let params = format!(
+        "theme={:?},dockAutoHide={:?},alwaysOnTop={:?}",
+        patch.theme, patch.dock_auto_hide, patch.always_on_top
+    );
     match state.settings.update(patch).await {
         Ok(SettingsUpdateResult {
             settings,
             resolved_theme,
-        }) => Ok(SettingsUpdateResponse {
-            settings,
-            resolved_theme,
-        }),
+        }) => {
+            log_ipc_ok(
+                &trace_id,
+                "settings::controller",
+                "settings_update",
+                &params,
+                &format!("resolvedTheme={resolved_theme:?}"),
+                started.elapsed().as_millis(),
+            );
+            Ok(SettingsUpdateResponse {
+                settings,
+                resolved_theme,
+            })
+        }
         Err(err) => {
-            log_cmd_err(&trace_id, "settings_update", &err);
+            log_ipc_err(
+                &trace_id,
+                "settings::controller",
+                "settings_update",
+                &params,
+                &err,
+                started.elapsed().as_millis(),
+            );
             Err(err)
         }
     }
@@ -113,15 +144,36 @@ pub async fn settings_test_connection(
     api_key: Option<String>,
 ) -> AppResult<TestConnectionResult> {
     let trace_id = Uuid::new_v4().to_string();
-    log_info(&trace_id, "settings::controller", "settings_test_connection 호출");
+    let started = Instant::now();
+    let params = format!(
+        "provider={provider_type:?},model={model},hasApiKey={}",
+        api_key.as_ref().is_some_and(|k| !k.trim().is_empty())
+    );
     match state
         .settings
         .test_connection(provider_type, base_url, model, api_key)
         .await
     {
-        Ok(res) => Ok(res),
+        Ok(res) => {
+            log_ipc_ok(
+                &trace_id,
+                "settings::controller",
+                "settings_test_connection",
+                &params,
+                &format!("ok={}", res.ok),
+                started.elapsed().as_millis(),
+            );
+            Ok(res)
+        }
         Err(err) => {
-            log_cmd_err(&trace_id, "settings_test_connection", &err);
+            log_ipc_err(
+                &trace_id,
+                "settings::controller",
+                "settings_test_connection",
+                &params,
+                &err,
+                started.elapsed().as_millis(),
+            );
             Err(err)
         }
     }
@@ -137,18 +189,39 @@ pub async fn settings_save_provider(
     set_active: bool,
 ) -> AppResult<SaveProviderResponse> {
     let trace_id = Uuid::new_v4().to_string();
-    log_info(&trace_id, "settings::controller", "settings_save_provider 호출");
+    let started = Instant::now();
+    let params = format!(
+        "provider={provider_type:?},model={model},setActive={set_active},hasApiKey={}",
+        api_key.as_ref().is_some_and(|k| !k.trim().is_empty())
+    );
     match state
         .settings
         .save_provider(provider_type, base_url, model, api_key, set_active, &trace_id)
         .await
     {
-        Ok(res) => Ok(SaveProviderResponse {
-            saved: res.saved,
-            storage_backend: res.storage_backend,
-        }),
+        Ok(res) => {
+            log_ipc_ok(
+                &trace_id,
+                "settings::controller",
+                "settings_save_provider",
+                &params,
+                &format!("saved={},backend={:?}", res.saved, res.storage_backend),
+                started.elapsed().as_millis(),
+            );
+            Ok(SaveProviderResponse {
+                saved: res.saved,
+                storage_backend: res.storage_backend,
+            })
+        }
         Err(err) => {
-            log_cmd_err(&trace_id, "settings_save_provider", &err);
+            log_ipc_err(
+                &trace_id,
+                "settings::controller",
+                "settings_save_provider",
+                &params,
+                &err,
+                started.elapsed().as_millis(),
+            );
             Err(err)
         }
     }
@@ -159,15 +232,28 @@ pub async fn settings_open_default_browser_settings(
     state: State<'_, AppState>,
 ) -> AppResult<OpenBrowserSettingsResponse> {
     let trace_id = Uuid::new_v4().to_string();
-    log_info(
-        &trace_id,
-        "settings::controller",
-        "settings_open_default_browser_settings 호출",
-    );
+    let started = Instant::now();
     match state.settings.open_default_browser_settings().await {
-        Ok(opened) => Ok(OpenBrowserSettingsResponse { opened }),
+        Ok(opened) => {
+            log_ipc_ok(
+                &trace_id,
+                "settings::controller",
+                "settings_open_default_browser_settings",
+                "{}",
+                &format!("opened={opened}"),
+                started.elapsed().as_millis(),
+            );
+            Ok(OpenBrowserSettingsResponse { opened })
+        }
         Err(err) => {
-            log_cmd_err(&trace_id, "settings_open_default_browser_settings", &err);
+            log_ipc_err(
+                &trace_id,
+                "settings::controller",
+                "settings_open_default_browser_settings",
+                "{}",
+                &err,
+                started.elapsed().as_millis(),
+            );
             Err(err)
         }
     }
@@ -179,19 +265,33 @@ pub async fn settings_list_site_permissions(
     domain: Option<String>,
 ) -> AppResult<SitePermissionListResponse> {
     let trace_id = Uuid::new_v4().to_string();
-    log_info(
-        &trace_id,
-        "settings::controller",
-        "settings_list_site_permissions 호출",
-    );
+    let started = Instant::now();
+    let params = format!("domain={domain:?}");
     match state
         .settings
         .list_site_permissions(domain.as_deref())
         .await
     {
-        Ok(items) => Ok(SitePermissionListResponse { items }),
+        Ok(items) => {
+            log_ipc_ok(
+                &trace_id,
+                "settings::controller",
+                "settings_list_site_permissions",
+                &params,
+                &format!("count={}", items.len()),
+                started.elapsed().as_millis(),
+            );
+            Ok(SitePermissionListResponse { items })
+        }
         Err(err) => {
-            log_cmd_err(&trace_id, "settings_list_site_permissions", &err);
+            log_ipc_err(
+                &trace_id,
+                "settings::controller",
+                "settings_list_site_permissions",
+                &params,
+                &err,
+                started.elapsed().as_millis(),
+            );
             Err(err)
         }
     }
@@ -205,19 +305,33 @@ pub async fn settings_upsert_site_permission(
     decision: String,
 ) -> AppResult<SitePermissionItemResponse> {
     let trace_id = Uuid::new_v4().to_string();
-    log_info(
-        &trace_id,
-        "settings::controller",
-        "settings_upsert_site_permission 호출",
-    );
+    let started = Instant::now();
+    let params = format!("domain={domain},permissionType={permission_type},decision={decision}");
     match state
         .settings
         .upsert_site_permission(&domain, &permission_type, &decision)
         .await
     {
-        Ok(item) => Ok(SitePermissionItemResponse { item }),
+        Ok(item) => {
+            log_ipc_ok(
+                &trace_id,
+                "settings::controller",
+                "settings_upsert_site_permission",
+                &params,
+                &format!("id={}", item.id),
+                started.elapsed().as_millis(),
+            );
+            Ok(SitePermissionItemResponse { item })
+        }
         Err(err) => {
-            log_cmd_err(&trace_id, "settings_upsert_site_permission", &err);
+            log_ipc_err(
+                &trace_id,
+                "settings::controller",
+                "settings_upsert_site_permission",
+                &params,
+                &err,
+                started.elapsed().as_millis(),
+            );
             Err(err)
         }
     }

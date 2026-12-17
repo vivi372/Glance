@@ -1,3 +1,4 @@
+use std::time::Instant;
 use serde::Serialize;
 use tauri::State;
 use uuid::Uuid;
@@ -8,7 +9,7 @@ use crate::domains::browser::repository::{
 };
 use crate::domains::browser::service::{FocusedPane, SplitStateDto};
 use crate::shared::error::{AppError, AppResult};
-use crate::shared::logger::{log_error, log_info};
+use crate::shared::logger::{log_error, log_info, log_ipc_err, log_ipc_ok};
 use crate::AppState;
 
 #[derive(Debug, Serialize)]
@@ -150,14 +151,69 @@ pub(super) fn log_cmd_err(trace_id: &str, cmd: &str, err: &AppError) {
 }
 
 #[tauri::command]
+pub async fn browser_create_tab(
+    state: State<'_, AppState>,
+    url: Option<String>,
+    group_id: Option<String>,
+    activate: Option<bool>,
+) -> AppResult<ActivateTabResponse> {
+    let trace_id = Uuid::new_v4().to_string();
+    let started = Instant::now();
+    log_info(
+        &trace_id,
+        "browser::controller",
+        &format!(
+            "browser_create_tab 호출 params={{url:{:?},groupId:{:?},activate:{:?}}}",
+            url, group_id, activate
+        ),
+    );
+    match state.browser.create_tab(url, group_id, activate).await {
+        Ok(tab) => {
+            log_info(
+                &trace_id,
+                "browser::controller",
+                &format!(
+                    "browser_create_tab 완료 elapsedMs={} result={{tabId:{},url:{}}}",
+                    started.elapsed().as_millis(),
+                    tab.id,
+                    tab.url
+                ),
+            );
+            Ok(ActivateTabResponse { tab })
+        }
+        Err(err) => {
+            log_cmd_err(&trace_id, "browser_create_tab", &err);
+            Err(err)
+        }
+    }
+}
+
+#[tauri::command]
 pub async fn browser_activate_tab(
     state: State<'_, AppState>,
     tab_id: String,
 ) -> AppResult<ActivateTabResponse> {
     let trace_id = Uuid::new_v4().to_string();
-    log_info(&trace_id, "browser::controller", "browser_activate_tab 호출");
+    let started = Instant::now();
+    log_info(
+        &trace_id,
+        "browser::controller",
+        &format!("browser_activate_tab 호출 params={{tabId:{}}}", tab_id),
+    );
     match state.browser.activate_tab(&tab_id).await {
-        Ok(tab) => Ok(ActivateTabResponse { tab }),
+        Ok(tab) => {
+            log_info(
+                &trace_id,
+                "browser::controller",
+                &format!(
+                    "browser_activate_tab 완료 elapsedMs={} result={{tabId:{},url:{}}}",
+                    started.elapsed().as_millis(),
+                    tab.id,
+                    tab.url
+                ),
+            );
+            Ok(ActivateTabResponse { tab })
+        }
         Err(err) => {
             log_cmd_err(&trace_id, "browser_activate_tab", &err);
             Err(err)
@@ -172,9 +228,28 @@ pub async fn browser_navigate(
     input: String,
 ) -> AppResult<NavigateResponse> {
     let trace_id = Uuid::new_v4().to_string();
-    log_info(&trace_id, "browser::controller", "browser_navigate 호출");
+    let started = Instant::now();
+    log_info(
+        &trace_id,
+        "browser::controller",
+        &format!(
+            "browser_navigate 호출 params={{tabId:{},input:{}}}",
+            tab_id, input
+        ),
+    );
     match state.browser.navigate(&tab_id, &input).await {
-        Ok(resolved_url) => Ok(NavigateResponse { resolved_url }),
+        Ok(resolved_url) => {
+            log_info(
+                &trace_id,
+                "browser::controller",
+                &format!(
+                    "browser_navigate 완료 elapsedMs={} result={{resolvedUrl:{}}}",
+                    started.elapsed().as_millis(),
+                    resolved_url
+                ),
+            );
+            Ok(NavigateResponse { resolved_url })
+        }
         Err(err) => {
             log_cmd_err(&trace_id, "browser_navigate", &err);
             Err(err)
@@ -188,14 +263,18 @@ pub async fn browser_toggle_translate(
     tab_id: String,
 ) -> AppResult<ToggleTranslateResponse> {
     let trace_id = Uuid::new_v4().to_string();
-    log_info(&trace_id, "browser::controller", "browser_toggle_translate 호출");
+    let started = Instant::now();
+    let params = format!("tabId={tab_id}");
     match state.browser.toggle_translate(&tab_id).await {
-        Ok((resolved_url, is_translated)) => Ok(ToggleTranslateResponse {
-            resolved_url,
-            is_translated,
-        }),
+        Ok((resolved_url, is_translated)) => {
+            log_ipc_ok(&trace_id, "browser::controller", "browser_toggle_translate", &params, &format!("isTranslated={is_translated}"), started.elapsed().as_millis());
+            Ok(ToggleTranslateResponse {
+                resolved_url,
+                is_translated,
+            })
+        }
         Err(err) => {
-            log_cmd_err(&trace_id, "browser_toggle_translate", &err);
+            log_ipc_err(&trace_id, "browser::controller", "browser_toggle_translate", &params, &err, started.elapsed().as_millis());
             Err(err)
         }
     }
@@ -210,15 +289,19 @@ pub async fn browser_set_split_view(
     split_ratio: Option<f64>,
 ) -> AppResult<SetSplitViewResponse> {
     let trace_id = Uuid::new_v4().to_string();
-    log_info(&trace_id, "browser::controller", "browser_set_split_view 호출");
+    let started = Instant::now();
+    let params = format!("enabled={enabled},splitTabId={split_tab_id:?},focusedPane={focused_pane:?},splitRatio={split_ratio:?}");
     match state
         .browser
         .set_split_view(enabled, split_tab_id, focused_pane, split_ratio)
         .await
     {
-        Ok(split_state) => Ok(SetSplitViewResponse { split_state }),
+        Ok(split_state) => {
+            log_ipc_ok(&trace_id, "browser::controller", "browser_set_split_view", &params, &format!("enabled={}", split_state.enabled), started.elapsed().as_millis());
+            Ok(SetSplitViewResponse { split_state })
+        }
         Err(err) => {
-            log_cmd_err(&trace_id, "browser_set_split_view", &err);
+            log_ipc_err(&trace_id, "browser::controller", "browser_set_split_view", &params, &err, started.elapsed().as_millis());
             Err(err)
         }
     }
@@ -230,14 +313,18 @@ pub async fn browser_open_preview(
     url: String,
 ) -> AppResult<OpenPreviewResponse> {
     let trace_id = Uuid::new_v4().to_string();
-    log_info(&trace_id, "browser::controller", "browser_open_preview 호출");
+    let started = Instant::now();
+    let params = format!("url={url}");
     match state.browser.open_preview(&url).await {
-        Ok((preview_id, resolved_url)) => Ok(OpenPreviewResponse {
-            preview_id,
-            url: resolved_url,
-        }),
+        Ok((preview_id, resolved_url)) => {
+            log_ipc_ok(&trace_id, "browser::controller", "browser_open_preview", &params, &format!("previewId={preview_id}"), started.elapsed().as_millis());
+            Ok(OpenPreviewResponse {
+                preview_id,
+                url: resolved_url,
+            })
+        }
         Err(err) => {
-            log_cmd_err(&trace_id, "browser_open_preview", &err);
+            log_ipc_err(&trace_id, "browser::controller", "browser_open_preview", &params, &err, started.elapsed().as_millis());
             Err(err)
         }
     }
@@ -248,11 +335,14 @@ pub async fn browser_close_preview(
     state: State<'_, AppState>,
 ) -> AppResult<BrowserSuccessResponse> {
     let trace_id = Uuid::new_v4().to_string();
-    log_info(&trace_id, "browser::controller", "browser_close_preview 호출");
+    let started = Instant::now();
     match state.browser.close_preview().await {
-        Ok(success) => Ok(BrowserSuccessResponse { success }),
+        Ok(success) => {
+            log_ipc_ok(&trace_id, "browser::controller", "browser_close_preview", "{}", &format!("success={success}"), started.elapsed().as_millis());
+            Ok(BrowserSuccessResponse { success })
+        }
         Err(err) => {
-            log_cmd_err(&trace_id, "browser_close_preview", &err);
+            log_ipc_err(&trace_id, "browser::controller", "browser_close_preview", "{}", &err, started.elapsed().as_millis());
             Err(err)
         }
     }
@@ -263,11 +353,14 @@ pub async fn browser_promote_preview(
     state: State<'_, AppState>,
 ) -> AppResult<ActivateTabResponse> {
     let trace_id = Uuid::new_v4().to_string();
-    log_info(&trace_id, "browser::controller", "browser_promote_preview 호출");
+    let started = Instant::now();
     match state.browser.promote_preview().await {
-        Ok(tab) => Ok(ActivateTabResponse { tab }),
+        Ok(tab) => {
+            log_ipc_ok(&trace_id, "browser::controller", "browser_promote_preview", "{}", &format!("tabId={}", tab.id), started.elapsed().as_millis());
+            Ok(ActivateTabResponse { tab })
+        }
         Err(err) => {
-            log_cmd_err(&trace_id, "browser_promote_preview", &err);
+            log_ipc_err(&trace_id, "browser::controller", "browser_promote_preview", "{}", &err, started.elapsed().as_millis());
             Err(err)
         }
     }
@@ -280,11 +373,15 @@ pub async fn browser_history_action(
     action: HistoryAction,
 ) -> AppResult<BrowserSuccessResponse> {
     let trace_id = Uuid::new_v4().to_string();
-    log_info(&trace_id, "browser::controller", "browser_history_action 호출");
+    let started = Instant::now();
+    let params = format!("tabId={tab_id},action={action:?}");
     match state.browser.history_action(&tab_id, action).await {
-        Ok(success) => Ok(BrowserSuccessResponse { success }),
+        Ok(success) => {
+            log_ipc_ok(&trace_id, "browser::controller", "browser_history_action", &params, &format!("success={success}"), started.elapsed().as_millis());
+            Ok(BrowserSuccessResponse { success })
+        }
         Err(err) => {
-            log_cmd_err(&trace_id, "browser_history_action", &err);
+            log_ipc_err(&trace_id, "browser::controller", "browser_history_action", &params, &err, started.elapsed().as_millis());
             Err(err)
         }
     }
@@ -297,13 +394,17 @@ pub async fn browser_set_zoom(
     zoom_factor: f64,
 ) -> AppResult<SetZoomResponse> {
     let trace_id = Uuid::new_v4().to_string();
-    log_info(&trace_id, "browser::controller", "browser_set_zoom 호출");
+    let started = Instant::now();
+    let params = format!("tabId={tab_id},zoomFactor={zoom_factor}");
     match state.browser.set_zoom(&tab_id, zoom_factor).await {
-        Ok(applied) => Ok(SetZoomResponse {
-            zoom_factor: applied,
-        }),
+        Ok(applied) => {
+            log_ipc_ok(&trace_id, "browser::controller", "browser_set_zoom", &params, &format!("applied={applied}"), started.elapsed().as_millis());
+            Ok(SetZoomResponse {
+                zoom_factor: applied,
+            })
+        }
         Err(err) => {
-            log_cmd_err(&trace_id, "browser_set_zoom", &err);
+            log_ipc_err(&trace_id, "browser::controller", "browser_set_zoom", &params, &err, started.elapsed().as_millis());
             Err(err)
         }
     }
@@ -318,7 +419,8 @@ pub async fn browser_set_viewport_bounds(
     height: f64,
 ) -> AppResult<BrowserSuccessResponse> {
     let trace_id = Uuid::new_v4().to_string();
-    log_info(&trace_id, "browser::controller", "browser_set_viewport_bounds 호출");
+    let started = Instant::now();
+    let params = format!("x={x},y={y},width={width},height={height}");
     match state
         .browser
         .set_viewport_bounds(ViewportBounds {
@@ -329,9 +431,12 @@ pub async fn browser_set_viewport_bounds(
         })
         .await
     {
-        Ok(success) => Ok(BrowserSuccessResponse { success }),
+        Ok(success) => {
+            log_ipc_ok(&trace_id, "browser::controller", "browser_set_viewport_bounds", &params, &format!("success={success}"), started.elapsed().as_millis());
+            Ok(BrowserSuccessResponse { success })
+        }
         Err(err) => {
-            log_cmd_err(&trace_id, "browser_set_viewport_bounds", &err);
+            log_ipc_err(&trace_id, "browser::controller", "browser_set_viewport_bounds", &params, &err, started.elapsed().as_millis());
             Err(err)
         }
     }
@@ -343,11 +448,15 @@ pub async fn browser_set_webview_visibility(
     visible: bool,
 ) -> AppResult<BrowserSuccessResponse> {
     let trace_id = Uuid::new_v4().to_string();
-    log_info(&trace_id, "browser::controller", "browser_set_webview_visibility 호출");
+    let started = Instant::now();
+    let params = format!("visible={visible}");
     match state.browser.set_webview_visibility(visible).await {
-        Ok(success) => Ok(BrowserSuccessResponse { success }),
+        Ok(success) => {
+            log_ipc_ok(&trace_id, "browser::controller", "browser_set_webview_visibility", &params, &format!("success={success}"), started.elapsed().as_millis());
+            Ok(BrowserSuccessResponse { success })
+        }
         Err(err) => {
-            log_cmd_err(&trace_id, "browser_set_webview_visibility", &err);
+            log_ipc_err(&trace_id, "browser::controller", "browser_set_webview_visibility", &params, &err, started.elapsed().as_millis());
             Err(err)
         }
     }
@@ -359,11 +468,15 @@ pub async fn browser_toggle_always_on_top(
     pinned: bool,
 ) -> AppResult<AlwaysOnTopResponse> {
     let trace_id = Uuid::new_v4().to_string();
-    log_info(&trace_id, "browser::controller", "browser_toggle_always_on_top 호출");
+    let started = Instant::now();
+    let params = format!("pinned={pinned}");
     match state.browser.toggle_always_on_top(pinned).await {
-        Ok(applied) => Ok(AlwaysOnTopResponse { pinned: applied }),
+        Ok(applied) => {
+            log_ipc_ok(&trace_id, "browser::controller", "browser_toggle_always_on_top", &params, &format!("pinned={applied}"), started.elapsed().as_millis());
+            Ok(AlwaysOnTopResponse { pinned: applied })
+        }
         Err(err) => {
-            log_cmd_err(&trace_id, "browser_toggle_always_on_top", &err);
+            log_ipc_err(&trace_id, "browser::controller", "browser_toggle_always_on_top", &params, &err, started.elapsed().as_millis());
             Err(err)
         }
     }
@@ -377,18 +490,18 @@ pub async fn browser_dispatch_context_menu_action(
     image_url: Option<String>,
 ) -> AppResult<BrowserSuccessResponse> {
     let trace_id = Uuid::new_v4().to_string();
-    log_info(
-        &trace_id,
-        "browser::controller",
-        "browser_dispatch_context_menu_action 호출",
-    );
+    let started = Instant::now();
+    let params = format!("action={action},hasLink={},hasImg={}", link_url.is_some(), image_url.is_some());
     match state
         .browser
         .dispatch_context_menu_action(None, &action, link_url, image_url)
     {
-        Ok(()) => Ok(BrowserSuccessResponse { success: true }),
+        Ok(()) => {
+            log_ipc_ok(&trace_id, "browser::controller", "browser_dispatch_context_menu_action", &params, "success=true", started.elapsed().as_millis());
+            Ok(BrowserSuccessResponse { success: true })
+        }
         Err(err) => {
-            log_cmd_err(&trace_id, "browser_dispatch_context_menu_action", &err);
+            log_ipc_err(&trace_id, "browser::controller", "browser_dispatch_context_menu_action", &params, &err, started.elapsed().as_millis());
             Err(err)
         }
     }
@@ -406,13 +519,26 @@ pub(super) fn parse_positive_limit(limit: i64) -> AppResult<usize> {
 #[tauri::command]
 pub async fn browser_get_tabs(state: State<'_, AppState>) -> AppResult<GetTabsResponse> {
     let trace_id = Uuid::new_v4().to_string();
+    let started = Instant::now();
     log_info(&trace_id, "browser::controller", "browser_get_tabs 호출");
     match state.browser.get_tabs().await {
-        Ok((tabs, groups, split_state)) => Ok(GetTabsResponse {
-            tabs,
-            groups,
-            split_state,
-        }),
+        Ok((tabs, groups, split_state)) => {
+            log_info(
+                &trace_id,
+                "browser::controller",
+                &format!(
+                    "browser_get_tabs 완료 elapsedMs={} result={{tabCount:{},groupCount:{}}}",
+                    started.elapsed().as_millis(),
+                    tabs.len(),
+                    groups.len()
+                ),
+            );
+            Ok(GetTabsResponse {
+                tabs,
+                groups,
+                split_state,
+            })
+        }
         Err(err) => {
             log_cmd_err(&trace_id, "browser_get_tabs", &err);
             Err(err)
@@ -426,11 +552,15 @@ pub async fn browser_close_tab(
     tab_id: String,
 ) -> AppResult<CloseTabResponse> {
     let trace_id = Uuid::new_v4().to_string();
-    log_info(&trace_id, "browser::controller", "browser_close_tab 호출");
+    let started = Instant::now();
+    let params = format!("tabId={tab_id}");
     match state.browser.close_tab(&tab_id).await {
-        Ok(next_active_tab_id) => Ok(CloseTabResponse { next_active_tab_id }),
+        Ok(next_active_tab_id) => {
+            log_ipc_ok(&trace_id, "browser::controller", "browser_close_tab", &params, &format!("nextActive={next_active_tab_id:?}"), started.elapsed().as_millis());
+            Ok(CloseTabResponse { next_active_tab_id })
+        }
         Err(err) => {
-            log_cmd_err(&trace_id, "browser_close_tab", &err);
+            log_ipc_err(&trace_id, "browser::controller", "browser_close_tab", &params, &err, started.elapsed().as_millis());
             Err(err)
         }
     }
@@ -441,11 +571,14 @@ pub async fn browser_reopen_closed_tab(
     state: State<'_, AppState>,
 ) -> AppResult<OptionalTabResponse> {
     let trace_id = Uuid::new_v4().to_string();
-    log_info(&trace_id, "browser::controller", "browser_reopen_closed_tab 호출");
+    let started = Instant::now();
     match state.browser.reopen_closed_tab().await {
-        Ok(tab) => Ok(OptionalTabResponse { tab }),
+        Ok(tab) => {
+            log_ipc_ok(&trace_id, "browser::controller", "browser_reopen_closed_tab", "{}", &format!("reopened={}", tab.is_some()), started.elapsed().as_millis());
+            Ok(OptionalTabResponse { tab })
+        }
         Err(err) => {
-            log_cmd_err(&trace_id, "browser_reopen_closed_tab", &err);
+            log_ipc_err(&trace_id, "browser::controller", "browser_reopen_closed_tab", "{}", &err, started.elapsed().as_millis());
             Err(err)
         }
     }
@@ -457,11 +590,15 @@ pub async fn browser_toggle_pin_tab(
     tab_id: String,
 ) -> AppResult<ActivateTabResponse> {
     let trace_id = Uuid::new_v4().to_string();
-    log_info(&trace_id, "browser::controller", "browser_toggle_pin_tab 호출");
+    let started = Instant::now();
+    let params = format!("tabId={tab_id}");
     match state.browser.toggle_pin_tab(&tab_id).await {
-        Ok(tab) => Ok(ActivateTabResponse { tab }),
+        Ok(tab) => {
+            log_ipc_ok(&trace_id, "browser::controller", "browser_toggle_pin_tab", &params, &format!("isPinned={}", tab.is_pinned), started.elapsed().as_millis());
+            Ok(ActivateTabResponse { tab })
+        }
         Err(err) => {
-            log_cmd_err(&trace_id, "browser_toggle_pin_tab", &err);
+            log_ipc_err(&trace_id, "browser::controller", "browser_toggle_pin_tab", &params, &err, started.elapsed().as_millis());
             Err(err)
         }
     }
@@ -473,11 +610,15 @@ pub async fn browser_toggle_mute_tab(
     tab_id: String,
 ) -> AppResult<ActivateTabResponse> {
     let trace_id = Uuid::new_v4().to_string();
-    log_info(&trace_id, "browser::controller", "browser_toggle_mute_tab 호출");
+    let started = Instant::now();
+    let params = format!("tabId={tab_id}");
     match state.browser.toggle_mute_tab(&tab_id).await {
-        Ok(tab) => Ok(ActivateTabResponse { tab }),
+        Ok(tab) => {
+            log_ipc_ok(&trace_id, "browser::controller", "browser_toggle_mute_tab", &params, &format!("isMuted={}", tab.is_muted), started.elapsed().as_millis());
+            Ok(ActivateTabResponse { tab })
+        }
         Err(err) => {
-            log_cmd_err(&trace_id, "browser_toggle_mute_tab", &err);
+            log_ipc_err(&trace_id, "browser::controller", "browser_toggle_mute_tab", &params, &err, started.elapsed().as_millis());
             Err(err)
         }
     }

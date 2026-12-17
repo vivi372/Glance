@@ -138,7 +138,17 @@ export function useBrowserShellActions({
 
   const handleNewTab = useCallback(
     (preset: { title: string; domain: string; url: string } | null = null) => {
-      void bindings?.onCreateTab?.(preset?.url);
+      if (bindings?.isTauri && bindings?.onCreateTab) {
+        void bindings.onCreateTab(preset?.url);
+        setTabSwitcherOpen(false);
+        if (!preset) {
+          revealDockNow();
+          setDockExpanded(true);
+          setAddressDraft('');
+          setTimeout(() => addressInputRef.current?.focus(), 30);
+        }
+        return;
+      }
       const id = `tab-${Date.now()}`;
       const nextTab = preset
         ? {

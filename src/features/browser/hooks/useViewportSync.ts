@@ -59,12 +59,17 @@ export function useViewportSync({
   const lastVisibleRef = useRef<boolean | null>(null);
 
   useEffect(() => {
-    const el = containerRef.current;
-    if (!el || typeof ResizeObserver === 'undefined') {
+    if (typeof ResizeObserver === 'undefined') {
       return;
     }
 
+    let observer: ResizeObserver | null = null;
+    let attachTimer: number | null = null;
+    let disposed = false;
+
     const syncBounds = () => {
+      const el = containerRef.current;
+      if (!el) return;
       const rect = el.getBoundingClientRect();
       const bounds = {
         x: Math.round(rect.left),
@@ -78,9 +83,7 @@ export function useViewportSync({
       }
     };
 
-    syncBounds();
-
-    const observer = new ResizeObserver(() => {
+    const scheduleSyncBounds = () => {
       if (rafIdRef.current !== null && typeof cancelAnimationFrame === 'function') {
         cancelAnimationFrame(rafIdRef.current);
       }
@@ -92,12 +95,32 @@ export function useViewportSync({
       } else {
         syncBounds();
       }
-    });
+    };
 
-    observer.observe(el);
+    const tryAttach = () => {
+      if (disposed) return;
+      const el = containerRef.current;
+      if (!el) {
+        if (typeof requestAnimationFrame === 'function') {
+          attachTimer = requestAnimationFrame(tryAttach);
+        }
+        return;
+      }
+      syncBounds();
+      observer = new ResizeObserver(scheduleSyncBounds);
+      observer.observe(el);
+    };
+
+    tryAttach();
+    window.addEventListener('resize', scheduleSyncBounds);
 
     return () => {
-      observer.disconnect();
+      disposed = true;
+      window.removeEventListener('resize', scheduleSyncBounds);
+      observer?.disconnect();
+      if (attachTimer !== null && typeof cancelAnimationFrame === 'function') {
+        cancelAnimationFrame(attachTimer);
+      }
       if (rafIdRef.current !== null && typeof cancelAnimationFrame === 'function') {
         cancelAnimationFrame(rafIdRef.current);
         rafIdRef.current = null;

@@ -1,11 +1,21 @@
+import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import '@wdio/tauri-service';
 
 // 기본 테스트 대상은 debug 빌드 바이너리이며, 필요 시 TAURI_APP_BINARY 환경변수로 교체 가능합니다.
-const defaultAppBinary = path.resolve(
-    process.cwd(),
-    'src-tauri/target/debug/glance.exe',
-);
+const candidateBinaries = [
+    process.env.TAURI_APP_BINARY,
+    process.env.CARGO_TARGET_DIR
+        ? path.join(process.env.CARGO_TARGET_DIR, 'debug/glance.exe')
+        : undefined,
+    path.join(os.tmpdir(), 'cargo-target/debug/glance.exe'),
+    'C:/cargo-target/glance/debug/glance.exe',
+    path.resolve(process.cwd(), 'src-tauri/target/debug/glance.exe'),
+].filter((p): p is string => Boolean(p));
+const defaultAppBinary =
+    candidateBinaries.find((p) => fs.existsSync(p)) ??
+    path.resolve(process.cwd(), 'src-tauri/target/debug/glance.exe');
 
 export const config: WebdriverIO.Config = {
     runner: 'local',

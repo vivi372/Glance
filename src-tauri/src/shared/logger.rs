@@ -69,6 +69,41 @@ pub fn log_error(trace_id: &str, target: &str, message: &str) {
     write_log("ERROR", trace_id, target, message);
 }
 
+/// IPC 커맨드 성공 로그(매개변수, 리턴값 요약, 실행 시간 `elapsedMs`)를 기록합니다.
+pub fn log_ipc_ok(
+    trace_id: &str,
+    target: &str,
+    cmd: &str,
+    params: &str,
+    result: &str,
+    elapsed_ms: u128,
+) {
+    log_info(
+        trace_id,
+        target,
+        &format!("{cmd} 성공 params={params} result={result} elapsedMs={elapsed_ms}"),
+    );
+}
+
+/// IPC 커맨드 실패 로그(매개변수, 에러 코드/메시지, 실행 시간 `elapsedMs`)를 기록합니다.
+pub fn log_ipc_err(
+    trace_id: &str,
+    target: &str,
+    cmd: &str,
+    params: &str,
+    err: &crate::shared::error::AppError,
+    elapsed_ms: u128,
+) {
+    log_error(
+        trace_id,
+        target,
+        &format!(
+            "{cmd} 실패 params={params} code={} message={} elapsedMs={elapsed_ms}",
+            err.code, err.message
+        ),
+    );
+}
+
 fn write_log(level: &str, trace_id: &str, target: &str, message: &str) {
     let entry = LogEntry {
         timestamp: Utc::now().to_rfc3339(),
@@ -81,6 +116,9 @@ fn write_log(level: &str, trace_id: &str, target: &str, message: &str) {
     let Ok(line) = serde_json::to_string(&entry) else {
         return;
     };
+
+    #[cfg(debug_assertions)]
+    eprintln!("{line}");
 
     if let Some(cell) = LOG_FILE_PATH.get() {
         if let Ok(guard) = cell.lock() {

@@ -64,8 +64,14 @@ export function App() {
 
   const aiOverlayState = useAiOverlayStore();
   const hitlState = useHitlStore();
+  const effectiveActiveUrl =
+    tabs.find((t) => t.id === activeTabId)?.url ?? activeUrl;
 
-  useBrowserShellLifecycle({ viewportRef, activeUrl, isOverlayOpen });
+  useBrowserShellLifecycle({
+    viewportRef,
+    activeUrl: effectiveActiveUrl,
+    isOverlayOpen,
+  });
   useDownloadsLifecycle();
   useSettingsLifecycle();
   useAiOverlayLifecycle();

@@ -1,8 +1,4 @@
 import { useEffect, useMemo, useState } from 'react';
-import {
-  LOCAL_BOOKMARKS,
-  LOCAL_HISTORY,
-} from '../../../shared/constants/publishingMockData';
 import type { Unit6PublishingBindings } from '../../../shared/types/publishingBindings';
 
 interface UseBrowserShellSyncOptions {
@@ -77,8 +73,9 @@ export function useBrowserShellSync({
   } | null>(null);
 
   useEffect(() => {
-    if (bindings?.viewportRef) {
+    if (bindings?.viewportRef && mainStageRef.current) {
       bindings.viewportRef.current = mainStageRef.current;
+      window.dispatchEvent(new Event('resize'));
     }
     bindings?.onActiveUrlChange?.(activeTab?.url);
   }, [bindings, activeTab?.url, mainStageRef]);
@@ -299,8 +296,6 @@ export function useBrowserShellSync({
           kind: '열린 탭',
           tabId: t.id,
         })),
-      ...LOCAL_BOOKMARKS,
-      ...LOCAL_HISTORY,
     ];
 
     const unique: any[] = [];

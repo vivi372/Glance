@@ -1,5 +1,4 @@
 import { useEffect, useMemo } from 'react';
-import { LOCAL_BOOKMARKS, LOCAL_HISTORY } from '../shared/constants/publishingMockData';
 import type { Unit6PublishingBindings } from '../shared/types/publishingBindings';
 
 interface UseShellCommandSearchOptions {
@@ -70,11 +69,7 @@ export function useShellCommandSearch({
     const actionItems = browserActions
       .filter((a) => !q || a.label.toLowerCase().includes(q) || a.sub.toLowerCase().includes(q))
       .map((a) => ({ id: `act-${a.id}`, kind: 'action', actionId: a.id, label: a.label, sub: a.sub, badge: a.badge }));
-    const localItems = [...LOCAL_BOOKMARKS, ...LOCAL_HISTORY]
-      .filter((b) => q && (b.title.toLowerCase().includes(q) || b.url.toLowerCase().includes(q)))
-      .slice(0, 3)
-      .map((b) => ({ id: `loc-${b.id}`, kind: 'url', url: b.url, label: b.title, sub: b.domain, badge: b.kind }));
-    return [...actionItems.slice(0, 5), ...openTabItems.slice(0, 3), ...localItems];
+    return [...actionItems.slice(0, 5), ...openTabItems.slice(0, 3)];
   }, [cmdQuery, cmdAiMode, tabs, activeTab]);
 
   useEffect(() => {
