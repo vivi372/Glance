@@ -397,3 +397,225 @@ export interface BrowserFindResultPayload {
 export interface DownloadsUpdatedPayload {
   download: DownloadDto;
 }
+
+/** Unit 4: 컨텍스트 수집, 4중 보안, 단일 세션, 인터뷰, 플랜 모드, LLM 스트리밍 */
+export interface ChatSessionDto {
+  id: string;
+  title: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ChatMessageDto {
+  id: string;
+  sessionId: string;
+  role: 'user' | 'assistant' | 'tool' | 'system';
+  content: string;
+  attachmentsJson?: string;
+  isAborted: boolean;
+  createdAt: string;
+}
+
+export type OverlayState =
+  | 'Launcher'
+  | 'Interviewing'
+  | 'Planning'
+  | 'Protected'
+  | 'Collecting'
+  | 'StatusBar'
+  | 'StreamingOverlay'
+  | 'ErrorOrAborted'
+  | 'Idle';
+
+export type WebviewActingState = 'Idle' | 'Acting' | 'HITL';
+
+export interface AiGetActiveSessionResponse {
+  session: ChatSessionDto;
+  isConfigured: boolean;
+  isAutonomous: boolean;
+}
+
+export interface AiResetSessionResponse {
+  session: ChatSessionDto;
+}
+
+export interface AiSendMessageRequest {
+  sessionId: string;
+  tabId: string;
+  text: string;
+  quoteText?: string;
+  regionCropBase64?: string;
+  mentionedTabIds?: string[];
+  useVision?: boolean;
+  skipInterview?: boolean;
+  planMode?: boolean;
+}
+
+export interface AiSendMessageResponse {
+  taskId: string;
+  userMessageId: string;
+}
+
+export interface AiSubmitInterviewRequest {
+  taskId: string;
+  answers: Record<string, string>;
+}
+
+export interface AiAcceptedResponse {
+  accepted: boolean;
+}
+
+export interface AiResolvePlanRequest {
+  taskId: string;
+  action: 'execute' | 'revise' | 'cancel';
+  selectedStepIds?: string[];
+  revisionPrompt?: string;
+}
+
+export interface AiGrantSensitiveOverrideRequest {
+  tabId: string;
+}
+
+export interface AiGrantSensitiveOverrideResponse {
+  granted: boolean;
+}
+
+export interface AiAbortTaskRequest {
+  taskId: string;
+}
+
+export interface AiAbortTaskResponse {
+  aborted: boolean;
+}
+
+export interface AiSetAutonomousModeRequest {
+  enabled: boolean;
+}
+
+export interface AiSetAutonomousModeResponse {
+  enabled: boolean;
+}
+
+export interface BrowserSelectionAskedPayload {
+  tabId: string;
+  selectedText: string;
+}
+
+export interface BrowserRegionCapturedPayload {
+  tabId: string;
+  cropImageBase64: string;
+  width: number;
+  height: number;
+}
+
+export interface AiStatusChangedPayload {
+  taskId: string;
+  sessionId: string;
+  tabId: string;
+  overlayState: OverlayState;
+  webviewState: WebviewActingState;
+  protectionReason?: string;
+  switchedModel?: {
+    provider: string;
+    model: string;
+    reason: 'visual_keyword' | 'dom_limit' | 'vision_fallback' | 'region_capture';
+  };
+}
+
+export interface AiInterviewQuestionDto {
+  id: string;
+  prompt: string;
+  options: { value: string; label: string }[];
+}
+
+export interface AiInterviewRequestedPayload {
+  taskId: string;
+  reason?: 'clarification' | 'unexpected_blocker';
+  questions: AiInterviewQuestionDto[];
+}
+
+export interface AiPlanStepDto {
+  id: string;
+  order: number;
+  title: string;
+  description?: string;
+  targetTabId?: string;
+  included: boolean;
+}
+
+export interface AiPlanProposedPayload {
+  taskId: string;
+  steps: AiPlanStepDto[];
+}
+
+export interface AiPlanStepUpdatedPayload {
+  taskId: string;
+  stepId: string;
+  status: 'pending' | 'running' | 'completed' | 'skipped' | 'aborted' | 'failed';
+}
+
+export interface AiStreamChunkPayload {
+  taskId: string;
+  sessionId: string;
+  messageId: string;
+  delta: string;
+}
+
+export interface AiTaskFinishedPayload {
+  taskId: string;
+  sessionId: string;
+  messageId: string;
+  outcome: 'completed' | 'aborted' | 'error';
+  stoppedStepId?: string;
+  inlineError?: {
+    code: string;
+    message: string;
+    actionType?: 'open_settings' | 'retry';
+  };
+}
+
+/** Unit 5 예약 IPC 스키마 */
+export interface HitlResolveActionRequest {
+  taskId: string;
+  actionId: string;
+  decision: 'approve' | 'reject';
+  modifiedText?: string;
+  rejectReason?: string;
+}
+
+export interface AiToolStepPayload {
+  taskId: string;
+  step: number;
+  maxSteps: number;
+  toolName: string;
+  status: 'running' | 'succeeded' | 'retrying' | 'failed';
+  detail?: string;
+}
+
+export interface AiCursorMovedPayload {
+  taskId: string;
+  tabId: string;
+  x: number;
+  y: number;
+  actionType: 'move' | 'click' | 'type';
+  targetLabel?: string;
+}
+
+export interface HitlApprovalRequestedPayload {
+  taskId: string;
+  actionId: string;
+  tabId: string;
+  toolName: 'click_element' | 'type_text' | 'press_key' | 'select_option';
+  targetTag: string;
+  targetLabel: string;
+  cursorCoord: { x: number; y: number };
+  inputValue?: string;
+  forcedBySecurity: boolean;
+  securityReason?: string;
+}
+
+export interface HitlAbortedByUserPayload {
+  taskId: string;
+  tabId: string;
+  trigger: 'webview_input' | 'abort_button' | 'esc';
+}

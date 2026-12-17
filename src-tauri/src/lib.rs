@@ -14,14 +14,19 @@ use crate::clients::keyring::HybridKeyringClient;
 use crate::clients::llm::HttpLlmClient;
 use crate::clients::os::{OsTheme, WindowsOsClient};
 use crate::clients::webview::{TauriWebviewController, WebviewRuntimeHooks};
-use crate::domains::ai_agent::service::AiAgentService;
+use crate::domains::ai_agent::repository::AiAgentRepository;
+use crate::domains::ai_agent::service::{
+    AiAgentService, AiEventEmitter, AiInterviewRequestedEvent, AiPlanProposedEvent,
+    AiPlanStepUpdatedEvent, AiStatusChangedEvent, AiStreamChunkEvent, AiTaskFinishedEvent,
+};
 use crate::domains::browser::adblock::AdblockConfigStore;
 use crate::domains::browser::repository::BrowserRepository;
 use crate::domains::browser::service::{
     BrowserEventEmitter, BrowserService, ContextMenuActionEvent, DownloadUpdatedEvent,
-    FindResultEvent, NavigationUpdatedEvent, TabStateChangedEvent, WebviewCrashedEvent,
+    FindResultEvent, NavigationUpdatedEvent, RegionCapturedEvent, SelectionAskedEvent,
+    TabStateChangedEvent, WebviewCrashedEvent,
 };
-use crate::domains::context::service::ContextReaderService;
+use crate::domains::context::service::{ContextReaderService, ContextService};
 use crate::domains::security::repository::SecurityRepository;
 use crate::domains::security::service::SecurityService;
 use crate::domains::settings::repository::SettingsRepository;
@@ -72,6 +77,44 @@ impl BrowserEventEmitter for TauriBrowserEmitter {
 
     fn emit_download_updated(&self, payload: DownloadUpdatedEvent) {
         let _ = self.app_handle.emit("downloads:updated", payload);
+    }
+
+    fn emit_selection_asked(&self, payload: SelectionAskedEvent) {
+        let _ = self.app_handle.emit("browser:selection_asked", payload);
+    }
+
+    fn emit_region_captured(&self, payload: RegionCapturedEvent) {
+        let _ = self.app_handle.emit("browser:region_captured", payload);
+    }
+}
+
+struct TauriAiEmitter {
+    app_handle: AppHandle,
+}
+
+impl AiEventEmitter for TauriAiEmitter {
+    fn emit_status_changed(&self, payload: AiStatusChangedEvent) {
+        let _ = self.app_handle.emit("ai:status_changed", payload);
+    }
+
+    fn emit_interview_requested(&self, payload: AiInterviewRequestedEvent) {
+        let _ = self.app_handle.emit("ai:interview_requested", payload);
+    }
+
+    fn emit_plan_proposed(&self, payload: AiPlanProposedEvent) {
+        let _ = self.app_handle.emit("ai:plan_proposed", payload);
+    }
+
+    fn emit_plan_step_updated(&self, payload: AiPlanStepUpdatedEvent) {
+        let _ = self.app_handle.emit("ai:plan_step_updated", payload);
+    }
+
+    fn emit_stream_chunk(&self, payload: AiStreamChunkEvent) {
+        let _ = self.app_handle.emit("ai:stream_chunk", payload);
+    }
+
+    fn emit_task_finished(&self, payload: AiTaskFinishedEvent) {
+        let _ = self.app_handle.emit("ai:task_finished", payload);
     }
 }
 
@@ -124,6 +167,9 @@ pub fn run() {
                     .map_err(|e| Box::new(e) as Box<dyn std::error::Error>)?,
             );
             let context_reader = Arc::new(ContextReaderService::new());
+            let context_service = Arc::new(ContextService::new(
+                Arc::clone(&webview_controller) as Arc<dyn crate::clients::webview::WebviewController>,
+            ));
 
             let browser_service = Arc::new(BrowserService::new_with_deps(
                 browser_repo,
@@ -136,24 +182,36 @@ pub fn run() {
             let _ = tauri::async_runtime::block_on(browser_service.restore_session_on_startup());
             webview_controller
                 .set_hooks(Arc::clone(&browser_service) as Arc<dyn WebviewRuntimeHooks>);
-            let ai_agent_service = Arc::new(AiAgentService::new(
-                webview_controller as Arc<dyn crate::clients::webview::WebviewController>,
-            ));
 
+            let security_service =
+                Arc::new(SecurityService::new(SecurityRepository::new(pool.clone())));
             let browser_for_hook = Arc::clone(&browser_service);
             let settings_service = Arc::new(
                 SettingsService::new(
                     SettingsRepository::new(pool.clone()),
-                    keyring_client,
+                    Arc::clone(&keyring_client) as Arc<dyn crate::clients::keyring::KeyringClient>,
                     os_client,
-                    llm_client,
+                    Arc::clone(&llm_client) as Arc<dyn crate::clients::llm::LlmClient>,
                 )
                 .with_adblock_hook(Arc::new(move |enabled, exceptions| {
                     browser_for_hook.update_adblock_config(enabled, exceptions);
                 })),
             );
-            let security_service =
-                Arc::new(SecurityService::new(SecurityRepository::new(pool)));
+
+            let ai_emitter = Arc::new(TauriAiEmitter {
+                app_handle: app.handle().clone(),
+            });
+            let ai_agent_service = Arc::new(AiAgentService::new_with_deps(
+                Arc::new(AiAgentRepository::new(pool)),
+                Arc::clone(&browser_service),
+                Arc::clone(&settings_service),
+                context_service,
+                Arc::clone(&security_service),
+                Arc::clone(&keyring_client) as Arc<dyn crate::clients::keyring::KeyringClient>,
+                Arc::clone(&llm_client) as Arc<dyn crate::clients::llm::LlmClient>,
+                webview_controller as Arc<dyn crate::clients::webview::WebviewController>,
+                ai_emitter,
+            ));
 
             if let Err(keychain_err) =
                 tauri::async_runtime::block_on(settings_service.check_keyring_availability())
@@ -228,6 +286,14 @@ pub fn run() {
             domains::browser::controller::browser_open_download_folder,
             domains::browser::controller::browser_clear_download_history,
             domains::ai_agent::controller::ai_set_overlay_window,
+            domains::ai_agent::controller::ai_get_active_session,
+            domains::ai_agent::controller::ai_reset_session,
+            domains::ai_agent::controller::ai_send_message,
+            domains::ai_agent::controller::ai_submit_interview,
+            domains::ai_agent::controller::ai_resolve_plan,
+            domains::ai_agent::controller::ai_grant_sensitive_override,
+            domains::ai_agent::controller::ai_abort_task,
+            domains::ai_agent::controller::ai_set_autonomous_mode,
         ]);
 
     if let Err(err) = builder.run(tauri::generate_context!()) {
