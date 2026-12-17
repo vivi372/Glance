@@ -454,6 +454,18 @@ impl BrowserRepository {
             .ok_or_else(|| AppError::browser_validation_failed("요청한 탭을 찾을 수 없습니다."))
     }
 
+    pub async fn set_tab_sleeping(&self, tab_id: &str, sleeping: bool) -> AppResult<()> {
+        let now = Utc::now().to_rfc3339();
+        sqlx::query("UPDATE tabs SET is_sleeping = ?, updated_at = ? WHERE id = ?")
+            .bind(if sleeping { 1 } else { 0 })
+            .bind(&now)
+            .bind(tab_id)
+            .execute(&self.pool)
+            .await
+            .map_err(|_| AppError::internal_toast("탭 절전 상태를 변경할 수 없습니다."))?;
+        Ok(())
+    }
+
     pub async fn toggle_pin_tab(&self, tab_id: &str) -> AppResult<TabDto> {
         let now = Utc::now().to_rfc3339();
         let res = sqlx::query(

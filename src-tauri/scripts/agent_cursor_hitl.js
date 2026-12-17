@@ -1,0 +1,489 @@
+/**
+ * Glance Shadow DOM AI 가짜 커서(1.5px 광학 글로우) · 커서 기반 인라인 HITL 승인 · 원자적 DOM 도구 실행기 (Unit 5)
+ * - 가짜 커서 및 글로우는 pointer-events: none 으로 유지해 사용자 입력을 가로채지 않습니다.
+ * - 인라인 승인 카드(pointer-events: auto) 바깥 웹뷰 클릭·스크롤·Esc 감지 시 즉시 hitl-aborted를 발행하고 일괄 정리합니다.
+ */
+(() => {
+  if (window.__GLANCE_AGENT_CURSOR_INSTALLED__) {
+    return;
+  }
+  window.__GLANCE_AGENT_CURSOR_INSTALLED__ = true;
+
+  const CTX_TOKEN = '__GLANCE_CTX_TOKEN__';
+
+  let cursorHost = null;
+  let popoverHost = null;
+  let activeHitlTaskId = null;
+
+  function clearOverlays() {
+    activeHitlTaskId = null;
+    if (cursorHost && cursorHost.parentNode) {
+      cursorHost.parentNode.removeChild(cursorHost);
+    }
+    if (popoverHost && popoverHost.parentNode) {
+      popoverHost.parentNode.removeChild(popoverHost);
+    }
+    cursorHost = null;
+    popoverHost = null;
+  }
+
+  function showCursor(x, y, actionType, targetLabel) {
+    if (!cursorHost) {
+      cursorHost = document.createElement('div');
+      cursorHost.style.position = 'fixed';
+      cursorHost.style.inset = '0';
+      cursorHost.style.pointerEvents = 'none';
+      cursorHost.style.zIndex = '2147483645';
+      const shadow = cursorHost.attachShadow({ mode: 'open' });
+
+      const glow = document.createElement('div');
+      glow.id = 'glance-glow';
+      glow.style.position = 'fixed';
+      glow.style.inset = '0';
+      glow.style.pointerEvents = 'none';
+      glow.style.boxShadow =
+        'inset 0 0 0 1.5px rgba(96, 165, 250, 0.9), inset 0 0 16px rgba(96, 165, 250, 0.35)';
+
+      const pointer = document.createElement('div');
+      pointer.id = 'glance-cursor';
+      pointer.style.position = 'fixed';
+      pointer.style.width = '18px';
+      pointer.style.height = '18px';
+      pointer.style.borderRadius = '9999px';
+      pointer.style.background = 'rgba(59, 130, 246, 0.95)';
+      pointer.style.border = '2px solid #ffffff';
+      pointer.style.boxShadow = '0 2px 10px rgba(37, 99, 235, 0.6)';
+      pointer.style.transform = 'translate(-50%, -50%)';
+      pointer.style.transition = 'left 160ms ease, top 160ms ease, transform 120ms ease';
+      pointer.style.pointerEvents = 'none';
+
+      const badge = document.createElement('div');
+      badge.id = 'glance-cursor-label';
+      badge.style.position = 'fixed';
+      badge.style.padding = '2px 8px';
+      badge.style.borderRadius = '6px';
+      badge.style.background = '#18181b';
+      badge.style.color = '#f4f4f5';
+      badge.style.fontSize = '11px';
+      badge.style.border = '1px solid rgba(255,255,255,0.16)';
+      badge.style.pointerEvents = 'none';
+      badge.style.display = 'none';
+
+      shadow.appendChild(glow);
+      shadow.appendChild(pointer);
+      shadow.appendChild(badge);
+      document.documentElement.appendChild(cursorHost);
+    }
+
+    const shadow = cursorHost.shadowRoot;
+    const pointer = shadow.getElementById('glance-cursor');
+    const badge = shadow.getElementById('glance-cursor-label');
+    const clampedX = Math.max(8, Math.min(x, window.innerWidth - 8));
+    const clampedY = Math.max(8, Math.min(y, window.innerHeight - 8));
+
+    pointer.style.left = `${clampedX}px`;
+    pointer.style.top = `${clampedY}px`;
+    pointer.style.transform =
+      actionType === 'click' ? 'translate(-50%, -50%) scale(0.82)' : 'translate(-50%, -50%) scale(1)';
+
+    if (targetLabel) {
+      badge.textContent = String(targetLabel).slice(0, 40);
+      badge.style.left = `${Math.min(clampedX + 14, window.innerWidth - 150)}px`;
+      badge.style.top = `${Math.min(clampedY + 14, window.innerHeight - 28)}px`;
+      badge.style.display = 'block';
+    } else {
+      badge.style.display = 'none';
+    }
+  }
+
+  function showHitlPopover(payload) {
+    if (popoverHost && popoverHost.parentNode) {
+      popoverHost.parentNode.removeChild(popoverHost);
+    }
+    activeHitlTaskId = payload.taskId;
+    const coord = payload.cursorCoord || { x: window.innerWidth / 2, y: window.innerHeight / 2 };
+    showCursor(coord.x, coord.y, 'move', payload.targetLabel);
+
+    popoverHost = document.createElement('div');
+    popoverHost.style.position = 'fixed';
+    popoverHost.style.inset = '0';
+    popoverHost.style.pointerEvents = 'none';
+    popoverHost.style.zIndex = '2147483647';
+    const shadow = popoverHost.attachShadow({ mode: 'open' });
+
+    const card = document.createElement('div');
+    card.style.position = 'fixed';
+    card.style.pointerEvents = 'auto';
+    card.style.width = '300px';
+    card.style.left = `${Math.max(12, Math.min(coord.x + 16, window.innerWidth - 316))}px`;
+    card.style.top = `${Math.max(12, Math.min(coord.y + 16, window.innerHeight - 220))}px`;
+    card.style.background = '#18181b';
+    card.style.color = '#f4f4f5';
+    card.style.border = '1px solid rgba(255,255,255,0.18)';
+    card.style.borderRadius = '12px';
+    card.style.padding = '12px';
+    card.style.boxShadow = '0 12px 32px rgba(0,0,0,0.45)';
+    card.style.fontSize = '12px';
+
+    const title = document.createElement('div');
+    title.style.fontWeight = '600';
+    title.style.marginBottom = '6px';
+    const actionLabel =
+      payload.toolName === 'type_text'
+        ? '입력'
+        : payload.toolName === 'select_option'
+          ? '선택'
+          : '클릭';
+    title.textContent = `AI가 이 요소를 ${actionLabel}하려고 합니다`;
+    card.appendChild(title);
+
+    const targetInfo = document.createElement('div');
+    targetInfo.style.color = '#a1a1aa';
+    targetInfo.style.marginBottom = '8px';
+    targetInfo.textContent = `${payload.targetTag || 'element'}: ${payload.targetLabel || ''}`;
+    card.appendChild(targetInfo);
+
+    if (payload.forcedBySecurity && payload.securityReason) {
+      const warn = document.createElement('div');
+      warn.style.color = '#fca5a5';
+      warn.style.marginBottom = '8px';
+      warn.textContent = payload.securityReason;
+      card.appendChild(warn);
+    }
+
+    let textInput = null;
+    if (payload.inputValue !== undefined && payload.inputValue !== null) {
+      textInput = document.createElement('input');
+      textInput.type = 'text';
+      textInput.value = String(payload.inputValue);
+      textInput.style.width = '100%';
+      textInput.style.boxSizing = 'border-box';
+      textInput.style.marginBottom = '8px';
+      textInput.style.padding = '6px 8px';
+      textInput.style.borderRadius = '6px';
+      textInput.style.border = '1px solid rgba(255,255,255,0.2)';
+      textInput.style.background = '#27272a';
+      textInput.style.color = '#ffffff';
+      card.appendChild(textInput);
+    }
+
+    const rejectInput = document.createElement('input');
+    rejectInput.type = 'text';
+    rejectInput.placeholder = '거절 사유 또는 대안 (선택)';
+    rejectInput.style.width = '100%';
+    rejectInput.style.boxSizing = 'border-box';
+    rejectInput.style.marginBottom = '10px';
+    rejectInput.style.padding = '6px 8px';
+    rejectInput.style.borderRadius = '6px';
+    rejectInput.style.border = '1px solid rgba(255,255,255,0.14)';
+    rejectInput.style.background = '#27272a';
+    rejectInput.style.color = '#ffffff';
+    card.appendChild(rejectInput);
+
+    const row = document.createElement('div');
+    row.style.display = 'flex';
+    row.style.gap = '6px';
+
+    const sendResolve = (decision) => {
+      const params = new URLSearchParams({
+        token: CTX_TOKEN,
+        taskId: payload.taskId,
+        actionId: payload.actionId,
+        decision,
+      });
+      if (textInput) params.set('modifiedText', textInput.value);
+      if (rejectInput.value.trim()) params.set('rejectReason', rejectInput.value.trim());
+      if (popoverHost && popoverHost.parentNode) {
+        popoverHost.parentNode.removeChild(popoverHost);
+      }
+      popoverHost = null;
+      activeHitlTaskId = null;
+      window.location.href = `glance-cmd://hitl-resolve?${params.toString()}`;
+    };
+
+    const approveBtn = document.createElement('button');
+    approveBtn.type = 'button';
+    approveBtn.textContent = '승인';
+    approveBtn.style.flex = '1';
+    approveBtn.style.padding = '6px';
+    approveBtn.style.borderRadius = '6px';
+    approveBtn.style.border = 'none';
+    approveBtn.style.background = '#2563eb';
+    approveBtn.style.color = '#ffffff';
+    approveBtn.style.cursor = 'pointer';
+    approveBtn.addEventListener('click', () => sendResolve('approve'));
+
+    const rejectBtn = document.createElement('button');
+    rejectBtn.type = 'button';
+    rejectBtn.textContent = '거절';
+    rejectBtn.style.flex = '1';
+    rejectBtn.style.padding = '6px';
+    rejectBtn.style.borderRadius = '6px';
+    rejectBtn.style.border = '1px solid rgba(255,255,255,0.2)';
+    rejectBtn.style.background = '#27272a';
+    rejectBtn.style.color = '#ffffff';
+    rejectBtn.style.cursor = 'pointer';
+    rejectBtn.addEventListener('click', () => sendResolve('reject'));
+
+    const abortBtn = document.createElement('button');
+    abortBtn.type = 'button';
+    abortBtn.textContent = '긴급 중단';
+    abortBtn.style.flex = '1';
+    abortBtn.style.padding = '6px';
+    abortBtn.style.borderRadius = '6px';
+    abortBtn.style.border = 'none';
+    abortBtn.style.background = '#dc2626';
+    abortBtn.style.color = '#ffffff';
+    abortBtn.style.cursor = 'pointer';
+    abortBtn.addEventListener('click', () => triggerAbort('abort_button'));
+
+    row.appendChild(approveBtn);
+    row.appendChild(rejectBtn);
+    row.appendChild(abortBtn);
+    card.appendChild(row);
+    shadow.appendChild(card);
+    document.documentElement.appendChild(popoverHost);
+  }
+
+  function triggerAbort(trigger) {
+    if (!activeHitlTaskId) return;
+    const tid = activeHitlTaskId;
+    clearOverlays();
+    const params = new URLSearchParams({
+      token: CTX_TOKEN,
+      taskId: tid,
+      trigger,
+    });
+    window.location.href = `glance-cmd://hitl-aborted?${params.toString()}`;
+  }
+
+  function isInsidePopover(event) {
+    return popoverHost && event.composedPath().includes(popoverHost);
+  }
+
+  window.addEventListener(
+    'mousedown',
+    (e) => {
+      if (!e.isTrusted || !activeHitlTaskId) return;
+      if (!isInsidePopover(e)) {
+        triggerAbort('webview_input');
+      }
+    },
+    true,
+  );
+
+  window.addEventListener(
+    'wheel',
+    (e) => {
+      if (!e.isTrusted || !activeHitlTaskId) return;
+      if (!isInsidePopover(e)) {
+        triggerAbort('webview_input');
+      }
+    },
+    { capture: true, passive: true },
+  );
+
+  window.addEventListener(
+    'keydown',
+    (e) => {
+      if (!e.isTrusted || !activeHitlTaskId) return;
+      if (e.key === 'Escape') {
+        triggerAbort('esc');
+      }
+    },
+    true,
+  );
+
+  function findTargetElement(aiId) {
+    if (!aiId) return null;
+    const escaped = String(aiId).replace(/"/g, '\\"');
+    return document.querySelector(`[data-ai-id="${escaped}"]`);
+  }
+
+  function ensureInViewport(el) {
+    const rect = el.getBoundingClientRect();
+    if (
+      rect.top < 0 ||
+      rect.left < 0 ||
+      rect.bottom > window.innerHeight ||
+      rect.right > window.innerWidth
+    ) {
+      el.scrollIntoView({ block: 'center', inline: 'center' });
+    }
+    const r = el.getBoundingClientRect();
+    return {
+      x: Math.round(r.left + r.width / 2),
+      y: Math.round(r.top + r.height / 2),
+    };
+  }
+
+  function isSensitiveDomField(el) {
+    const type = (el.getAttribute('type') || '').toLowerCase();
+    const name = (el.getAttribute('name') || '').toLowerCase();
+    const ac = (el.getAttribute('autocomplete') || '').toLowerCase();
+    return (
+      type === 'password' ||
+      ac.includes('cc-') ||
+      ac.includes('current-password') ||
+      name.includes('card') ||
+      name.includes('cvv') ||
+      name.includes('ssn') ||
+      name.includes('password')
+    );
+  }
+
+  async function executeDomAction(requestId, action) {
+    const activeBefore = document.activeElement;
+    window.__GLANCE_LAST_DIFF_BASELINE__ = {
+      url: window.location.href || '',
+      bodyText: (document.body?.innerText || '').slice(0, 12000),
+      activeId: activeBefore
+        ? activeBefore.getAttribute('data-ai-id') ||
+          activeBefore.id ||
+          activeBefore.tagName.toLowerCase()
+        : '',
+    };
+    let result = { ok: false, error: '요청된 동작을 수행할 수 없습니다.' };
+    try {
+      const tool = action.toolName;
+      if (tool === 'click_element') {
+        let target = findTargetElement(action.aiId);
+        let coord = { x: action.x || 0, y: action.y || 0 };
+        if (target) {
+          coord = ensureInViewport(target);
+        } else if (action.x != null && action.y != null) {
+          target = document.elementFromPoint(action.x, action.y);
+        }
+        if (target) {
+          showCursor(coord.x, coord.y, 'click', action.aiId || '');
+          target.click();
+          result = { ok: true, x: coord.x, y: coord.y };
+        } else {
+          result = { ok: false, error: '대상 요소를 찾을 수 없습니다.' };
+        }
+      } else if (tool === 'type_text') {
+        const target = findTargetElement(action.aiId);
+        if (!target) {
+          result = { ok: false, error: '입력 대상을 찾을 수 없습니다.' };
+        } else if (isSensitiveDomField(target)) {
+          result = { ok: false, error: '민감 입력 필드는 자동 입력이 제한됩니다.' };
+        } else {
+          const coord = ensureInViewport(target);
+          showCursor(coord.x, coord.y, 'type', action.aiId || '');
+          target.focus();
+          const replace = action.replace !== false;
+          const nextVal = replace
+            ? String(action.text || '')
+            : `${target.value || ''}${String(action.text || '')}`;
+          target.value = nextVal;
+          target.dispatchEvent(new Event('input', { bubbles: true }));
+          target.dispatchEvent(new Event('change', { bubbles: true }));
+          result = { ok: true, inputLength: nextVal.length, x: coord.x, y: coord.y };
+        }
+      } else if (tool === 'press_key') {
+        const target = findTargetElement(action.aiId) || document.activeElement || document.body;
+        const key = String(action.key || 'Enter');
+        target.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));
+        target.dispatchEvent(new KeyboardEvent('keyup', { key, bubbles: true }));
+        result = { ok: true };
+      } else if (tool === 'select_option') {
+        const target = findTargetElement(action.aiId);
+        if (!target || target.tagName.toLowerCase() !== 'select') {
+          result = { ok: false, error: '선택 목록 요소를 찾을 수 없습니다.' };
+        } else {
+          const coord = ensureInViewport(target);
+          showCursor(coord.x, coord.y, 'click', action.aiId || '');
+          const desired = String(action.value || '');
+          const opt = Array.from(target.options).find(
+            (o) => o.value === desired || (o.textContent || '').trim() === desired,
+          );
+          if (!opt) {
+            result = { ok: false, error: '일치하는 선택 항목이 없습니다.' };
+          } else {
+            target.value = opt.value;
+            target.dispatchEvent(new Event('change', { bubbles: true }));
+            result = { ok: true, x: coord.x, y: coord.y };
+          }
+        }
+      } else if (tool === 'scroll') {
+        const dy = Number(action.deltaY ?? 480);
+        const dx = Number(action.deltaX ?? 0);
+        window.scrollBy({ left: dx, top: dy, behavior: 'smooth' });
+        result = { ok: true };
+      } else if (tool === 'wait_for') {
+        const timeoutMs = Math.min(Number(action.timeoutMs || 5000), 20000);
+        const start = Date.now();
+        const text = action.text ? String(action.text) : '';
+        const aiId = action.aiId ? String(action.aiId) : '';
+        const wantDisappear = Boolean(action.disappear);
+        let matched = false;
+        while (Date.now() - start <= timeoutMs) {
+          const hasText = text ? (document.body?.innerText || '').includes(text) : false;
+          const hasEl = aiId ? Boolean(findTargetElement(aiId)) : false;
+          const present = Boolean((text && hasText) || (aiId && hasEl));
+          if (wantDisappear ? !present : present) {
+            matched = true;
+            break;
+          }
+          await new Promise((r) => setTimeout(r, 150));
+        }
+        result = matched
+          ? { ok: true }
+          : { ok: false, error: '지정한 화면 상태가 시간 내에 충족되지 않았습니다.' };
+      }
+    } catch (_) {
+      result = { ok: false, error: '화면 동작 실행 중 오류가 발생했습니다.' };
+    }
+
+    const params = new URLSearchParams({
+      token: CTX_TOKEN,
+      requestId: String(requestId || ''),
+      payload: JSON.stringify(result),
+    });
+    window.location.href = `glance-cmd://dom-action-result?${params.toString()}`;
+  }
+
+  function evaluateDomDiff(requestId, prevJson) {
+    let prev = window.__GLANCE_LAST_DIFF_BASELINE__ || { url: '', bodyText: '', activeId: '' };
+    try {
+      const parsed = JSON.parse(prevJson || '{}');
+      if (parsed.url) prev.url = parsed.url;
+      if (parsed.activeId) prev.activeId = parsed.activeId;
+      if (parsed.bodyText && !prev.bodyText) prev.bodyText = parsed.bodyText;
+    } catch (_) {}
+    const currentUrl = window.location.href || '';
+    const urlChanged = Boolean(prev.url && prev.url !== currentUrl);
+    const active = document.activeElement;
+    const activeId = active
+      ? active.getAttribute('data-ai-id') || active.id || active.tagName.toLowerCase()
+      : '';
+    const focusChanged = Boolean(activeId && prev.activeId && activeId !== prev.activeId);
+    const newAlerts = Array.from(
+      document.querySelectorAll('[role="alert"],[role="dialog"],[aria-modal="true"],.alert,.error'),
+    )
+      .map((el) => (el.innerText || '').trim().slice(0, 120))
+      .filter((t) => t.length > 0 && !(prev.bodyText || '').includes(t))
+      .slice(0, 5);
+
+    const parts = [];
+    if (urlChanged) parts.push(`URL 변경(${currentUrl})`);
+    if (newAlerts.length > 0) parts.push(`알림/모달 출현(${newAlerts.join('; ')})`);
+    if (focusChanged) parts.push(`포커스 이동(${activeId})`);
+    const summary = parts.length > 0 ? parts.join(', ') : '화면 변화 없음';
+
+    const params = new URLSearchParams({
+      token: CTX_TOKEN,
+      requestId: String(requestId || ''),
+      payload: JSON.stringify({ urlChanged, newAlerts, focusChanged, summary }),
+    });
+    window.location.href = `glance-cmd://dom-diff-result?${params.toString()}`;
+  }
+
+  window.__GLANCE_AGENT_API__ = {
+    showCursor,
+    showHitlPopover,
+    clearOverlays,
+    executeDomAction,
+    evaluateDomDiff,
+  };
+})();

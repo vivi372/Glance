@@ -240,6 +240,10 @@ impl Default for BrowserRuntimeState {
     }
 }
 
+pub type HitlResolveCallback =
+    Arc<dyn Fn(&str, &str, &str, Option<String>, Option<String>) + Send + Sync>;
+pub type HitlAbortCallback = Arc<dyn Fn(&str, &str, &str) + Send + Sync>;
+
 pub struct BrowserService {
     repo: BrowserRepository,
     webview: Arc<dyn WebviewController>,
@@ -252,6 +256,8 @@ pub struct BrowserService {
     closed_tabs: Mutex<Vec<ClosedTabSnapshot>>,
     recent_queries: Mutex<Vec<String>>,
     download_cancellations: Mutex<HashMap<String, Arc<AtomicBool>>>,
+    hitl_resolve_cb: std::sync::RwLock<Option<HitlResolveCallback>>,
+    hitl_abort_cb: std::sync::RwLock<Option<HitlAbortCallback>>,
 }
 
 impl BrowserService {
@@ -290,7 +296,105 @@ impl BrowserService {
             closed_tabs: Mutex::new(Vec::new()),
             recent_queries: Mutex::new(Vec::new()),
             download_cancellations: Mutex::new(HashMap::new()),
+            hitl_resolve_cb: std::sync::RwLock::new(None),
+            hitl_abort_cb: std::sync::RwLock::new(None),
         }
+    }
+
+    pub fn set_hitl_hooks(
+        &self,
+        resolve_cb: HitlResolveCallback,
+        abort_cb: HitlAbortCallback,
+    ) {
+        if let Ok(mut g) = self.hitl_resolve_cb.write() {
+            *g = Some(resolve_cb);
+        }
+        if let Ok(mut g) = self.hitl_abort_cb.write() {
+            *g = Some(abort_cb);
+        }
+    }
+
+    /// AI 에이전트 `open_new_tab` 전용 새 탭 생성 및 활성화입니다.
+    pub async fn open_new_tab_from_url(&self, input: &str) -> AppResult<TabDto> {
+        let resolved = resolve_navigation_input(input, "google")?;
+        let created = self.repo.create_tab(&resolved, &resolved, true).await?;
+        self.activate_tab(&created.id).await
+    }
+
+    /// AI 에이전트 `switch_tab` 전용 전환: 2분할 반대편 패널이면 탭 교체 없이 포커스만 전환하고, 절전 탭은 재로드 후 활성화합니다.
+    pub async fn switch_tab_for_agent(&self, tab_id: &str) -> AppResult<TabDto> {
+        let split_target = {
+            let mut st = self
+                .state
+                .lock()
+                .map_err(|_| AppError::internal_toast("브라우저 상태를 확인할 수 없습니다."))?;
+            if st.split_enabled {
+                if st.active_tab_id.as_deref() == Some(tab_id) {
+                    st.focused_pane = FocusedPane::Left;
+                    Some(FocusedPane::Left)
+                } else if st.split_tab_id.as_deref() == Some(tab_id) {
+                    st.focused_pane = FocusedPane::Right;
+                    Some(FocusedPane::Right)
+                } else {
+                    None
+                }
+            } else {
+                None
+            }
+        };
+
+        if let Some(pane) = split_target {
+            let mut tab = self
+                .repo
+                .list_tabs()
+                .await?
+                .into_iter()
+                .find(|t| t.id == tab_id)
+                .ok_or_else(|| AppError::browser_validation_failed("대상 탭을 찾을 수 없습니다."))?;
+            if tab.is_sleeping {
+                let bounds = {
+                    let st = self
+                        .state
+                        .lock()
+                        .map_err(|_| AppError::internal_toast("브라우저 상태를 확인할 수 없습니다."))?;
+                    let ratio = st.split_ratio;
+                    let vp = st.viewport_bounds;
+                    if pane == FocusedPane::Left {
+                        ViewportBounds {
+                            x: vp.x,
+                            y: vp.y,
+                            width: (vp.width * ratio).max(120.0),
+                            height: vp.height,
+                        }
+                    } else {
+                        let lw = (vp.width * ratio).max(120.0);
+                        ViewportBounds {
+                            x: vp.x + lw,
+                            y: vp.y,
+                            width: (vp.width - lw).max(120.0),
+                            height: vp.height,
+                        }
+                    }
+                };
+                self.webview
+                    .ensure_tab_webview(&tab.id, &tab.url, bounds, true)
+                    .await?;
+                self.repo.set_tab_sleeping(&tab.id, false).await?;
+                tab.is_sleeping = false;
+            }
+            self.emitter.emit_tab_state_changed(TabStateChangedEvent {
+                tab_id: tab.id.clone(),
+                is_active: true,
+                is_sleeping: tab.is_sleeping,
+                is_pinned: tab.is_pinned,
+                is_muted: tab.is_muted,
+                is_audible: false,
+                focused_pane: Some(pane),
+            });
+            return Ok(tab);
+        }
+
+        self.activate_tab(tab_id).await
     }
 
     pub fn update_adblock_config(&self, enabled: bool, exceptions: Vec<String>) {
@@ -1603,6 +1707,29 @@ impl WebviewRuntimeHooks for BrowserService {
             height,
         });
     }
+
+    fn on_hitl_resolved(
+        &self,
+        task_id: &str,
+        action_id: &str,
+        decision: &str,
+        modified_text: Option<String>,
+        reject_reason: Option<String>,
+    ) {
+        if let Ok(guard) = self.hitl_resolve_cb.read() {
+            if let Some(cb) = guard.as_ref() {
+                cb(task_id, action_id, decision, modified_text, reject_reason);
+            }
+        }
+    }
+
+    fn on_hitl_aborted_by_user(&self, tab_id: &str, task_id: &str, trigger: &str) {
+        if let Ok(guard) = self.hitl_abort_cb.read() {
+            if let Some(cb) = guard.as_ref() {
+                cb(tab_id, task_id, trigger);
+            }
+        }
+    }
 }
 
 /// 입력 문자열을 `glance://*`, 유효한 `http(s)` URL, 또는 기본 검색엔진 검색 URL로 판별합니다.
@@ -2477,5 +2604,45 @@ mod tests {
             .is_ok_and(|p| p.items.is_empty()));
 
         let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[tokio::test]
+    async fn 에이전트_switch_tab_2분할_포커스전환_및_절전탭_재로드를_검증한다() {
+        let Ok(pool) = crate::shared::db::init_in_memory_pool().await else {
+            panic!("인메모리 DB 생성 실패");
+        };
+        let repo = BrowserRepository::new(pool.clone());
+        let webview = Arc::new(MockWebviewController::default());
+        let emitter = Arc::new(MockBrowserEventEmitter::default());
+        let service = BrowserService::new(
+            BrowserRepository::new(pool),
+            Arc::clone(&webview) as Arc<dyn super::WebviewController>,
+            Arc::clone(&emitter) as Arc<dyn super::BrowserEventEmitter>,
+        );
+
+        let Ok(left_tab) = repo.create_tab("https://left.example.com", "왼쪽", true).await else {
+            panic!("왼쪽 탭 생성 실패");
+        };
+        let Ok(right_tab) = repo.create_tab("https://right.example.com", "오른쪽", false).await else {
+            panic!("오른쪽 탭 생성 실패");
+        };
+        assert!(repo.set_tab_sleeping(&right_tab.id, true).await.is_ok());
+        assert!(service.activate_tab(&left_tab.id).await.is_ok());
+        assert!(service
+            .set_split_view(true, Some(right_tab.id.clone()), Some(FocusedPane::Left), None)
+            .await
+            .is_ok());
+
+        let Ok(switched) = service.switch_tab_for_agent(&right_tab.id).await else {
+            panic!("switch_tab_for_agent 실패");
+        };
+        assert!(!switched.is_sleeping);
+        assert!(emitter
+            .tab_states
+            .lock()
+            .map(|v| v.last().is_some_and(|e| {
+                e.tab_id == right_tab.id && e.focused_pane == Some(FocusedPane::Right)
+            }))
+            .unwrap_or(false));
     }
 }

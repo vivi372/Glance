@@ -425,6 +425,7 @@ pub struct MockLlmClient {
     should_succeed: bool,
     latency_ms: u64,
     pub stream_chunks: Mutex<Vec<String>>,
+    pub queued_responses: Mutex<Vec<Vec<String>>>,
     pub fail_sequence: Mutex<Vec<AppError>>,
     pub recorded_inputs: Mutex<Vec<StreamChatInput>>,
     pub delay_per_chunk_ms: u64,
@@ -436,6 +437,7 @@ impl MockLlmClient {
             should_succeed,
             latency_ms,
             stream_chunks: Mutex::new(vec!["안녕".to_string(), "하세요.".to_string()]),
+            queued_responses: Mutex::new(Vec::new()),
             fail_sequence: Mutex::new(Vec::new()),
             recorded_inputs: Mutex::new(Vec::new()),
             delay_per_chunk_ms: 0,
@@ -445,6 +447,12 @@ impl MockLlmClient {
     pub fn set_stream_chunks(&self, chunks: Vec<String>) {
         if let Ok(mut guard) = self.stream_chunks.lock() {
             *guard = chunks;
+        }
+    }
+
+    pub fn push_next_response(&self, chunks: Vec<String>) {
+        if let Ok(mut guard) = self.queued_responses.lock() {
+            guard.push(chunks);
         }
     }
 
@@ -491,11 +499,17 @@ impl LlmClient for MockLlmClient {
             }
         }
 
-        let chunks = self
-            .stream_chunks
+        let queued = self
+            .queued_responses
             .lock()
-            .map(|c| c.clone())
-            .unwrap_or_default();
+            .ok()
+            .and_then(|mut q| if q.is_empty() { None } else { Some(q.remove(0)) });
+        let chunks = queued.unwrap_or_else(|| {
+            self.stream_chunks
+                .lock()
+                .map(|c| c.clone())
+                .unwrap_or_default()
+        });
 
         for chunk in chunks {
             if *cancel_rx.borrow() {
