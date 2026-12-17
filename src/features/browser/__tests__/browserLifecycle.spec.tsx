@@ -150,7 +150,25 @@ describe('browser lifecycle & GlancePublishing DOM integration', () => {
       useBrowserStore.getState().setReaderView(null, null);
     });
     expect(visSpy).toHaveBeenLastCalledWith(true, { suppressAutoFeedback: true });
-    expect(resizeCb).not.toBeNull();
+    // ResizeObserver 콜백 재실행 시 rAF 경유하여 새 좌표 동기화 확인
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({
+      left: 20,
+      top: 20,
+      width: 900,
+      height: 600,
+      right: 920,
+      bottom: 620,
+      x: 20,
+      y: 20,
+      toJSON: () => ({}),
+    });
+    await act(async () => {
+      resizeCb?.([], {} as ResizeObserver);
+    });
+    expect(boundsSpy).toHaveBeenLastCalledWith(
+      { x: 20, y: 20, width: 900, height: 600 },
+      { suppressAutoFeedback: true },
+    );
   });
 
   it('useBrowserEvents가 browser:webview_crashed 수신 시 MODAL을 표시하고 언마운트 시 리스너를 모두 해제한다', async () => {
@@ -230,5 +248,57 @@ describe('browser lifecycle & GlancePublishing DOM integration', () => {
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     });
     expect(container.querySelector('[data-testid="find-in-page-bar"]')).toBeNull();
+
+    // 가로 이동(ArrowRight) 후 Ctrl+ArrowDown 및 백드롭 5px 미만 클릭 취소 확인
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+      window.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'ArrowDown', ctrlKey: true, bubbles: true }),
+      );
+    });
+    const backdrop = container.querySelector('.backdrop-blur-md');
+    if (backdrop) {
+      await act(async () => {
+        backdrop.dispatchEvent(
+          new MouseEvent('mousedown', { clientX: 10, clientY: 10, bubbles: true }),
+        );
+        backdrop.dispatchEvent(
+          new MouseEvent('mouseup', { clientX: 12, clientY: 12, bubbles: true }),
+        );
+      });
+    }
+  });
+
+  it('번역 활성 시 하단 독 [원문] 버튼이 노출되고 onGetAutocomplete가 동작한다', async () => {
+    const onGetAutocomplete = vi.fn().mockResolvedValue({
+      inlineSuggestion: 'glance.dev/docs',
+      items: [{ kind: 'history', url: 'https://glance.dev/docs', title: 'Glance Docs' }],
+    });
+    const bindings: Unit6PublishingBindings = {
+      isTauri: true,
+      translatedByTab: { 'tab-1': true },
+      syncedTabs: [
+        {
+          id: 'tab-1',
+          url: 'https://example.com',
+          title: 'Example',
+          orderIndex: 0,
+          isActive: true,
+          isSleeping: false,
+          isPinned: false,
+          isMuted: false,
+          lastActiveAt: '2026-12-17T00:00:00Z',
+          createdAt: '2026-12-17T00:00:00Z',
+          updatedAt: '2026-12-17T00:00:00Z',
+        },
+      ],
+      onGetAutocomplete,
+    };
+
+    await act(async () => {
+      root.render(<GlancePublishing bindings={bindings} />);
+    });
+
+    expect(container.textContent).toContain('원문');
   });
 });

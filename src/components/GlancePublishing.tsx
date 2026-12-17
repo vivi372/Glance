@@ -1136,9 +1136,13 @@ const TabSwitcherOverlay = ({
 // 4. 리더 모드 (Option 3-B: 산세리프/명조 + 기본/세피아 토글)
 // ============================================================================
 
-const ReaderViewOverlay = ({ tab, onExit }) => {
+const ReaderViewOverlay = ({ tab, remoteContent, onExit }) => {
   const [serif, setSerif] = useState(false);
   const [sepia, setSepia] = useState(false);
+  const displayTitle = remoteContent?.title || tab.title;
+  const displaySite = remoteContent?.siteName || tab.domain;
+  const displayByline =
+    remoteContent?.byline || '작성자 김민수 · 2026년 12월 16일 · 읽기 시간 4분';
 
   return (
     <div
@@ -1182,15 +1186,22 @@ const ReaderViewOverlay = ({ tab, onExit }) => {
       <article className="max-w-[680px] mx-auto px-8 pt-8 pb-28 space-y-6">
         <header className="space-y-3 pb-6 border-b border-[var(--ring-subtle)]">
           <div className="text-[11.5px] font-medium text-[var(--text-muted)] tracking-[0.02em]">
-            {tab.domain} · Reader View
+            {displaySite} · Reader View
           </div>
-          <h1 className="text-[28px] font-semibold tracking-[-0.025em] leading-[1.3]">{tab.title}</h1>
+          <h1 className="text-[28px] font-semibold tracking-[-0.025em] leading-[1.3]">{displayTitle}</h1>
           <div className="text-[12.5px] text-[var(--text-muted)]">
-            작성자 김민수 · 2026년 12월 16일 · 읽기 시간 4분
+            {displayByline}
           </div>
         </header>
 
-        <div className="space-y-5 text-[15.5px] leading-[1.85] text-[var(--text-primary)]/90">
+        {remoteContent?.contentHtml ? (
+          <div
+            data-testid="reader-remote-content"
+            className="space-y-5 text-[15.5px] leading-[1.85] text-[var(--text-primary)]/90"
+            dangerouslySetInnerHTML={{ __html: remoteContent.contentHtml }}
+          />
+        ) : (
+          <div className="space-y-5 text-[15.5px] leading-[1.85] text-[var(--text-primary)]/90">
           <p>
             데스크톱 브라우저는 오랫동안 상단 2단 크롬과 고정형 사이드바라는 틀에 머물러 있었습니다.
             Glance는 웹 화면을 창 끝까지 확장하고, AI 역시 고정 패널이 아닌 투명 플로팅 오버레이로 전환해
@@ -1203,7 +1214,8 @@ const ReaderViewOverlay = ({ tab, onExit }) => {
           <blockquote className="pl-4 border-l-2 border-[var(--text-muted)]/40 text-[var(--text-muted)] italic">
             좋은 도구는 사용자가 도구의 존재를 의식하지 않을 때 가장 완성도가 높다.
           </blockquote>
-        </div>
+          </div>
+        )}
       </article>
     </div>
   );
@@ -1322,13 +1334,16 @@ const SettingsInternalPage = ({
       customCss: `/* 사용자 지정 CSS */\n`,
       customJs: `// 사용자 지정 JS\n`,
     };
+    onUpsertBoost?.(newBoost);
     setBoosts((prev) => [newBoost, ...prev]);
     setSelectedBoostId(id);
   };
 
   const updateSelectedBoost = (patch) => {
     if (!selectedBoost) return;
-    setBoosts((prev) => prev.map((b) => (b.id === selectedBoost.id ? { ...b, ...patch } : b)));
+    const updated = { ...selectedBoost, ...patch };
+    onUpsertBoost?.(updated);
+    setBoosts((prev) => prev.map((b) => (b.id === selectedBoost.id ? updated : b)));
   };
 
   return (
@@ -1940,11 +1955,12 @@ export default function App({ bindings }: { bindings?: Unit6PublishingBindings }
   const [dockRevealed, setDockRevealed] = useState(true);
   const dockHideTimerRef = useRef(null);
 
-  // --- 다운로드 & 찾기 & 자동완성 ---
+  // --- 다운로드 & 찾기 & 자동완성 & 썸네일 ---
   const [downloads, setDownloads] = useState(INITIAL_DOWNLOADS);
   const [findBarOpen, setFindBarOpen] = useState(false);
   const [findQuery, setFindQuery] = useState('');
   const [remoteAutocomplete, setRemoteAutocomplete] = useState(null);
+  const [tabThumbnails, setTabThumbnails] = useState({});
 
   // --- 우클릭 메뉴, 영역 캡처, 텍스트 선택 ---
   const [contextMenu, setContextMenu] = useState(null);
@@ -2139,8 +2155,23 @@ export default function App({ bindings }: { bindings?: Unit6PublishingBindings }
   }, [bindings?.isTauri, bindings?.readerContent, activeTabId, readerTabId]);
 
   useEffect(() => {
+    if (!bindings?.isTauri || !bindings?.syncedProviders) return;
+    const activeProv = bindings.syncedProviders.find((p) => p.isActive) ?? bindings.syncedProviders[0];
+    if (activeProv) {
+      setPrimaryProvider(activeProv.model);
+      setApiConfigured(activeProv.hasApiKey);
+    }
+  }, [bindings?.isTauri, bindings?.syncedProviders]);
+
+  useEffect(() => {
     if (!bindings?.isTauri || !tabSwitcherOpen) return;
-    void bindings?.onGetTabThumbnails?.();
+    let cancelled = false;
+    void Promise.resolve(bindings?.onGetTabThumbnails?.()).then((thumbs) => {
+      if (!cancelled && thumbs) setTabThumbnails(thumbs);
+    });
+    return () => {
+      cancelled = true;
+    };
   }, [bindings, tabSwitcherOpen]);
 
   useEffect(() => {
@@ -3705,8 +3736,13 @@ export default function App({ bindings }: { bindings?: Unit6PublishingBindings }
         handleToggleTranslate(activeTabId);
         setAiStage('closed');
       } else if (id === 'reader') {
-        if (!readerTabId) void bindings?.onOpenReader?.(activeTabId);
-        setReaderTabId((prev) => (prev ? null : activeTabId));
+        if (readerTabId) {
+          void bindings?.onCloseReader?.();
+          setReaderTabId(null);
+        } else {
+          void bindings?.onOpenReader?.(activeTabId);
+          setReaderTabId(activeTabId);
+        }
         setAiStage('closed');
       } else if (id === 'split') {
         handleToggleSplitMode();
@@ -3925,7 +3961,7 @@ export default function App({ bindings }: { bindings?: Unit6PublishingBindings }
         onMouseDown={() => {
           setFocusedPane(pane);
           if (splitTabId) {
-            void bindings?.onToggleSplitView?.(true, splitTabId, splitRatio / 100);
+            void bindings?.onToggleSplitView?.(true, splitTabId, splitRatio / 100, pane);
           }
           if (aiStage === 'result') setResultFocused(false);
         }}
@@ -4031,14 +4067,8 @@ export default function App({ bindings }: { bindings?: Unit6PublishingBindings }
 
         {isReaderOpenHere ? (
           <ReaderViewOverlay
-            tab={
-              bindings?.readerContent
-                ? {
-                    ...tab,
-                    title: bindings.readerContent.title || tab.title,
-                  }
-                : tab
-            }
+            tab={tab}
+            remoteContent={bindings?.readerContent}
             onExit={() => {
               void bindings?.onCloseReader?.();
               setReaderTabId(null);
@@ -4583,7 +4613,13 @@ export default function App({ bindings }: { bindings?: Unit6PublishingBindings }
               <button
                 onClick={() => {
                   setContextMenu(null);
-                  setReaderTabId((prev) => (prev === tab.id ? null : tab.id));
+                  if (readerTabId === tab.id) {
+                    void bindings?.onCloseReader?.();
+                    setReaderTabId(null);
+                  } else {
+                    void bindings?.onOpenReader?.(tab.id);
+                    setReaderTabId(tab.id);
+                  }
                 }}
                 className="w-full h-7 px-2.5 rounded-lg flex items-center gap-2.5 hover:bg-[var(--bg-subtle)]"
               >
@@ -4890,6 +4926,7 @@ export default function App({ bindings }: { bindings?: Unit6PublishingBindings }
             closedTabs={closedTabs}
             activeTabId={activeTabId}
             splitTabId={splitTabId}
+            thumbnails={tabThumbnails}
             openedViaCtrlTab={switcherViaCtrlTab}
             onSelectTab={(id) => {
               assignActivePaneTab(id);
@@ -6337,8 +6374,12 @@ export default function App({ bindings }: { bindings?: Unit6PublishingBindings }
           setMiniPreview(null);
         }}
         onPromoteToTab={(preview) => {
-          void bindings?.onPromotePreview?.();
-          handleNewTab(preview);
+          if (bindings?.isTauri) {
+            void bindings?.onPromotePreview?.();
+          } else {
+            void bindings?.onPromotePreview?.();
+            handleNewTab(preview);
+          }
           setMiniPreview(null);
           showToast('정식 탭으로 승격했습니다.');
         }}

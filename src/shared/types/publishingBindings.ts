@@ -4,7 +4,9 @@ import type {
   AutocompleteItemDto,
   BrowserFindResultPayload,
   DownloadDto,
+  FocusedPane,
   HistoryActionType,
+  ProviderConfigDto,
   ProviderType,
   ReaderContentDto,
   ResolvedTheme,
@@ -38,7 +40,12 @@ export interface Unit6PublishingBindings {
   onToggleMuteTab?: (tabId: string) => Promise<void> | void;
   onToggleTranslate?: (tabId: string) => Promise<void> | void;
   onHistoryAction?: (tabId: string, action: HistoryActionType) => Promise<void> | void;
-  onToggleSplitView?: (enabled: boolean, splitTabId?: string, splitRatio?: number) => Promise<void> | void;
+  onToggleSplitView?: (
+    enabled: boolean,
+    splitTabId?: string,
+    splitRatio?: number,
+    focusedPane?: FocusedPane,
+  ) => Promise<void> | void;
   onToggleAlwaysOnTop?: (pinned: boolean) => Promise<void> | void;
   onFindInPage?: (tabId: string, query: string, forward?: boolean) => Promise<void> | void;
   onSetZoom?: (tabId: string, zoomFactor: number) => Promise<void> | void;
@@ -104,6 +111,7 @@ export interface Unit6PublishingBindings {
   syncedTabs?: TabDto[];
   syncedGroups?: TabGroupDto[];
   syncedSplitState?: SplitStateDto;
+  syncedProviders?: ProviderConfigDto[];
   syncedDownloads?: DownloadDto[];
   syncedSettings?: AppSettingsDto;
 }

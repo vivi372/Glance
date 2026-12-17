@@ -17,6 +17,7 @@ import { useSettingsLifecycle } from './features/settings/containers/SettingsCon
 import { useGeneralSettings } from './features/settings/hooks/useGeneralSettings';
 import { usePrivacyBoostsSettings } from './features/settings/hooks/usePrivacyBoostsSettings';
 import { useProviderSettings } from './features/settings/hooks/useProviderSettings';
+import { useSettingsStore } from './features/settings/store/settingsStore';
 
 /**
  * Tauri 런타임에서만 IPC 액션을 실행하고 브라우저 프리뷰에서는 안전하게 무시한다.
@@ -48,6 +49,7 @@ export function App() {
   const audibleByTab = useBrowserStore((s) => s.audibleByTab);
   const zoomByTab = useBrowserStore((s) => s.zoomByTab);
   const findResult = useBrowserStore((s) => s.findResult);
+  const providers = useSettingsStore((s) => s.providers);
   const setInternalModalOpen = useBrowserStore((s) => s.setInternalModalOpen);
 
   useBrowserShellLifecycle({ viewportRef, activeUrl, isOverlayOpen });
@@ -98,8 +100,8 @@ export function App() {
       onToggleMuteTab: (tabId) => guardTauri(() => tabSwitcher.toggleMuteTab(tabId)),
       onToggleTranslate: (tabId) => guardTauri(() => dockNav.toggleTranslate(tabId)),
       onHistoryAction: (tabId, action) => guardTauri(() => dockNav.runHistoryAction(action, tabId)),
-      onToggleSplitView: (enabled, splitTabId, splitRatio) =>
-        guardTauri(() => dockNav.toggleSplitView(enabled, splitTabId, undefined, splitRatio)),
+      onToggleSplitView: (enabled, splitTabId, splitRatio, focusedPane) =>
+        guardTauri(() => dockNav.toggleSplitView(enabled, splitTabId, focusedPane, splitRatio)),
       onToggleAlwaysOnTop: (pinned) => guardTauri(() => dockNav.toggleAlwaysOnTop(pinned)),
       onFindInPage: (tabId, query, forward) =>
         guardTauri(() => browserApi.findInPage(tabId, query, forward)),
@@ -173,6 +175,7 @@ export function App() {
       syncedGroups: groups,
       syncedSplitState: splitState,
       syncedBoosts: boosts,
+      syncedProviders: providers,
       syncedDownloads: downloads.items,
       syncedSettings: generalSettings.settings,
     }),
@@ -188,6 +191,7 @@ export function App() {
       miniPreview,
       privacySettings,
       providerSettings,
+      providers,
       readerContent,
       splitState,
       tabSwitcher,
