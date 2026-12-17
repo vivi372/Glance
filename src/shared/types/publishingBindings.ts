@@ -6,7 +6,9 @@ import type {
   DownloadDto,
   HistoryActionType,
   ProviderType,
+  ReaderContentDto,
   ResolvedTheme,
+  SiteBoostDto,
   SplitStateDto,
   TabDto,
   TabGroupDto,
@@ -46,6 +48,9 @@ export interface Unit6PublishingBindings {
   onClosePreview?: () => Promise<void> | void;
   onPromotePreview?: () => Promise<void> | void;
   onOpenReader?: (tabId: string) => Promise<void> | void;
+  onCloseReader?: () => void;
+  onOpenExternal?: (url: string) => Promise<void> | void;
+  onGetTabThumbnails?: () => Promise<Record<string, string>> | void;
   onUpsertGroup?: (req: {
     id?: string;
     name: string;
@@ -63,6 +68,9 @@ export interface Unit6PublishingBindings {
   }) => Promise<void> | void;
   onDeleteBoost?: (id: string) => Promise<void> | void;
   findResult?: BrowserFindResultPayload | null;
+  readerContent?: ReaderContentDto | null;
+  miniPreview?: { previewId?: string; url: string } | null;
+  syncedBoosts?: SiteBoostDto[];
   onGetAutocomplete?: (
     query: string,
   ) => Promise<{ inlineSuggestion?: string; items: AutocompleteItemDto[] }> | void;

@@ -1290,6 +1290,9 @@ const SettingsInternalPage = ({
   boosts,
   setBoosts,
   onClearBrowsingData,
+  onTestConnection,
+  onUpsertBoost,
+  onDeleteBoost,
   onClosePage,
   showToast,
 }) => {
@@ -1491,6 +1494,14 @@ const SettingsInternalPage = ({
                   >
                     {apiConfigured ? '연결됨 (비우기)' : '미등록 (복구)'}
                   </button>
+                  {onTestConnection && (
+                    <button
+                      onClick={() => onTestConnection()}
+                      className="h-8 px-3 rounded-lg bg-[var(--bg-subtle)] text-[var(--text-primary)] text-[12px] font-medium hover:opacity-85"
+                    >
+                      연결 테스트
+                    </button>
+                  )}
                 </div>
 
                 <div className="flex items-center justify-between gap-4">
@@ -1653,13 +1664,21 @@ const SettingsInternalPage = ({
                         checked={b.isEnabled}
                         onClick={(e) => e.stopPropagation()}
                         onChange={(e) => {
+                          const nextEnabled = e.target.checked;
+                          onUpsertBoost?.({
+                            id: b.id,
+                            domainPattern: b.domainPattern,
+                            customCss: b.customCss,
+                            customJs: b.customJs,
+                            isEnabled: nextEnabled,
+                          });
                           setBoosts((prev) =>
                             prev.map((item) =>
-                              item.id === b.id ? { ...item, isEnabled: e.target.checked } : item
+                              item.id === b.id ? { ...item, isEnabled: nextEnabled } : item
                             )
                           );
                           showToast(
-                            `${b.domainPattern} Boost가 ${e.target.checked ? '활성화' : '비활성화'}되었습니다.`
+                            `${b.domainPattern} Boost가 ${nextEnabled ? '활성화' : '비활성화'}되었습니다.`
                           );
                         }}
                         className="w-4 h-4 accent-[var(--text-primary)] shrink-0"
@@ -1680,6 +1699,7 @@ const SettingsInternalPage = ({
                       />
                       <button
                         onClick={() => {
+                          onDeleteBoost?.(selectedBoost.id);
                           setBoosts((prev) => prev.filter((b) => b.id !== selectedBoost.id));
                           setSelectedBoostId(null);
                         }}
@@ -2083,6 +2103,47 @@ export default function App({ bindings }: { bindings?: Unit6PublishingBindings }
   }, [bindings?.isTauri, bindings?.syncedSplitState]);
 
   useEffect(() => {
+    if (!bindings?.isTauri || !bindings?.syncedBoosts) return;
+    setBoosts(
+      bindings.syncedBoosts.map((b) => ({
+        id: b.id,
+        name: b.domainPattern,
+        domainPattern: b.domainPattern,
+        customCss: b.customCss,
+        customJs: b.customJs,
+        isEnabled: b.isEnabled,
+      }))
+    );
+  }, [bindings?.isTauri, bindings?.syncedBoosts]);
+
+  useEffect(() => {
+    if (!bindings?.isTauri) return;
+    if (bindings.miniPreview) {
+      setMiniPreview({
+        title: bindings.miniPreview.url,
+        domain: bindings.miniPreview.url,
+        url: bindings.miniPreview.url,
+      });
+    } else {
+      setMiniPreview(null);
+    }
+  }, [bindings?.isTauri, bindings?.miniPreview]);
+
+  useEffect(() => {
+    if (!bindings?.isTauri) return;
+    if (!bindings.readerContent) {
+      setReaderTabId(null);
+    } else if (!readerTabId) {
+      setReaderTabId(activeTabId);
+    }
+  }, [bindings?.isTauri, bindings?.readerContent, activeTabId, readerTabId]);
+
+  useEffect(() => {
+    if (!bindings?.isTauri || !tabSwitcherOpen) return;
+    void bindings?.onGetTabThumbnails?.();
+  }, [bindings, tabSwitcherOpen]);
+
+  useEffect(() => {
     if (!bindings?.isTauri || !bindings?.syncedTabs || bindings.syncedTabs.length === 0) return;
     setTabs(
       bindings.syncedTabs.map((t) => ({
@@ -2176,10 +2237,15 @@ export default function App({ bindings }: { bindings?: Unit6PublishingBindings }
     dockHideTimerRef.current = setTimeout(() => setDockRevealed(false), 400);
   }, [dockAutoHide, dockExpanded, dockMoreOpen]);
 
-  // 2분할 경계선 리사이즈 (320px 최소 폭 가드 + mouseup 시 백엔드 동기화)
+  // 2분할 경계선 리사이즈 (320px 최소 폭 가드 + mouseup 시 백엔드 동기화, splitRatio ref 사용)
+  const splitRatioRef = useRef(splitRatio);
+  useEffect(() => {
+    splitRatioRef.current = splitRatio;
+  }, [splitRatio]);
+
   useEffect(() => {
     if (!isSplitResizing) return;
-    let latestRatio = splitRatio;
+    let latestRatio = splitRatioRef.current;
     const onMove = (e) => {
       if (!mainStageRef.current) return;
       const rect = mainStageRef.current.getBoundingClientRect();
@@ -2202,7 +2268,7 @@ export default function App({ bindings }: { bindings?: Unit6PublishingBindings }
       window.removeEventListener('mousemove', onMove);
       window.removeEventListener('mouseup', onUp);
     };
-  }, [isSplitResizing, splitTabId, splitRatio, bindings]);
+  }, [isSplitResizing, splitTabId, bindings]);
 
   // ============================================================================
   // 9. 인라인 칩 리치 에디터(contentEditable) 유틸리티
@@ -2634,12 +2700,16 @@ export default function App({ bindings }: { bindings?: Unit6PublishingBindings }
         if (miniPreview) {
           void bindings?.onClosePreview?.();
           setMiniPreview(null);
+        } else if (findBarOpen) {
+          setFindBarOpen(false);
         } else if (inlineApproval) handleAbortAi('AI 작업을 중단했습니다.');
         else if (mentionMenuOpen) setMentionMenuOpen(false);
         else if (aiStage === 'command' || aiStage === 'interview' || aiStage === 'plan') {
           setAiStage('closed');
-        } else if (readerTabId) setReaderTabId(null);
-        else if (capturePane) {
+        } else if (readerTabId) {
+          void bindings?.onCloseReader?.();
+          setReaderTabId(null);
+        } else if (capturePane) {
           setCapturePane(null);
           setCaptureRect(null);
         } else if (contextMenu) setContextMenu(null);
@@ -3854,6 +3924,9 @@ export default function App({ bindings }: { bindings?: Unit6PublishingBindings }
         style={paneStyle}
         onMouseDown={() => {
           setFocusedPane(pane);
+          if (splitTabId) {
+            void bindings?.onToggleSplitView?.(true, splitTabId, splitRatio / 100);
+          }
           if (aiStage === 'result') setResultFocused(false);
         }}
         onContextMenu={(e) => handlePaneContextMenu(e, pane, tab)}
@@ -3957,7 +4030,20 @@ export default function App({ bindings }: { bindings?: Unit6PublishingBindings }
         )}
 
         {isReaderOpenHere ? (
-          <ReaderViewOverlay tab={tab} onExit={() => setReaderTabId(null)} />
+          <ReaderViewOverlay
+            tab={
+              bindings?.readerContent
+                ? {
+                    ...tab,
+                    title: bindings.readerContent.title || tab.title,
+                  }
+                : tab
+            }
+            onExit={() => {
+              void bindings?.onCloseReader?.();
+              setReaderTabId(null);
+            }}
+          />
         ) : (
           <div className={`flex-1 overflow-y-auto select-text ${tabSwitcherOpen ? 'pointer-events-none' : ''}`}>
             {tab.type === 'settings' && (
@@ -4030,6 +4116,19 @@ export default function App({ bindings }: { bindings?: Unit6PublishingBindings }
                     .join(', ');
                   showToast(`${cleared} 데이터를 초기화했습니다.`);
                 }}
+                onTestConnection={() => {
+                  const providerType = primaryProvider.toLowerCase().includes('gemini')
+                    ? 'gemini'
+                    : primaryProvider.toLowerCase().includes('ollama')
+                      ? 'ollama'
+                      : 'openai_compat';
+                  void bindings?.onTestProviderConnection?.({
+                    providerType,
+                    model: primaryProvider,
+                  });
+                }}
+                onUpsertBoost={(boost) => void bindings?.onUpsertBoost?.(boost)}
+                onDeleteBoost={(id) => void bindings?.onDeleteBoost?.(id)}
                 onClosePage={() => handleCloseTab(tab.id)}
                 showToast={showToast}
               />
@@ -4180,10 +4279,12 @@ export default function App({ bindings }: { bindings?: Unit6PublishingBindings }
                       onClick={(e) => {
                         if (e.shiftKey) {
                           e.preventDefault();
+                          const previewUrl = 'https://docs.tauri.app/v2/webview-composition';
+                          void bindings?.onOpenPreview?.(previewUrl);
                           setMiniPreview({
                             title: 'Tauri v2 WebView2 컴포지션 아키텍처 문서',
                             domain: 'docs.tauri.app',
-                            url: 'https://docs.tauri.app/v2/webview-composition',
+                            url: previewUrl,
                           });
                         } else {
                           showToast('Shift + 클릭으로 미니 팝업 프리뷰를 열어보세요.');
@@ -4455,6 +4556,7 @@ export default function App({ bindings }: { bindings?: Unit6PublishingBindings }
             <button
               onClick={() => {
                 setContextMenu(null);
+                void bindings?.onOpenPreview?.(tab.url);
                 setMiniPreview({ title: tab.title, domain: tab.domain, url: tab.url });
               }}
               className="w-full h-7 px-2.5 rounded-lg flex items-center gap-2.5 hover:bg-[var(--bg-subtle)]"
@@ -4988,6 +5090,7 @@ export default function App({ bindings }: { bindings?: Unit6PublishingBindings }
               <button
                 onClick={() => {
                   setDockMoreOpen(false);
+                  if (activeTab.url) void bindings?.onOpenExternal?.(activeTab.url);
                   showToast(`외부 기본 브라우저로 ${activeTab.domain}을(를) 열었습니다.`);
                 }}
                 className="w-full h-8 px-2.5 rounded-lg flex items-center gap-2 hover:bg-[var(--bg-subtle)]"
@@ -4998,7 +5101,9 @@ export default function App({ bindings }: { bindings?: Unit6PublishingBindings }
               <button
                 onClick={() => {
                   setDockMoreOpen(false);
-                  setPinned((p) => !p);
+                  const nextPinned = !pinned;
+                  void bindings?.onToggleAlwaysOnTop?.(nextPinned);
+                  setPinned(nextPinned);
                 }}
                 className="w-full h-8 px-2.5 rounded-lg flex items-center justify-between hover:bg-[var(--bg-subtle)]"
               >
@@ -5037,7 +5142,7 @@ export default function App({ bindings }: { bindings?: Unit6PublishingBindings }
                 placeholder="페이지 내 찾기..."
                 className="w-40 bg-transparent text-xs outline-none placeholder:text-white/50"
               />
-              {bindings?.findResult && (
+              {bindings?.findResult && bindings.findResult.tabId === activeTabId && (
                 <span className="text-[11px] opacity-80">
                   {bindings.findResult.activeMatch}/{bindings.findResult.totalMatches}
                 </span>
@@ -6227,8 +6332,12 @@ export default function App({ bindings }: { bindings?: Unit6PublishingBindings }
       {/* 미니 팝업 프리뷰 (4-B) */}
       <MiniPopupPreviewOverlay
         preview={miniPreview}
-        onClose={() => setMiniPreview(null)}
+        onClose={() => {
+          void bindings?.onClosePreview?.();
+          setMiniPreview(null);
+        }}
         onPromoteToTab={(preview) => {
+          void bindings?.onPromotePreview?.();
           handleNewTab(preview);
           setMiniPreview(null);
           showToast('정식 탭으로 승격했습니다.');

@@ -5,7 +5,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as tauriClient from '../../../shared/api/tauriClient';
 import { useFeedbackStore } from '../../../shared/api/feedbackStore';
 import type { Unit6PublishingBindings } from '../../../shared/types/publishingBindings';
+import * as runtimeUtils from '../../../shared/utils/runtime';
 import GlancePublishing from '../../../components/GlancePublishing';
+import { browserApi } from '../api/browserApi';
 import { useBrowserEvents } from '../hooks/useBrowserEvents';
 import { useViewportSync } from '../hooks/useViewportSync';
 import { useBrowserStore } from '../store/browserStore';
@@ -85,6 +87,72 @@ describe('browser lifecycle & GlancePublishing DOM integration', () => {
     expect(resizeCb).not.toBeNull();
   });
 
+  it('Tauri 환경에서 ResizeObserver+rAF로 browser_set_viewport_bounds를 호출하고 겹침 가시성을 제어한다', async () => {
+    vi.spyOn(runtimeUtils, 'isTauriRuntime').mockReturnValue(true);
+    const boundsSpy = vi
+      .spyOn(browserApi, 'setViewportBounds')
+      .mockResolvedValue({ success: true });
+    const visSpy = vi
+      .spyOn(browserApi, 'setWebviewVisibility')
+      .mockResolvedValue({ success: true });
+
+    let resizeCb: ResizeObserverCallback | null = null;
+    class MockResizeObserver {
+      constructor(cb: ResizeObserverCallback) {
+        resizeCb = cb;
+      }
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    }
+    vi.stubGlobal('ResizeObserver', MockResizeObserver);
+    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => {
+      cb(0);
+      return 1;
+    });
+    vi.stubGlobal('cancelAnimationFrame', vi.fn());
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({
+      left: 16,
+      top: 16,
+      width: 1200,
+      height: 800,
+      right: 1216,
+      bottom: 816,
+      x: 16,
+      y: 16,
+      toJSON: () => ({}),
+    });
+
+    await act(async () => {
+      root.render(<ViewportHarness activeUrl="https://glance.dev" isOverlayOpen={false} />);
+    });
+    expect(boundsSpy).toHaveBeenCalledWith(
+      { x: 16, y: 16, width: 1200, height: 800 },
+      { suppressAutoFeedback: true },
+    );
+    expect(visSpy).toHaveBeenLastCalledWith(true, { suppressAutoFeedback: true });
+
+    // 리더 모드와 오버레이가 겹쳐 열리면 visible: false 유지
+    await act(async () => {
+      useBrowserStore.getState().setReaderView('tab-1', { title: 'R', contentHtml: '<p>x</p>' });
+      root.render(<ViewportHarness activeUrl="glance://settings" isOverlayOpen={true} />);
+    });
+    expect(visSpy).toHaveBeenLastCalledWith(false, { suppressAutoFeedback: true });
+
+    // 오버레이와 URL만 복원되고 readerContent가 남아있으면 여전히 false 유지
+    await act(async () => {
+      root.render(<ViewportHarness activeUrl="https://glance.dev" isOverlayOpen={false} />);
+    });
+    expect(visSpy).toHaveBeenLastCalledWith(false, { suppressAutoFeedback: true });
+
+    // 리더 모드까지 모두 닫히면 비로소 true 복원
+    await act(async () => {
+      useBrowserStore.getState().setReaderView(null, null);
+    });
+    expect(visSpy).toHaveBeenLastCalledWith(true, { suppressAutoFeedback: true });
+    expect(resizeCb).not.toBeNull();
+  });
+
   it('useBrowserEvents가 browser:webview_crashed 수신 시 MODAL을 표시하고 언마운트 시 리스너를 모두 해제한다', async () => {
     const handlers: Record<string, (payload: unknown) => void> = {};
     const unlistenFns = [vi.fn(), vi.fn(), vi.fn(), vi.fn(), vi.fn()];
@@ -151,10 +219,16 @@ describe('browser lifecycle & GlancePublishing DOM integration', () => {
     expect(findBar).not.toBeNull();
     expect(findBar?.textContent).toContain('2/5');
 
-    // Ctrl+Tab 으로 비주얼 탭 스위처 오픈 확인
+    // Ctrl+Tab 으로 비주얼 탭 스위처 오픈 후 Esc로 닫기
     await act(async () => {
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', ctrlKey: true, bubbles: true }));
     });
     expect(container.textContent).toContain('가로 이동');
+
+    // Esc로 findBar 먼저 닫힘 확인
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    });
+    expect(container.querySelector('[data-testid="find-in-page-bar"]')).toBeNull();
   });
 });

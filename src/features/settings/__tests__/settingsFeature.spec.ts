@@ -113,25 +113,4 @@ describe('settings feature', () => {
     ).rejects.toBeInstanceOf(IpcAppError);
     expect(useFeedbackStore.getState().modalError?.code).toBe('SETTINGS_MODAL_INVALID_API_KEY');
   });
-
-  it('테마가 system일 때만 OS 테마 변경이 resolvedTheme에 반영된다', () => {
-    useSettingsStore.getState().hydrateSettings(
-      { ...DEFAULT_APP_SETTINGS, theme: 'system' },
-      'light',
-      [],
-    );
-    if (useSettingsStore.getState().settings.theme === 'system') {
-      useSettingsStore.getState().setResolvedTheme('dark');
-    }
-    expect(useSettingsStore.getState().resolvedTheme).toBe('dark');
-
-    useSettingsStore.getState().applySettingsUpdate(
-      { ...DEFAULT_APP_SETTINGS, theme: 'light' },
-      'light',
-    );
-    if (useSettingsStore.getState().settings.theme === 'system') {
-      useSettingsStore.getState().setResolvedTheme('dark');
-    }
-    expect(useSettingsStore.getState().resolvedTheme).toBe('light');
-  });
 });

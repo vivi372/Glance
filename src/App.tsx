@@ -40,6 +40,9 @@ export function App() {
   const tabs = useBrowserStore((s) => s.tabs);
   const groups = useBrowserStore((s) => s.groups);
   const splitState = useBrowserStore((s) => s.splitState);
+  const boosts = useBrowserStore((s) => s.boosts);
+  const readerContent = useBrowserStore((s) => s.readerContent);
+  const miniPreview = useBrowserStore((s) => s.miniPreview);
   const errorByTab = useBrowserStore((s) => s.errorByTab);
   const translatedByTab = useBrowserStore((s) => s.translatedByTab);
   const audibleByTab = useBrowserStore((s) => s.audibleByTab);
@@ -108,13 +111,31 @@ export function App() {
           const res = await browserApi.openPreview(url);
           useBrowserStore.getState().setMiniPreview({ previewId: res.previewId, url: res.url });
         }),
-      onClosePreview: () => guardTauri(() => browserApi.closePreview()),
-      onPromotePreview: () => guardTauri(() => browserApi.promotePreview()),
+      onClosePreview: () => {
+        useBrowserStore.getState().setMiniPreview(null);
+        guardTauri(() => browserApi.closePreview());
+      },
+      onPromotePreview: () => {
+        useBrowserStore.getState().setMiniPreview(null);
+        guardTauri(async () => {
+          await browserApi.promotePreview();
+          await tabSwitcher.refreshTabs();
+        });
+      },
       onOpenReader: (tabId) =>
         guardTauri(async () => {
           const content = await browserApi.getReaderContent(tabId);
           useBrowserStore.getState().setReaderView(tabId, content);
         }),
+      onCloseReader: () => {
+        useBrowserStore.getState().setReaderView(null, null);
+      },
+      onOpenExternal: (url) => guardTauri(() => browserApi.openExternal(url)),
+      onGetTabThumbnails: async () => {
+        if (!isTauriRuntime()) return {};
+        const res = await browserApi.getTabThumbnails({ suppressAutoFeedback: true });
+        return res.thumbnails;
+      },
       onUpsertGroup: (req) => guardTauri(() => tabSwitcher.upsertGroup(req)),
       onDeleteGroup: (groupId) => guardTauri(() => tabSwitcher.deleteGroup(groupId)),
       onAssignTabGroup: (tabId, groupId) =>
@@ -146,22 +167,28 @@ export function App() {
       audibleByTab,
       zoomByTab,
       findResult,
+      readerContent,
+      miniPreview,
       syncedTabs: tabs,
       syncedGroups: groups,
       syncedSplitState: splitState,
+      syncedBoosts: boosts,
       syncedDownloads: downloads.items,
       syncedSettings: generalSettings.settings,
     }),
     [
       audibleByTab,
+      boosts,
       dockNav,
       downloads,
       errorByTab,
       findResult,
       generalSettings,
       groups,
+      miniPreview,
       privacySettings,
       providerSettings,
+      readerContent,
       splitState,
       tabSwitcher,
       tabs,

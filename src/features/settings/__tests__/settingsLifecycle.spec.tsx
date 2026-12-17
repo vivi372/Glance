@@ -65,4 +65,29 @@ describe('settings lifecycle integration', () => {
     });
     expect(unlisten).toHaveBeenCalledTimes(1);
   });
+
+  it('테마가 light로 고정된 경우 settings:system_theme_changed 이벤트를 무시한다', async () => {
+    let themeHandler: ((payload: { osTheme: 'light' | 'dark' }) => void) | null = null;
+    vi.spyOn(tauriClient, 'listenEvent').mockImplementation(async (name, handler) => {
+      if (name === 'settings:system_theme_changed') {
+        themeHandler = handler as (payload: { osTheme: 'light' | 'dark' }) => void;
+      }
+      return vi.fn<() => void>();
+    });
+
+    useSettingsStore
+      .getState()
+      .hydrateSettings({ ...DEFAULT_APP_SETTINGS, theme: 'light' }, 'light', []);
+
+    await act(async () => {
+      root.render(<SettingsHarness />);
+    });
+
+    await act(async () => {
+      themeHandler?.({ osTheme: 'dark' });
+    });
+
+    expect(useSettingsStore.getState().resolvedTheme).toBe('light');
+    expect(document.documentElement.classList.contains('dark')).toBe(false);
+  });
 });
