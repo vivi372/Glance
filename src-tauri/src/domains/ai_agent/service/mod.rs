@@ -625,6 +625,27 @@ impl AiAgentService {
         Ok(sent)
     }
 
+    /// 특정 탭의 WebView2 크래시 시 해당 탭에 연결된 활성 AI 작업과 오버레이를 즉시 중단한다.
+    pub async fn abort_tasks_for_tab(&self, tab_id: &str) -> Vec<String> {
+        let task_ids: Vec<String> = self
+            .controls
+            .active_tab_by_task
+            .lock()
+            .map(|guard| {
+                guard
+                    .iter()
+                    .filter(|(_, tid)| tid.as_str() == tab_id)
+                    .map(|(task_id, _)| task_id.clone())
+                    .collect()
+            })
+            .unwrap_or_default();
+
+        for task_id in &task_ids {
+            let _ = self.abort_task(task_id).await;
+        }
+        task_ids
+    }
+
     /// 메시지 전송 요청을 검증·저장하고 비동기 AI 파이프라인을 시작합니다.
     pub async fn send_message(&self, req: SendMessageInput) -> AppResult<(String, String)> {
         if req.text.trim().is_empty() {

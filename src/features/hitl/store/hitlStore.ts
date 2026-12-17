@@ -18,12 +18,14 @@ export interface HitlState {
   webviewState: WebviewActingState;
   cursor: HitlCursorState | null;
   pendingApproval: HitlApprovalRequestedPayload | null;
-  lastAbortedTrigger: HitlAbortedByUserPayload['trigger'] | null;
+  lastAbortedTrigger: HitlAbortedByUserPayload['trigger'] | 'webview_crashed' | null;
 
   setWebviewState: (webviewState: WebviewActingState) => void;
   applyCursorMoved: (payload: AiCursorMovedPayload) => void;
   applyApprovalRequested: (payload: HitlApprovalRequestedPayload) => void;
-  clearApprovalAndCursor: (trigger?: HitlAbortedByUserPayload['trigger']) => void;
+  clearApprovalAndCursor: (
+    trigger?: HitlAbortedByUserPayload['trigger'] | 'webview_crashed',
+  ) => void;
   reset: () => void;
 }
 

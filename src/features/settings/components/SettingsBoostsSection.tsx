@@ -91,11 +91,14 @@ export function SettingsBoostsSection({
                         className="flex-1 h-8 px-2.5 rounded-lg bg-[var(--bg-surface)] ring-1 ring-inset ring-[var(--ring-subtle)] font-mono text-[12px] focus:outline-none select-text"
                       />
                       <button
+                        disabled={!selectedBoost.domainPattern.trim()}
                         onClick={() => {
-                          onUpsertBoost?.(selectedBoost);
-                          showToast(`${selectedBoost.domainPattern} Boost를 저장했습니다.`);
+                          const trimmedPattern = selectedBoost.domainPattern.trim();
+                          if (!trimmedPattern) return;
+                          onUpsertBoost?.({ ...selectedBoost, domainPattern: trimmedPattern });
+                          showToast(`${trimmedPattern} Boost를 저장했습니다.`);
                         }}
-                        className="h-8 px-3 rounded-lg bg-[var(--bg-dock)] text-[var(--text-on-dock)] text-[12px] font-medium shrink-0"
+                        className="h-8 px-3 rounded-lg bg-[var(--bg-dock)] text-[var(--text-on-dock)] text-[12px] font-medium shrink-0 disabled:opacity-35"
                       >
                         저장
                       </button>

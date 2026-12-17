@@ -4,6 +4,7 @@ import type {
   AiCursorMovedPayload,
   AiStatusChangedPayload,
   AiTaskFinishedPayload,
+  BrowserWebviewCrashedPayload,
   HitlAbortedByUserPayload,
   HitlApprovalRequestedPayload,
 } from '../../../shared/types/ipc';
@@ -39,6 +40,12 @@ export function useHitlEvents(): void {
           clearApprovalAndCursor(p.trigger),
         ),
         listenEvent<AiTaskFinishedPayload>('ai:task_finished', () => clearApprovalAndCursor()),
+        listenEvent<BrowserWebviewCrashedPayload>('browser:webview_crashed', (p) => {
+          const state = useHitlStore.getState();
+          if (state.cursor?.tabId === p.tabId || state.pendingApproval?.tabId === p.tabId) {
+            clearApprovalAndCursor('webview_crashed');
+          }
+        }),
       ]);
 
       if (disposed) {

@@ -260,6 +260,15 @@ pub fn run() {
                 }),
             );
 
+            let ai_for_crash = Arc::clone(&ai_agent_service);
+            browser_service.set_crash_hook(Arc::new(move |crashed_tab_id| {
+                let svc = Arc::clone(&ai_for_crash);
+                let tab = crashed_tab_id.to_string();
+                tauri::async_runtime::spawn(async move {
+                    let _ = svc.abort_tasks_for_tab(&tab).await;
+                });
+            }));
+
             if let Err(keychain_err) =
                 tauri::async_runtime::block_on(settings_service.check_keyring_availability())
             {

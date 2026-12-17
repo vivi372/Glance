@@ -71,6 +71,7 @@ export interface AiOverlayState {
   applyStreamChunk: (taskId: string, messageId: string, delta: string) => void;
   applyToolStep: (payload: AiToolStepPayload) => void;
   applyTaskFinished: (payload: AiTaskFinishedPayload) => void;
+  applyWebviewCrashed: () => void;
   resetTurnBeforeSend: () => void;
   clearTaskForNewConversation: (nextSession: ChatSessionDto) => void;
   reset: () => void;
@@ -202,6 +203,44 @@ export const useAiOverlayStore = create<AiOverlayState>((set) => ({
       streamText: state.streamText,
       planStepStatuses: state.planStepStatuses,
     })),
+
+  applyWebviewCrashed: () =>
+    set((state) => {
+      const isActiveOverlay =
+        Boolean(state.activeTaskId) ||
+        state.overlayState === 'StatusBar' ||
+        state.overlayState === 'Collecting' ||
+        state.overlayState === 'Planning' ||
+        state.overlayState === 'Interviewing' ||
+        state.overlayState === 'StreamingOverlay';
+      if (!isActiveOverlay) {
+        return state;
+      }
+      const nextStatuses = { ...state.planStepStatuses };
+      let stoppedStepId = state.stoppedStepId;
+      for (const step of state.planSteps) {
+        if (nextStatuses[step.id] === 'running') {
+          nextStatuses[step.id] = 'aborted';
+          if (!stoppedStepId) {
+            stoppedStepId = step.id;
+          }
+        }
+      }
+      return {
+        overlayState: 'ErrorOrAborted',
+        webviewState: 'Idle',
+        lastOutcome: 'aborted',
+        stoppedStepId,
+        inlineError: {
+          code: 'BROWSER_MODAL_WEBVIEW_CRASH',
+          message: '웹 페이지가 예기치 않게 종료되어 AI 작업을 중단했습니다.',
+          actionType: 'retry',
+        },
+        streamText: state.streamText,
+        planStepStatuses: nextStatuses,
+        overlayOpacity: OVERLAY_ACTIVE_OPACITY,
+      };
+    }),
 
   resetTurnBeforeSend: () =>
     set({

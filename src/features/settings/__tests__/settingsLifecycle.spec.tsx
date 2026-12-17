@@ -3,6 +3,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as tauriClient from '../../../shared/api/tauriClient';
+import { SettingsBoostsSection } from '../components/SettingsBoostsSection';
 import { useSettingsLifecycle } from '../containers/SettingsContainer';
 import { DEFAULT_APP_SETTINGS, useSettingsStore } from '../store/settingsStore';
 
@@ -89,5 +90,46 @@ describe('settings lifecycle integration', () => {
 
     expect(useSettingsStore.getState().resolvedTheme).toBe('light');
     expect(document.documentElement.classList.contains('dark')).toBe(false);
+  });
+
+  it('Boosts 설정에서 공백 domainPattern 입력 시 저장 버튼이 비활성화되고 onUpsertBoost가 호출되지 않는다', async () => {
+    const onUpsertBoost = vi.fn();
+    const selectedBoost = {
+      id: 'boost-1',
+      domainPattern: '   ',
+      customCss: 'body {}',
+      customJs: '',
+      isEnabled: true,
+    };
+
+    await act(async () => {
+      root.render(
+        <SettingsBoostsSection
+          boosts={[selectedBoost]}
+          selectedBoost={selectedBoost}
+          selectedBoostId="boost-1"
+          setSelectedBoostId={vi.fn()}
+          setBoosts={vi.fn()}
+          updateSelectedBoost={vi.fn()}
+          boostTab="css"
+          setBoostTab={vi.fn()}
+          handleCreateBoost={vi.fn()}
+          onUpsertBoost={onUpsertBoost}
+          onDeleteBoost={vi.fn()}
+          showToast={vi.fn()}
+        />,
+      );
+    });
+
+    const saveBtn = Array.from(container.querySelectorAll('button')).find(
+      (b) => b.textContent?.trim() === '저장',
+    ) as HTMLButtonElement | undefined;
+    expect(saveBtn).toBeDefined();
+    expect(saveBtn?.disabled).toBe(true);
+
+    await act(async () => {
+      saveBtn?.click();
+    });
+    expect(onUpsertBoost).not.toHaveBeenCalled();
   });
 });

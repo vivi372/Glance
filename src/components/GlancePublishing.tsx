@@ -234,16 +234,28 @@ export default function App({ bindings }: { bindings?: Unit6PublishingBindings }
 
   useEffect(() => {
     if (!bindings?.isTauri || !bindings?.syncedGroups) return;
-    setGroups(
-      bindings.syncedGroups.map((g) => ({
-        id: g.id,
-        name: g.name,
-        color: g.color,
-        isCollapsed: g.isCollapsed,
-        lastActiveTabId: null,
-      }))
+    const syncedTabs = bindings.syncedTabs ?? [];
+    setGroups((prev) =>
+      bindings.syncedGroups.map((g) => {
+        const groupTabs = syncedTabs.filter((t) => t.groupId === g.id);
+        const existing = prev.find((p) => p.id === g.id);
+        const preservedId =
+          existing?.lastActiveTabId && groupTabs.some((t) => t.id === existing.lastActiveTabId)
+            ? existing.lastActiveTabId
+            : null;
+        const latestTab = [...groupTabs].sort((a, b) =>
+          (b.lastActiveAt || '').localeCompare(a.lastActiveAt || ''),
+        )[0];
+        return {
+          id: g.id,
+          name: g.name,
+          color: g.color,
+          isCollapsed: g.isCollapsed,
+          lastActiveTabId: preservedId ?? latestTab?.id ?? null,
+        };
+      })
     );
-  }, [bindings?.isTauri, bindings?.syncedGroups]);
+  }, [bindings?.isTauri, bindings?.syncedGroups, bindings?.syncedTabs]);
 
   useEffect(() => {
     if (!bindings?.isTauri || !bindings?.syncedSplitState) return;

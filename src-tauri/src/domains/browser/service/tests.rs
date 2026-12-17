@@ -818,3 +818,29 @@ async fn 에이전트_switch_tab_2분할_포커스전환_및_절전탭_재로드
         }))
         .unwrap_or(false));
 }
+
+#[tokio::test]
+async fn 웹뷰_크래시_보고시_등록된_크래시_훅과_이벤트가_동시에_호출된다() {
+    let Some((service, _, _, emitter)) = create_test_browser().await else {
+        panic!("브라우저 테스트 서비스 생성 실패");
+    };
+    let captured_tab: Arc<std::sync::Mutex<Option<String>>> = Arc::new(std::sync::Mutex::new(None));
+    let captured_clone = Arc::clone(&captured_tab);
+    service.set_crash_hook(Arc::new(move |tab_id| {
+        if let Ok(mut g) = captured_clone.lock() {
+            *g = Some(tab_id.to_string());
+        }
+    }));
+
+    service.report_webview_crash("tab-crash-1", "process_terminated");
+
+    assert_eq!(
+        captured_tab.lock().ok().and_then(|g| g.clone()),
+        Some("tab-crash-1".to_string())
+    );
+    assert!(emitter
+        .crashes
+        .lock()
+        .map(|v| v.iter().any(|e| e.tab_id == "tab-crash-1" && e.reason == "process_terminated"))
+        .unwrap_or(false));
+}

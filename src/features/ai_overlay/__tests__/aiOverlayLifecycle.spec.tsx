@@ -56,7 +56,7 @@ describe('ai_overlay lifecycle integration', () => {
       .mockResolvedValue({ success: true });
 
     const handlers: Record<string, (payload: unknown) => void> = {};
-    const unlistenFns = Array.from({ length: 9 }, () => vi.fn<() => void>());
+    const unlistenFns = Array.from({ length: 10 }, () => vi.fn<() => void>());
     let idx = 0;
 
     vi.spyOn(tauriClient, 'listenEvent').mockImplementation(async (name, handler) => {
@@ -102,7 +102,28 @@ describe('ai_overlay lifecycle integration', () => {
       { suppressAutoFeedback: true },
     );
 
-    // 언마운트 시 9개 리스너 모두 해제 확인
+    // browser:webview_crashed 수신 시 실행 중 플랜 단계를 aborted로 전환하고 부분 응답을 보존한다
+    await act(async () => {
+      handlers['ai:plan_proposed']?.({
+        taskId: 'task-1',
+        steps: [
+          { id: 'step-1', order: 1, title: '페이지 분석', included: true },
+          { id: 'step-2', order: 2, title: '클릭 실행', included: true },
+        ],
+      });
+      handlers['ai:plan_step_updated']?.({
+        taskId: 'task-1',
+        stepId: 'step-2',
+        status: 'running',
+      });
+      handlers['browser:webview_crashed']?.({ tabId: 'tab-1', reason: 'oom' });
+    });
+    expect(useAiOverlayStore.getState().overlayState).toBe('ErrorOrAborted');
+    expect(useAiOverlayStore.getState().streamText).toBe('안녕하세요');
+    expect(useAiOverlayStore.getState().planStepStatuses['step-2']).toBe('aborted');
+    expect(useAiOverlayStore.getState().inlineError?.code).toBe('BROWSER_MODAL_WEBVIEW_CRASH');
+
+    // 언마운트 시 10개 리스너 모두 해제 확인
     await act(async () => {
       root.unmount();
     });
