@@ -1,6 +1,4 @@
-import { useMemo } from 'react';
 import type { Unit6PublishingBindings } from './shared/types/publishingBindings';
-import { getThemeVars } from './shared/constants/designTokens';
 import { ToastBanner } from './shared/components/ToastBanner';
 import { useGlobalShellShortcuts } from './shared/hooks/useGlobalShellShortcuts';
 import { INTERVIEW_QUESTIONS } from './shared/constants/publishingMockData';
@@ -263,29 +261,19 @@ export function AppShell({ bindings }: { bindings?: Unit6PublishingBindings } = 
     handleToggleSplitMode: browserActions.handleToggleSplitMode,
   });
 
-  const themeVars = getThemeVars(st.darkMode);
-  const dockVisible = !st.tabSwitcherOpen && !st.miniPreview && (!st.dockAutoHide || st.dockRevealed || st.dockExpanded || st.dockMoreOpen);
-  const activeBoostCss = useMemo(
-    () =>
-      st.boosts
-        .filter((b) => b.isEnabled && st.activeTab?.domain?.includes(b.domainPattern))
-        .map((b) => b.customCss)
-        .join('\n'),
-    [st.boosts, st.activeTab],
-  );
-  const allInterviewAnswered = Boolean(st.interviewAnswers.format && st.interviewAnswers.depth && st.interviewAnswers.tone);
-
-  let aiContainerWidth = 540;
-  if (st.aiStage === 'status') aiContainerWidth = 290;
-  else if (st.aiStage === 'result') aiContainerWidth = 430;
-  else if (st.cmdAiMode) aiContainerWidth = 580;
-
-  const aiPositionStyle = st.aiPos
-    ? { left: st.aiPos.x, top: st.aiPos.y, transform: 'none' }
-    : { left: '50%', top: st.aiStage === 'status' ? 18 : 72, transform: 'translateX(-50%)' };
-  const isResultReceded = st.aiStage === 'result' && !st.resultFocused;
-
-  const { renderPane } = useAppShellSlots(
+  const {
+    renderPane,
+    themeVars,
+    dockVisible,
+    activeBoostCss,
+    allInterviewAnswered,
+    aiContainerWidth,
+    aiPositionStyle,
+    isResultReceded,
+    handleRootClick,
+    handleCloseMiniPreview,
+    handlePromoteMiniPreview,
+  } = useAppShellSlots(
     st,
     bindings,
     browserActions,
@@ -294,24 +282,6 @@ export function AppShell({ bindings }: { bindings?: Unit6PublishingBindings } = 
     aiDemo,
     switcherActions,
   );
-
-  const handleRootClick = () => {
-    st.setContextMenu(null);
-    st.setDockMoreOpen(false);
-    richEditor.setMentionMenuOpen(false);
-  };
-
-  const handleCloseMiniPreview = () => {
-    void bindings?.onClosePreview?.();
-    st.setMiniPreview(null);
-  };
-
-  const handlePromoteMiniPreview = (preview: any) => {
-    void bindings?.onPromotePreview?.();
-    if (!bindings?.isTauri) browserActions.handleNewTab(preview);
-    st.setMiniPreview(null);
-    st.showToast('정식 탭으로 승격했습니다.');
-  };
 
   return (
     <div

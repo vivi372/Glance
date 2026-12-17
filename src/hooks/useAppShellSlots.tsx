@@ -1,3 +1,5 @@
+import { useMemo } from 'react';
+import { getThemeVars } from '../shared/constants/designTokens';
 import type { Unit6PublishingBindings } from '../shared/types/publishingBindings';
 import { WebViewPaneContent } from '../features/browser/components/WebViewPaneContent';
 import { SettingsInternalPage } from '../features/settings/components/SettingsInternalPage';
@@ -107,69 +109,94 @@ export function useAppShellSlots(
     st.showToast('완료된 다운로드 기록을 비웠습니다.');
   };
 
+  const handleSetIsDefaultBrowser = (val: boolean) => {
+    if (val) void bindings?.onOpenDefaultBrowserSettings?.();
+    st.setIsDefaultBrowser(val);
+  };
+
+  const handleSetDarkMode = (val: boolean) => {
+    void bindings?.onUpdateSettings?.({ theme: val ? 'dark' : 'light' });
+    st.setDarkMode(val);
+  };
+
+  const handleSetDockAutoHide = (val: boolean) => {
+    void bindings?.onUpdateSettings?.({ dockAutoHide: val });
+    st.setDockAutoHide(val);
+  };
+
+  const handleSetPinned = (val: boolean) => {
+    void bindings?.onToggleAlwaysOnTop?.(val);
+    st.setPinned(val);
+  };
+
+  const handleSetPrimaryProvider = (val: string) => {
+    void bindings?.onSaveProvider?.({ providerType: resolveProviderType(val), model: val, setActive: true });
+    st.setPrimaryProvider(val);
+  };
+
+  const handleSetVisionAutoSwitch = (val: boolean) => {
+    void bindings?.onUpdateSettings?.({ autoSwitchVision: val });
+    st.setVisionAutoSwitch(val);
+  };
+
+  const handleSetDistractionFreeEnabled = (val: boolean) => {
+    void bindings?.onUpdateSettings?.({ adblockEnabled: val });
+    st.setDistractionFreeEnabled(val);
+  };
+
+  const handleSetDistractionExceptions = (val: string[] | ((prev: string[]) => string[])) => {
+    const nextList = typeof val === 'function' ? val(st.distractionExceptions) : val;
+    void bindings?.onUpdateSettings?.({ adblockExceptions: nextList });
+    st.setDistractionExceptions(nextList);
+  };
+
+  const handleTestConnection = () => {
+    void bindings?.onTestProviderConnection?.({
+      providerType: resolveProviderType(st.primaryProvider),
+      model: st.primaryProvider,
+    });
+  };
+
+  const handleUpsertBlockedDomain = (domainPattern: string, isEnabled: boolean) => {
+    void bindings?.onUpsertBlockedDomain?.(domainPattern, isEnabled);
+  };
+
+  const handleUpsertSitePermission = (domain: string, permissionType: any, decision: any) => {
+    void bindings?.onUpsertSitePermission?.(domain, permissionType, decision);
+  };
+
   const renderSettingsSlot = (tabId: string) => (
     <SettingsInternalPage
       isDefaultBrowser={st.isDefaultBrowser}
-      setIsDefaultBrowser={(val: boolean) => {
-        if (val) void bindings?.onOpenDefaultBrowserSettings?.();
-        st.setIsDefaultBrowser(val);
-      }}
+      setIsDefaultBrowser={handleSetIsDefaultBrowser}
       darkMode={st.darkMode}
-      setDarkMode={(val: boolean) => {
-        void bindings?.onUpdateSettings?.({ theme: val ? 'dark' : 'light' });
-        st.setDarkMode(val);
-      }}
+      setDarkMode={handleSetDarkMode}
       dockAutoHide={st.dockAutoHide}
-      setDockAutoHide={(val: boolean) => {
-        void bindings?.onUpdateSettings?.({ dockAutoHide: val });
-        st.setDockAutoHide(val);
-      }}
+      setDockAutoHide={handleSetDockAutoHide}
       pinned={st.pinned}
-      setPinned={(val: boolean) => {
-        void bindings?.onToggleAlwaysOnTop?.(val);
-        st.setPinned(val);
-      }}
+      setPinned={handleSetPinned}
       primaryProvider={st.primaryProvider}
-      setPrimaryProvider={(val: string) => {
-        void bindings?.onSaveProvider?.({ providerType: resolveProviderType(val), model: val, setActive: true });
-        st.setPrimaryProvider(val);
-      }}
+      setPrimaryProvider={handleSetPrimaryProvider}
       apiConfigured={st.apiConfigured}
       setApiConfigured={st.setApiConfigured}
       visionAutoSwitch={st.visionAutoSwitch}
-      setVisionAutoSwitch={(val: boolean) => {
-        void bindings?.onUpdateSettings?.({ autoSwitchVision: val });
-        st.setVisionAutoSwitch(val);
-      }}
+      setVisionAutoSwitch={handleSetVisionAutoSwitch}
       distractionFreeEnabled={st.distractionFreeEnabled}
-      setDistractionFreeEnabled={(val: boolean) => {
-        void bindings?.onUpdateSettings?.({ adblockEnabled: val });
-        st.setDistractionFreeEnabled(val);
-      }}
+      setDistractionFreeEnabled={handleSetDistractionFreeEnabled}
       distractionExceptions={st.distractionExceptions}
-      setDistractionExceptions={(val: string[] | ((prev: string[]) => string[])) => {
-        const nextList = typeof val === 'function' ? val(st.distractionExceptions) : val;
-        void bindings?.onUpdateSettings?.({ adblockExceptions: nextList });
-        st.setDistractionExceptions(nextList);
-      }}
+      setDistractionExceptions={handleSetDistractionExceptions}
       boosts={st.boosts}
       setBoosts={st.setBoosts}
       onClearBrowsingData={handleClearData}
-      onTestConnection={() =>
-        void bindings?.onTestProviderConnection?.({ providerType: resolveProviderType(st.primaryProvider), model: st.primaryProvider })
-      }
+      onTestConnection={handleTestConnection}
       onUpsertBoost={(boost: any) => void bindings?.onUpsertBoost?.(boost)}
       onDeleteBoost={(id: string) => void bindings?.onDeleteBoost?.(id)}
       syncedProviders={bindings?.syncedProviders}
       blockedDomains={bindings?.syncedBlockedDomains}
-      onUpsertBlockedDomain={(domainPattern: string, isEnabled: boolean) =>
-        void bindings?.onUpsertBlockedDomain?.(domainPattern, isEnabled)
-      }
+      onUpsertBlockedDomain={handleUpsertBlockedDomain}
       onDeleteBlockedDomain={(id: string) => void bindings?.onDeleteBlockedDomain?.(id)}
       sitePermissions={bindings?.syncedSitePermissions}
-      onUpsertSitePermission={(domain: string, permissionType: any, decision: any) =>
-        void bindings?.onUpsertSitePermission?.(domain, permissionType, decision)
-      }
+      onUpsertSitePermission={handleUpsertSitePermission}
       onClosePage={() => browserActions.handleCloseTab(tabId)}
       showToast={st.showToast}
     />
@@ -249,5 +276,58 @@ export function useAppShellSlots(
     />
   );
 
-  return { renderPane };
+  const themeVars = getThemeVars(st.darkMode);
+  const dockVisible = !st.tabSwitcherOpen && !st.miniPreview && (!st.dockAutoHide || st.dockRevealed || st.dockExpanded || st.dockMoreOpen);
+  const activeBoostCss = useMemo(
+    () =>
+      st.boosts
+        .filter((b: any) => b.isEnabled && st.activeTab?.domain?.includes(b.domainPattern))
+        .map((b: any) => b.customCss)
+        .join('\n'),
+    [st.boosts, st.activeTab],
+  );
+  const allInterviewAnswered = Boolean(st.interviewAnswers.format && st.interviewAnswers.depth && st.interviewAnswers.tone);
+
+  let aiContainerWidth = 540;
+  if (st.aiStage === 'status') aiContainerWidth = 290;
+  else if (st.aiStage === 'result') aiContainerWidth = 430;
+  else if (st.cmdAiMode) aiContainerWidth = 580;
+
+  const defaultTop = st.aiStage === 'status' ? 18 : 72;
+  const aiPositionStyle = st.aiPos
+    ? { left: st.aiPos.x, top: st.aiPos.y, transform: 'none' }
+    : { left: '50%', top: defaultTop, transform: 'translateX(-50%)' };
+  const isResultReceded = st.aiStage === 'result' && !st.resultFocused;
+
+  const handleRootClick = () => {
+    st.setContextMenu(null);
+    st.setDockMoreOpen(false);
+    richEditor.setMentionMenuOpen(false);
+  };
+
+  const handleCloseMiniPreview = () => {
+    void bindings?.onClosePreview?.();
+    st.setMiniPreview(null);
+  };
+
+  const handlePromoteMiniPreview = (preview: any) => {
+    void bindings?.onPromotePreview?.();
+    if (!bindings?.isTauri) browserActions.handleNewTab(preview);
+    st.setMiniPreview(null);
+    st.showToast('정식 탭으로 승격했습니다.');
+  };
+
+  return {
+    renderPane,
+    themeVars,
+    dockVisible,
+    activeBoostCss,
+    allInterviewAnswered,
+    aiContainerWidth,
+    aiPositionStyle,
+    isResultReceded,
+    handleRootClick,
+    handleCloseMiniPreview,
+    handlePromoteMiniPreview,
+  };
 }

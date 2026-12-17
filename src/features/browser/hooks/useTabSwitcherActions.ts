@@ -59,7 +59,7 @@ export function useTabSwitcherActions({
 
   const onDeleteGroup = (id: string) => {
     void bindings?.onDeleteGroup?.(id);
-    setTabs((prev) => prev.map((t) => (t.id === id ? { ...t, groupId: null } : t)));
+    setTabs((prev) => prev.map((t) => (t.groupId === id ? { ...t, groupId: null } : t)));
     setGroups((prev) => prev.filter((g) => g.id !== id));
   };
 
