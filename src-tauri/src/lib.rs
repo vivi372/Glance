@@ -357,29 +357,58 @@ pub fn run() {
             let last_main_pos: std::sync::Mutex<Option<tauri::PhysicalPosition<i32>>> =
                 std::sync::Mutex::new(None);
             move |window, event| {
-                if window.label() != "main" {
-                    return;
-                }
-                if let tauri::WindowEvent::Moved(pos) = event {
-                    let delta = if let Ok(mut guard) = last_main_pos.lock() {
-                        let d = guard.map(|prev| (pos.x - prev.x, pos.y - prev.y));
-                        *guard = Some(*pos);
-                        d
-                    } else {
-                        None
-                    };
-                    if let Some((dx, dy)) = delta {
-                        if dx != 0 || dy != 0 {
+                let label = window.label();
+                if label == "main" {
+                    match event {
+                        tauri::WindowEvent::CloseRequested { .. } => {
                             if let Some(overlay) = window.app_handle().get_webview_window("ai_overlay") {
-                                if overlay.is_visible().unwrap_or(false) {
-                                    if let Ok(ov_pos) = overlay.outer_position() {
-                                        let _ = overlay.set_position(tauri::PhysicalPosition::new(
-                                            ov_pos.x + dx,
-                                            ov_pos.y + dy,
-                                        ));
+                                let _ = overlay.close();
+                            }
+                            window.app_handle().exit(0);
+                            return;
+                        }
+                        tauri::WindowEvent::Moved(pos) => {
+                            let delta = if let Ok(mut guard) = last_main_pos.lock() {
+                                let d = guard.map(|prev| (pos.x - prev.x, pos.y - prev.y));
+                                *guard = Some(*pos);
+                                d
+                            } else {
+                                None
+                            };
+                            if let Some((dx, dy)) = delta {
+                                if dx != 0 || dy != 0 {
+                                    if let Some(overlay) =
+                                        window.app_handle().get_webview_window("ai_overlay")
+                                    {
+                                        if overlay.is_visible().unwrap_or(false) {
+                                            if let Ok(ov_pos) = overlay.outer_position() {
+                                                let _ = overlay.set_position(
+                                                    tauri::PhysicalPosition::new(
+                                                        ov_pos.x + dx,
+                                                        ov_pos.y + dy,
+                                                    ),
+                                                );
+                                            }
+                                        }
                                     }
                                 }
                             }
+                        }
+                        _ => {}
+                    }
+                }
+                if (label == "main" || label == "ai_overlay")
+                    && matches!(event, tauri::WindowEvent::Focused(_))
+                {
+                    let app = window.app_handle();
+                    if let (Some(main_win), Some(overlay)) = (
+                        app.get_webview_window("main"),
+                        app.get_webview_window("ai_overlay"),
+                    ) {
+                        if overlay.is_visible().unwrap_or(false) {
+                            let is_app_focused = main_win.is_focused().unwrap_or(false)
+                                || overlay.is_focused().unwrap_or(false);
+                            let _ = overlay.set_always_on_top(is_app_focused);
                         }
                     }
                 }

@@ -560,6 +560,7 @@ impl WebviewController for TauriWebviewController {
         };
 
         if mode == OverlayMode::Hidden {
+            let _ = overlay.set_always_on_top(false);
             overlay
                 .hide()
                 .map_err(|_| AppError::internal_toast("오버레이 창을 숨길 수 없습니다."))?;
@@ -587,6 +588,7 @@ impl WebviewController for TauriWebviewController {
                 let _ = overlay.set_position(tauri::PhysicalPosition::new(x, y));
             }
         }
+        let _ = overlay.set_always_on_top(true);
         overlay
             .show()
             .map_err(|_| AppError::internal_toast("오버레이 창을 표시할 수 없습니다."))?;
