@@ -252,3 +252,27 @@ pub async fn ai_set_autonomous_mode(
         }
     }
 }
+
+#[tauri::command]
+pub async fn hitl_resolve_action(
+    state: State<'_, AppState>,
+    task_id: String,
+    action_id: String,
+    decision: String,
+    modified_text: Option<String>,
+    reject_reason: Option<String>,
+) -> AppResult<AiAcceptedResponse> {
+    let trace_id = Uuid::new_v4().to_string();
+    log_info(&trace_id, "ai_agent::controller", "hitl_resolve_action 호출");
+    match state
+        .ai_agent
+        .resolve_hitl_action(&task_id, &action_id, &decision, modified_text, reject_reason)
+        .await
+    {
+        Ok(accepted) => Ok(AiAcceptedResponse { accepted }),
+        Err(err) => {
+            log_cmd_err(&trace_id, "hitl_resolve_action", &err);
+            Err(err)
+        }
+    }
+}

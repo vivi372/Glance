@@ -11,20 +11,25 @@ use crate::clients::keyring::KeyringClient;
 use crate::clients::llm::{
     ChatPromptMessage, LlmClient, ProviderType, StreamChatInput, StreamFinishReason,
 };
-use crate::clients::webview::{OverlayMode, WebviewController};
+use crate::clients::webview::{
+    DomActionRequest, HitlCursorCoord, HitlPopoverRequest, OverlayMode, WebviewController,
+};
 use crate::domains::ai_agent::repository::{AiAgentRepository, ChatSessionDto};
 use crate::domains::browser::repository::TabDto;
 use crate::domains::browser::service::BrowserService;
 use crate::domains::context::service::{CollectedTabContext, ContextService};
-use crate::domains::security::service::SecurityService;
+use crate::domains::security::service::{SecurityService, ToolGateDecision};
 use crate::domains::settings::service::{AppSettingsPatch, SettingsService};
 use crate::shared::error::{AppError, AppResult};
 use crate::shared::logger::{log_error, log_info};
 
 const STATIC_SYSTEM_PREFIX: &str = "당신은 Glance 브라우저의 AI 코파일럿 어시스턴트입니다. 사용자의 현재 화면 맥락을 바탕으로 정확하고 간결하게 한국어로 응답하세요.";
 const CHUNK_FLUSH_MS: u64 = 40;
+const MAX_NORMAL_STEPS: usize = 10;
+const NORMAL_TIMEOUT_SECS: u64 = 90;
 const MAX_PLAN_STEPS: usize = 20;
 const PLAN_TIMEOUT_SECS: u64 = 180;
+const DOM_STABILIZE_MS: u64 = 400;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -131,6 +136,55 @@ pub struct AiTaskFinishedEvent {
     pub inline_error: Option<InlineErrorDto>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AiCursorMovedEvent {
+    pub task_id: String,
+    pub tab_id: String,
+    pub x: i32,
+    pub y: i32,
+    pub action_type: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub target_label: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AiToolStepEvent {
+    pub task_id: String,
+    pub step: usize,
+    pub max_steps: usize,
+    pub tool_name: String,
+    pub status: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HitlApprovalRequestedEvent {
+    pub task_id: String,
+    pub action_id: String,
+    pub tab_id: String,
+    pub tool_name: String,
+    pub target_tag: String,
+    pub target_label: String,
+    pub cursor_coord: HitlCursorCoord,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub input_value: Option<String>,
+    pub forced_by_security: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub security_reason: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HitlAbortedByUserEvent {
+    pub task_id: String,
+    pub tab_id: String,
+    pub trigger: String,
+}
+
 pub trait AiEventEmitter: Send + Sync {
     fn emit_status_changed(&self, payload: AiStatusChangedEvent);
     fn emit_interview_requested(&self, payload: AiInterviewRequestedEvent);
@@ -138,6 +192,10 @@ pub trait AiEventEmitter: Send + Sync {
     fn emit_plan_step_updated(&self, payload: AiPlanStepUpdatedEvent);
     fn emit_stream_chunk(&self, payload: AiStreamChunkEvent);
     fn emit_task_finished(&self, payload: AiTaskFinishedEvent);
+    fn emit_cursor_moved(&self, payload: AiCursorMovedEvent);
+    fn emit_tool_step(&self, payload: AiToolStepEvent);
+    fn emit_hitl_approval_requested(&self, payload: HitlApprovalRequestedEvent);
+    fn emit_hitl_aborted_by_user(&self, payload: HitlAbortedByUserEvent);
 }
 
 #[derive(Default)]
@@ -148,6 +206,10 @@ pub struct MockAiEventEmitter {
     pub plan_steps: Mutex<Vec<AiPlanStepUpdatedEvent>>,
     pub stream_chunks: Mutex<Vec<AiStreamChunkEvent>>,
     pub finished: Mutex<Vec<AiTaskFinishedEvent>>,
+    pub cursor_moves: Mutex<Vec<AiCursorMovedEvent>>,
+    pub tool_steps: Mutex<Vec<AiToolStepEvent>>,
+    pub hitl_approvals: Mutex<Vec<HitlApprovalRequestedEvent>>,
+    pub hitl_aborts: Mutex<Vec<HitlAbortedByUserEvent>>,
 }
 
 impl AiEventEmitter for MockAiEventEmitter {
@@ -183,6 +245,30 @@ impl AiEventEmitter for MockAiEventEmitter {
 
     fn emit_task_finished(&self, payload: AiTaskFinishedEvent) {
         if let Ok(mut g) = self.finished.lock() {
+            g.push(payload);
+        }
+    }
+
+    fn emit_cursor_moved(&self, payload: AiCursorMovedEvent) {
+        if let Ok(mut g) = self.cursor_moves.lock() {
+            g.push(payload);
+        }
+    }
+
+    fn emit_tool_step(&self, payload: AiToolStepEvent) {
+        if let Ok(mut g) = self.tool_steps.lock() {
+            g.push(payload);
+        }
+    }
+
+    fn emit_hitl_approval_requested(&self, payload: HitlApprovalRequestedEvent) {
+        if let Ok(mut g) = self.hitl_approvals.lock() {
+            g.push(payload);
+        }
+    }
+
+    fn emit_hitl_aborted_by_user(&self, payload: HitlAbortedByUserEvent) {
+        if let Ok(mut g) = self.hitl_aborts.lock() {
             g.push(payload);
         }
     }
@@ -289,10 +375,20 @@ impl ToolLoopExecutor for DefaultPlanStepExecutor {
     }
 }
 
+#[derive(Debug, Clone)]
+pub struct HitlResolutionInput {
+    pub action_id: String,
+    pub decision: String,
+    pub modified_text: Option<String>,
+    pub reject_reason: Option<String>,
+}
+
 struct TaskControlRegistry {
     cancel_senders: Mutex<HashMap<String, watch::Sender<bool>>>,
     interview_waiters: Mutex<HashMap<String, oneshot::Sender<HashMap<String, String>>>>,
     plan_waiters: Mutex<HashMap<String, oneshot::Sender<PlanResolution>>>,
+    hitl_waiters: Mutex<HashMap<String, oneshot::Sender<HitlResolutionInput>>>,
+    active_tab_by_task: Mutex<HashMap<String, String>>,
 }
 
 impl Default for TaskControlRegistry {
@@ -301,6 +397,8 @@ impl Default for TaskControlRegistry {
             cancel_senders: Mutex::new(HashMap::new()),
             interview_waiters: Mutex::new(HashMap::new()),
             plan_waiters: Mutex::new(HashMap::new()),
+            hitl_waiters: Mutex::new(HashMap::new()),
+            active_tab_by_task: Mutex::new(HashMap::new()),
         }
     }
 }
@@ -463,6 +561,49 @@ impl AiAgentService {
         }
     }
 
+    pub async fn resolve_hitl_action(
+        &self,
+        task_id: &str,
+        action_id: &str,
+        decision: &str,
+        modified_text: Option<String>,
+        reject_reason: Option<String>,
+    ) -> AppResult<bool> {
+        if !matches!(decision, "approve" | "reject") {
+            return Err(AppError::ai_validation_failed(
+                "올바르지 않은 승인 결정입니다.",
+            ));
+        }
+        let sender = self
+            .controls
+            .hitl_waiters
+            .lock()
+            .map_err(|_| AppError::internal_toast("승인 응답을 전달할 수 없습니다."))?
+            .remove(task_id);
+        if let Some(tx) = sender {
+            Ok(tx
+                .send(HitlResolutionInput {
+                    action_id: action_id.to_string(),
+                    decision: decision.to_string(),
+                    modified_text,
+                    reject_reason,
+                })
+                .is_ok())
+        } else {
+            Ok(false)
+        }
+    }
+
+    pub async fn notify_hitl_aborted_by_user(&self, tab_id: &str, task_id: &str, trigger: &str) {
+        self.emitter.emit_hitl_aborted_by_user(HitlAbortedByUserEvent {
+            task_id: task_id.to_string(),
+            tab_id: tab_id.to_string(),
+            trigger: trigger.to_string(),
+        });
+        let _ = self.webview.clear_ai_overlays(tab_id).await;
+        let _ = self.abort_task(task_id).await;
+    }
+
     pub async fn abort_task(&self, task_id: &str) -> AppResult<bool> {
         let sent = if let Ok(mut guard) = self.controls.cancel_senders.lock() {
             if let Some(tx) = guard.remove(task_id) {
@@ -480,6 +621,18 @@ impl AiAgentService {
         }
         if let Ok(mut pw) = self.controls.plan_waiters.lock() {
             pw.remove(task_id);
+        }
+        if let Ok(mut hw) = self.controls.hitl_waiters.lock() {
+            hw.remove(task_id);
+        }
+        let tab_to_clear = self
+            .controls
+            .active_tab_by_task
+            .lock()
+            .ok()
+            .and_then(|mut g| g.remove(task_id));
+        if let Some(tab_id) = tab_to_clear {
+            let _ = self.webview.clear_ai_overlays(&tab_id).await;
         }
         Ok(sent)
     }
@@ -507,6 +660,9 @@ impl AiAgentService {
         if let Ok(mut guard) = self.controls.cancel_senders.lock() {
             guard.insert(task_id.clone(), cancel_tx);
         }
+        if let Ok(mut guard) = self.controls.active_tab_by_task.lock() {
+            guard.insert(task_id.clone(), req.tab_id.clone());
+        }
 
         let ctx = PipelineDeps {
             repo: Arc::clone(&self.repo),
@@ -516,6 +672,7 @@ impl AiAgentService {
             security: Arc::clone(&self.security),
             keyring: Arc::clone(&self.keyring),
             llm: Arc::clone(&self.llm),
+            webview: Arc::clone(&self.webview),
             emitter: Arc::clone(&self.emitter),
             tool_executor: Arc::clone(&self.tool_executor),
             controls: Arc::clone(&self.controls),
@@ -538,6 +695,7 @@ struct PipelineDeps {
     security: Arc<SecurityService>,
     keyring: Arc<dyn KeyringClient>,
     llm: Arc<dyn LlmClient>,
+    webview: Arc<dyn WebviewController>,
     emitter: Arc<dyn AiEventEmitter>,
     tool_executor: Arc<dyn ToolLoopExecutor>,
     controls: Arc<TaskControlRegistry>,
@@ -1368,10 +1526,28 @@ async fn run_task_pipeline(
         .unwrap_or_default();
 
     let mut compressed = false;
+    let mut tool_step_count: usize = 0;
+    let max_tool_steps = if is_plan { MAX_PLAN_STEPS } else { MAX_NORMAL_STEPS };
+    let max_loop_secs = if is_plan { PLAN_TIMEOUT_SECS } else { NORMAL_TIMEOUT_SECS };
+    let loop_started = tokio::time::Instant::now();
+    let mut current_tab_id = req.tab_id.clone();
+    let mut allowed_tabs: Vec<String> = vec![req.tab_id.clone()];
+    if let Some(ref mentioned) = req.mentioned_tab_ids {
+        for id in mentioned {
+            if !allowed_tabs.contains(id) {
+                allowed_tabs.push(id.clone());
+            }
+        }
+    }
+    let can_vision_fallback = all_settings.settings.auto_switch_vision && gemini_key.is_some();
+    let mut extra_tool_turns: Vec<ChatPromptMessage> = Vec::new();
     let accumulated = Arc::new(Mutex::new(String::new()));
     let chunk_buffer = Arc::new(Mutex::new(String::new()));
 
     loop {
+        if let Ok(mut acc) = accumulated.lock() {
+            acc.clear();
+        }
         let context_prompt = build_sanitized_context_prompt(
             &deps.security,
             &collected_contexts,
@@ -1398,6 +1574,7 @@ async fn run_task_pipeline(
             role: "user".to_string(),
             content: user_prompt,
         });
+        messages.extend(extra_tool_turns.iter().cloned());
 
         let stream_input = StreamChatInput {
             provider_type: active_provider,
@@ -1515,6 +1692,149 @@ async fn run_task_pipeline(
         match stream_res {
             Ok(StreamFinishReason::Completed) => {
                 let final_text = accumulated.lock().map(|g| g.clone()).unwrap_or_default();
+                if let Some(tool_call) = parse_tool_call_from_text(&final_text) {
+                    tool_step_count += 1;
+                    if tool_step_count > max_tool_steps {
+                        let _ = deps.webview.clear_ai_overlays(&current_tab_id).await;
+                        let _ = deps
+                            .repo
+                            .update_message_result(&assistant_msg.id, &final_text, true)
+                            .await;
+                        emit_status(
+                            &deps.emitter,
+                            &task_id,
+                            &req.session_id,
+                            &current_tab_id,
+                            "ErrorOrAborted",
+                            "Idle",
+                            None,
+                            None,
+                        );
+                        cleanup_task_controls(&deps.controls, &task_id);
+                        emit_error_finish(
+                            &deps.emitter,
+                            &task_id,
+                            &req.session_id,
+                            &assistant_msg.id,
+                            stopped_step_id,
+                            AppError::ai_inline_max_steps_reached(
+                                "최대 실행 단계 수에 도달해 작업을 종료했습니다.",
+                            ),
+                        );
+                        return;
+                    }
+                    if loop_started.elapsed() >= Duration::from_secs(max_loop_secs) {
+                        let _ = deps.webview.clear_ai_overlays(&current_tab_id).await;
+                        let _ = deps
+                            .repo
+                            .update_message_result(&assistant_msg.id, &final_text, true)
+                            .await;
+                        emit_status(
+                            &deps.emitter,
+                            &task_id,
+                            &req.session_id,
+                            &current_tab_id,
+                            "ErrorOrAborted",
+                            "Idle",
+                            None,
+                            None,
+                        );
+                        cleanup_task_controls(&deps.controls, &task_id);
+                        emit_error_finish(
+                            &deps.emitter,
+                            &task_id,
+                            &req.session_id,
+                            &assistant_msg.id,
+                            stopped_step_id,
+                            AppError::ai_inline_timeout(),
+                        );
+                        return;
+                    }
+
+                    match execute_agent_tool(
+                        &deps,
+                        &task_id,
+                        &req.session_id,
+                        &mut current_tab_id,
+                        &allowed_tabs,
+                        all_settings.settings.autonomous_default,
+                        can_vision_fallback,
+                        tool_step_count,
+                        max_tool_steps,
+                        &tool_call,
+                        &mut cancel_rx,
+                    )
+                    .await
+                    {
+                        Ok(ToolStepOutcome::Continue(obs)) => {
+                            extra_tool_turns.push(ChatPromptMessage {
+                                role: "assistant".to_string(),
+                                content: final_text,
+                            });
+                            extra_tool_turns.push(ChatPromptMessage {
+                                role: "user".to_string(),
+                                content: format!("[도구 실행 결과]: {obs}"),
+                            });
+                            continue;
+                        }
+                        Ok(ToolStepOutcome::Aborted) => {
+                            let _ = deps.webview.clear_ai_overlays(&current_tab_id).await;
+                            let _ = deps
+                                .repo
+                                .update_message_result(&assistant_msg.id, &final_text, true)
+                                .await;
+                            emit_status(
+                                &deps.emitter,
+                                &task_id,
+                                &req.session_id,
+                                &current_tab_id,
+                                "ErrorOrAborted",
+                                "Idle",
+                                None,
+                                None,
+                            );
+                            cleanup_task_controls(&deps.controls, &task_id);
+                            deps.emitter.emit_task_finished(AiTaskFinishedEvent {
+                                task_id,
+                                session_id: req.session_id,
+                                message_id: assistant_msg.id,
+                                outcome: "aborted".to_string(),
+                                stopped_step_id,
+                                inline_error: None,
+                            });
+                            return;
+                        }
+                        Err(err) => {
+                            let _ = deps.webview.clear_ai_overlays(&current_tab_id).await;
+                            let _ = deps
+                                .repo
+                                .update_message_result(&assistant_msg.id, &final_text, true)
+                                .await;
+                            emit_status(
+                                &deps.emitter,
+                                &task_id,
+                                &req.session_id,
+                                &current_tab_id,
+                                "ErrorOrAborted",
+                                "Idle",
+                                None,
+                                None,
+                            );
+                            cleanup_task_controls(&deps.controls, &task_id);
+                            emit_error_finish(
+                                &deps.emitter,
+                                &task_id,
+                                &req.session_id,
+                                &assistant_msg.id,
+                                stopped_step_id,
+                                err,
+                            );
+                            return;
+                        }
+                    }
+                }
+
+                let _ = deps.webview.clear_ai_overlays(&current_tab_id).await;
                 let _ = deps
                     .repo
                     .update_message_result(&assistant_msg.id, &final_text, false)
@@ -1531,6 +1851,7 @@ async fn run_task_pipeline(
                 return;
             }
             Ok(StreamFinishReason::Aborted) => {
+                let _ = deps.webview.clear_ai_overlays(&current_tab_id).await;
                 let partial = accumulated.lock().map(|g| g.clone()).unwrap_or_default();
                 let _ = deps
                     .repo
@@ -1540,7 +1861,7 @@ async fn run_task_pipeline(
                     &deps.emitter,
                     &task_id,
                     &req.session_id,
-                    &req.tab_id,
+                    &current_tab_id,
                     "ErrorOrAborted",
                     "Idle",
                     None,
@@ -1696,6 +2017,448 @@ fn cleanup_task_controls(controls: &TaskControlRegistry, task_id: &str) {
     }
     if let Ok(mut g) = controls.plan_waiters.lock() {
         g.remove(task_id);
+    }
+    if let Ok(mut g) = controls.hitl_waiters.lock() {
+        g.remove(task_id);
+    }
+    if let Ok(mut g) = controls.active_tab_by_task.lock() {
+        g.remove(task_id);
+    }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ParsedToolCall {
+    tool: String,
+    #[serde(default)]
+    args: serde_json::Value,
+}
+
+enum ToolStepOutcome {
+    Continue(String),
+    Aborted,
+}
+
+fn parse_tool_call_from_text(text: &str) -> Option<ParsedToolCall> {
+    let trimmed = text.trim();
+    if let Ok(tc) = serde_json::from_str::<ParsedToolCall>(trimmed) {
+        if !tc.tool.trim().is_empty() {
+            return Some(tc);
+        }
+    }
+    let start = trimmed.find('{')?;
+    let end = trimmed.rfind('}')?;
+    if end <= start {
+        return None;
+    }
+    serde_json::from_str::<ParsedToolCall>(&trimmed[start..=end])
+        .ok()
+        .filter(|tc| !tc.tool.trim().is_empty())
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn execute_agent_tool(
+    deps: &PipelineDeps,
+    task_id: &str,
+    session_id: &str,
+    current_tab_id: &mut String,
+    allowed_tabs: &[String],
+    autonomous_mode: bool,
+    can_vision_fallback: bool,
+    step: usize,
+    max_steps: usize,
+    call: &ParsedToolCall,
+    cancel_rx: &mut watch::Receiver<bool>,
+) -> AppResult<ToolStepOutcome> {
+    let tool = call.tool.trim();
+    let args = &call.args;
+    let target_label = args
+        .get("label")
+        .or_else(|| args.get("aiId"))
+        .or_else(|| args.get("text"))
+        .or_else(|| args.get("url"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    let target_url = args.get("url").and_then(|v| v.as_str());
+    let target_tab_id = args.get("tabId").and_then(|v| v.as_str());
+    let is_coord_click =
+        tool == "click_element" && args.get("aiId").is_none() && args.get("x").is_some();
+
+    let gate = deps
+        .security
+        .evaluate_tool_gate(
+            tool,
+            &target_label,
+            target_url,
+            is_coord_click,
+            autonomous_mode,
+            allowed_tabs,
+            target_tab_id,
+        )
+        .await?;
+
+    deps.emitter.emit_tool_step(AiToolStepEvent {
+        task_id: task_id.to_string(),
+        step,
+        max_steps,
+        tool_name: tool.to_string(),
+        status: "running".to_string(),
+        detail: Some(target_label.clone()),
+    });
+
+    let mut effective_text = args.get("text").and_then(|v| v.as_str()).map(ToString::to_string);
+    if let ToolGateDecision::RequireHitl {
+        forced_by_security,
+        security_reason,
+    } = gate
+    {
+        let action_id = Uuid::new_v4().to_string();
+        let coord = HitlCursorCoord {
+            x: args.get("x").and_then(|v| v.as_i64()).unwrap_or(240) as i32,
+            y: args.get("y").and_then(|v| v.as_i64()).unwrap_or(180) as i32,
+        };
+        let _ = deps
+            .webview
+            .show_ai_cursor(current_tab_id, coord.x, coord.y, "move", Some(&target_label))
+            .await;
+        deps.emitter.emit_cursor_moved(AiCursorMovedEvent {
+            task_id: task_id.to_string(),
+            tab_id: current_tab_id.clone(),
+            x: coord.x,
+            y: coord.y,
+            action_type: "move".to_string(),
+            target_label: Some(target_label.clone()),
+        });
+        emit_status(
+            &deps.emitter,
+            task_id,
+            session_id,
+            current_tab_id,
+            "StatusBar",
+            "HITL",
+            None,
+            None,
+        );
+
+        let popover = HitlPopoverRequest {
+            task_id: task_id.to_string(),
+            action_id: action_id.clone(),
+            tab_id: current_tab_id.clone(),
+            tool_name: tool.to_string(),
+            target_tag: args
+                .get("tag")
+                .and_then(|v| v.as_str())
+                .unwrap_or("element")
+                .to_string(),
+            target_label: target_label.clone(),
+            cursor_coord: coord.clone(),
+            input_value: effective_text.clone(),
+            forced_by_security,
+            security_reason: security_reason.clone(),
+        };
+        let _ = deps.webview.show_hitl_popover(current_tab_id, popover).await;
+
+        let (htx, hrx) = oneshot::channel();
+        if let Ok(mut guard) = deps.controls.hitl_waiters.lock() {
+            guard.insert(task_id.to_string(), htx);
+        }
+        deps.emitter
+            .emit_hitl_approval_requested(HitlApprovalRequestedEvent {
+                task_id: task_id.to_string(),
+                action_id: action_id.clone(),
+                tab_id: current_tab_id.clone(),
+                tool_name: tool.to_string(),
+                target_tag: args
+                    .get("tag")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("element")
+                    .to_string(),
+                target_label: target_label.clone(),
+                cursor_coord: coord,
+                input_value: effective_text.clone(),
+                forced_by_security,
+                security_reason,
+            });
+
+        let resolution = tokio::select! {
+            _ = wait_cancel(cancel_rx) => return Ok(ToolStepOutcome::Aborted),
+            res = hrx => match res {
+                Ok(r) => r,
+                Err(_) => return Ok(ToolStepOutcome::Aborted),
+            }
+        };
+
+        if resolution.decision == "reject" {
+            let reason = resolution
+                .reject_reason
+                .unwrap_or_else(|| "사용자가 해당 동작을 거절했습니다.".to_string());
+            deps.emitter.emit_tool_step(AiToolStepEvent {
+                task_id: task_id.to_string(),
+                step,
+                max_steps,
+                tool_name: tool.to_string(),
+                status: "failed".to_string(),
+                detail: Some(reason.clone()),
+            });
+            return Ok(ToolStepOutcome::Continue(format!("사용자 거절: {reason}")));
+        }
+        if let Some(mod_txt) = resolution.modified_text {
+            effective_text = Some(mod_txt);
+        }
+    }
+
+    emit_status(
+        &deps.emitter,
+        task_id,
+        session_id,
+        current_tab_id,
+        "StatusBar",
+        "Acting",
+        None,
+        None,
+    );
+
+    match tool {
+        "navigate" => {
+            let url = target_url.unwrap_or("");
+            deps.browser.navigate(current_tab_id, url).await?;
+            deps.emitter.emit_tool_step(AiToolStepEvent {
+                task_id: task_id.to_string(),
+                step,
+                max_steps,
+                tool_name: tool.to_string(),
+                status: "succeeded".to_string(),
+                detail: Some(url.to_string()),
+            });
+            Ok(ToolStepOutcome::Continue(format!("페이지 이동 완료: {url}")))
+        }
+        "open_new_tab" => {
+            let url = target_url.unwrap_or("https://www.google.com");
+            let new_tab = deps.browser.open_new_tab_from_url(url).await?;
+            *current_tab_id = new_tab.id.clone();
+            if let Ok(mut guard) = deps.controls.active_tab_by_task.lock() {
+                guard.insert(task_id.to_string(), new_tab.id.clone());
+            }
+            deps.emitter.emit_tool_step(AiToolStepEvent {
+                task_id: task_id.to_string(),
+                step,
+                max_steps,
+                tool_name: tool.to_string(),
+                status: "succeeded".to_string(),
+                detail: Some(new_tab.url.clone()),
+            });
+            Ok(ToolStepOutcome::Continue(format!(
+                "새 탭 생성 및 전환 완료: {} ({})",
+                new_tab.title, new_tab.url
+            )))
+        }
+        "switch_tab" => {
+            let target_id = target_tab_id.unwrap_or("");
+            let switched = deps.browser.switch_tab_for_agent(target_id).await?;
+            if let Some(reason) = deps
+                .security
+                .peek_url_collection_gate(&switched.id, &switched.url)
+                .await?
+            {
+                emit_status(
+                    &deps.emitter,
+                    task_id,
+                    session_id,
+                    &switched.id,
+                    "Protected",
+                    "Idle",
+                    Some(reason),
+                    None,
+                );
+                return Ok(ToolStepOutcome::Aborted);
+            }
+            *current_tab_id = switched.id.clone();
+            if let Ok(mut guard) = deps.controls.active_tab_by_task.lock() {
+                guard.insert(task_id.to_string(), switched.id.clone());
+            }
+            deps.emitter.emit_tool_step(AiToolStepEvent {
+                task_id: task_id.to_string(),
+                step,
+                max_steps,
+                tool_name: tool.to_string(),
+                status: "succeeded".to_string(),
+                detail: Some(switched.title.clone()),
+            });
+            Ok(ToolStepOutcome::Continue(format!(
+                "탭 전환 완료: {} ({})",
+                switched.title, switched.url
+            )))
+        }
+        "read_page_text" => {
+            let tab_meta = find_tab_meta(&deps.browser, current_tab_id).await?;
+            let (url, title, sleeping) = tab_meta
+                .map(|t| (t.url, t.title, t.is_sleeping))
+                .unwrap_or_default();
+            let ctx = deps
+                .context
+                .collect_tab_context(current_tab_id, &url, &title, sleeping)
+                .await;
+            let sanitized = deps.security.sanitize_context_text(&ctx.body_text);
+            deps.emitter.emit_tool_step(AiToolStepEvent {
+                task_id: task_id.to_string(),
+                step,
+                max_steps,
+                tool_name: tool.to_string(),
+                status: "succeeded".to_string(),
+                detail: None,
+            });
+            Ok(ToolStepOutcome::Continue(sanitized))
+        }
+        "scroll" | "wait_for" => {
+            let req = DomActionRequest {
+                tool_name: tool.to_string(),
+                ai_id: args.get("aiId").and_then(|v| v.as_str()).map(ToString::to_string),
+                text: effective_text,
+                delta_x: args.get("deltaX").and_then(|v| v.as_i64()).map(|v| v as i32),
+                delta_y: args.get("deltaY").and_then(|v| v.as_i64()).map(|v| v as i32),
+                timeout_ms: args.get("timeoutMs").and_then(|v| v.as_u64()),
+                ..Default::default()
+            };
+            let res = deps.webview.execute_dom_action(current_tab_id, req).await?;
+            if !res.ok {
+                return Err(AppError::ai_inline_tool_failed(
+                    res.error.unwrap_or_else(|| "화면 동작에 실패했습니다.".to_string()),
+                ));
+            }
+            deps.emitter.emit_tool_step(AiToolStepEvent {
+                task_id: task_id.to_string(),
+                step,
+                max_steps,
+                tool_name: tool.to_string(),
+                status: "succeeded".to_string(),
+                detail: None,
+            });
+            Ok(ToolStepOutcome::Continue(format!("{tool} 실행 완료")))
+        }
+        _ => {
+            // 상태 변경 4종: click_element, type_text, press_key, select_option (DOM 2회 재탐색 + 비전 1회 폴백)
+            let prev_body = deps
+                .webview
+                .collect_dom_context(current_tab_id)
+                .await
+                .map(|d| d.body_text)
+                .unwrap_or_default();
+
+            let base_req = DomActionRequest {
+                tool_name: tool.to_string(),
+                ai_id: args.get("aiId").and_then(|v| v.as_str()).map(ToString::to_string),
+                x: args.get("x").and_then(|v| v.as_i64()).map(|v| v as i32),
+                y: args.get("y").and_then(|v| v.as_i64()).map(|v| v as i32),
+                text: effective_text.clone(),
+                replace: Some(args.get("replace").and_then(|v| v.as_bool()).unwrap_or(true)),
+                key: args.get("key").and_then(|v| v.as_str()).map(ToString::to_string),
+                value: args.get("value").and_then(|v| v.as_str()).map(ToString::to_string),
+                ..Default::default()
+            };
+
+            let mut last_res = deps
+                .webview
+                .execute_dom_action(current_tab_id, base_req.clone())
+                .await?;
+            let mut retry_count = 0;
+            while !last_res.ok && retry_count < 2 {
+                retry_count += 1;
+                deps.emitter.emit_tool_step(AiToolStepEvent {
+                    task_id: task_id.to_string(),
+                    step,
+                    max_steps,
+                    tool_name: tool.to_string(),
+                    status: "retrying".to_string(),
+                    detail: Some(format!("DOM 재탐색 {retry_count}/2")),
+                });
+                let _ = deps.webview.collect_dom_context(current_tab_id).await;
+                last_res = deps
+                    .webview
+                    .execute_dom_action(current_tab_id, base_req.clone())
+                    .await?;
+            }
+
+            if !last_res.ok && can_vision_fallback {
+                deps.emitter.emit_tool_step(AiToolStepEvent {
+                    task_id: task_id.to_string(),
+                    step,
+                    max_steps,
+                    tool_name: tool.to_string(),
+                    status: "retrying".to_string(),
+                    detail: Some("비전 좌표 폴백 1회 시도".to_string()),
+                });
+                let _ = deps.context.capture_vision_jpeg(current_tab_id).await;
+                let coord_req = DomActionRequest {
+                    tool_name: "click_element".to_string(),
+                    ai_id: None,
+                    x: Some(base_req.x.unwrap_or(320)),
+                    y: Some(base_req.y.unwrap_or(240)),
+                    ..Default::default()
+                };
+                last_res = deps
+                    .webview
+                    .execute_dom_action(current_tab_id, coord_req)
+                    .await?;
+            }
+
+            if !last_res.ok {
+                deps.emitter.emit_tool_step(AiToolStepEvent {
+                    task_id: task_id.to_string(),
+                    step,
+                    max_steps,
+                    tool_name: tool.to_string(),
+                    status: "failed".to_string(),
+                    detail: last_res.error.clone(),
+                });
+                return Err(AppError::ai_inline_tool_failed(
+                    last_res
+                        .error
+                        .unwrap_or_else(|| "대상 요소를 찾거나 조작할 수 없습니다.".to_string()),
+                ));
+            }
+
+            if let (Some(cx), Some(cy)) = (last_res.x, last_res.y) {
+                let act_type = if tool == "type_text" { "type" } else { "click" };
+                let _ = deps
+                    .webview
+                    .show_ai_cursor(current_tab_id, cx, cy, act_type, Some(&target_label))
+                    .await;
+                deps.emitter.emit_cursor_moved(AiCursorMovedEvent {
+                    task_id: task_id.to_string(),
+                    tab_id: current_tab_id.clone(),
+                    x: cx,
+                    y: cy,
+                    action_type: act_type.to_string(),
+                    target_label: Some(target_label),
+                });
+            }
+
+            // 400ms 안정화 대기 후 자동 DOM Diff 첨부
+            tokio::time::sleep(Duration::from_millis(DOM_STABILIZE_MS)).await;
+            let diff = deps
+                .context
+                .extract_dom_diff(current_tab_id, &prev_body)
+                .await
+                .unwrap_or_default();
+
+            deps.emitter.emit_tool_step(AiToolStepEvent {
+                task_id: task_id.to_string(),
+                step,
+                max_steps,
+                tool_name: tool.to_string(),
+                status: "succeeded".to_string(),
+                detail: Some(diff.summary.clone()),
+            });
+
+            let mut summary = format!("{tool} 완료 | 변화: {}", diff.summary);
+            if tool == "type_text" {
+                if let Some(len) = last_res.input_length {
+                    summary.push_str(&format!(" | 입력 글자 수: {len}"));
+                }
+            }
+            Ok(ToolStepOutcome::Continue(summary))
+        }
     }
 }
 
@@ -2470,6 +3233,190 @@ mod tests {
             .lock()
             .map(|v| v.last().is_some_and(|f| {
                 f.outcome == "aborted" && f.stopped_step_id.as_deref() == Some("step-2")
+            }))
+            .unwrap_or(false));
+    }
+
+    #[tokio::test]
+    async fn 금지_도구_범위외_탭전환_차단_및_hitl_강제승인과_외부개입_정리를_검증한다() {
+        let Some(h) = setup_ai_harness(0).await else {
+            panic!("하네스 생성 실패");
+        };
+        let Ok((session, _, _)) = h.service.get_active_session().await else {
+            panic!("세션 조회 실패");
+        };
+        let Ok(tab) = h
+            .browser_repo
+            .create_tab("https://shop.example.com", "쇼핑", true)
+            .await
+        else {
+            panic!("탭 생성 실패");
+        };
+        let Ok(other_tab) = h
+            .browser_repo
+            .create_tab("https://other.example.com", "다른탭", false)
+            .await
+        else {
+            panic!("다른 탭 생성 실패");
+        };
+
+        // 1) 금지 도구(eval) -> SECURITY_TOAST_FORBIDDEN_TOOL
+        h.llm.set_stream_chunks(vec![
+            r#"{"tool":"eval","args":{"code":"alert(1)"}}"#.to_string(),
+        ]);
+        assert!(h
+            .service
+            .send_message(SendMessageInput {
+                session_id: session.id.clone(),
+                tab_id: tab.id.clone(),
+                text: "스크립트 실행".to_string(),
+                skip_interview: Some(true),
+                ..Default::default()
+            })
+            .await
+            .is_ok());
+        sleep(Duration::from_millis(80)).await;
+        assert!(h
+            .emitter
+            .finished
+            .lock()
+            .map(|v| v.last().is_some_and(|f| {
+                f.inline_error
+                    .as_ref()
+                    .is_some_and(|e| e.code == "SECURITY_TOAST_FORBIDDEN_TOOL")
+            }))
+            .unwrap_or(false));
+
+        // 2) @탭 범위 외 switch_tab -> SECURITY_TOAST_FORBIDDEN_TOOL
+        h.llm.set_stream_chunks(vec![format!(
+            r#"{{"tool":"switch_tab","args":{{"tabId":"{}"}}}}"#,
+            other_tab.id
+        )]);
+        assert!(h
+            .service
+            .send_message(SendMessageInput {
+                session_id: session.id.clone(),
+                tab_id: tab.id.clone(),
+                text: "다른 탭으로 이동".to_string(),
+                skip_interview: Some(true),
+                ..Default::default()
+            })
+            .await
+            .is_ok());
+        sleep(Duration::from_millis(80)).await;
+        assert!(h
+            .emitter
+            .finished
+            .lock()
+            .map(|v| v.last().is_some_and(|f| {
+                f.inline_error
+                    .as_ref()
+                    .is_some_and(|e| e.code == "SECURITY_TOAST_FORBIDDEN_TOOL")
+            }))
+            .unwrap_or(false));
+
+        // 3) 4단계 금전/불가역(결제하기) -> 자율 실행 모드에서도 강제 HITL + 외부 개입 시 일괄 정리
+        assert_eq!(h.service.set_autonomous_mode(true).await, Ok(true));
+        h.llm.set_stream_chunks(vec![
+            r#"{"tool":"click_element","args":{"aiId":"ai-1","label":"결제하기","x":120,"y":240}}"#
+                .to_string(),
+        ]);
+        let Ok((hitl_tid, _)) = h
+            .service
+            .send_message(SendMessageInput {
+                session_id: session.id.clone(),
+                tab_id: tab.id.clone(),
+                text: "결제 진행해 줘".to_string(),
+                skip_interview: Some(true),
+                ..Default::default()
+            })
+            .await
+        else {
+            panic!("전송 실패");
+        };
+        sleep(Duration::from_millis(80)).await;
+        assert!(h
+            .emitter
+            .hitl_approvals
+            .lock()
+            .map(|v| v.last().is_some_and(|a| a.forced_by_security))
+            .unwrap_or(false));
+
+        // 승인 카드 바깥 웹뷰 직접 입력 -> hitl:aborted_by_user + 오버레이 정리
+        h.service
+            .notify_hitl_aborted_by_user(&tab.id, &hitl_tid, "webview_input")
+            .await;
+        sleep(Duration::from_millis(60)).await;
+        assert!(h
+            .emitter
+            .hitl_aborts
+            .lock()
+            .map(|v| v.last().is_some_and(|a| a.trigger == "webview_input"))
+            .unwrap_or(false));
+        assert!(h
+            .webview
+            .cleared_overlay_tabs
+            .lock()
+            .map(|v| v.contains(&tab.id))
+            .unwrap_or(false));
+    }
+
+    #[tokio::test]
+    async fn dom_2회_재탐색_비전_1회_폴백_실패시_tool_failed를_반환한다() {
+        let Some(h) = setup_ai_harness(0).await else {
+            panic!("하네스 생성 실패");
+        };
+        let Ok((session, _, _)) = h.service.get_active_session().await else {
+            panic!("세션 조회 실패");
+        };
+        let Ok(tab) = h
+            .browser_repo
+            .create_tab("https://app.example.com", "앱", true)
+            .await
+        else {
+            panic!("탭 생성 실패");
+        };
+        assert_eq!(h.service.set_autonomous_mode(true).await, Ok(true));
+
+        // 초기 시도 + DOM 재탐색 2회 + 비전 좌표 폴백 1회 = 총 4회 실패 -> AI_INLINE_TOOL_FAILED
+        if let Ok(mut queue) = h.webview.mock_action_results.lock() {
+            for _ in 0..4 {
+                queue.push(crate::clients::webview::DomActionResult {
+                    ok: false,
+                    error: Some("요소 미발견".to_string()),
+                    ..Default::default()
+                });
+            }
+        }
+        h.llm.set_stream_chunks(vec![
+            r#"{"tool":"click_element","args":{"aiId":"ai-99","label":"다음"}}"#.to_string(),
+        ]);
+
+        assert!(h
+            .service
+            .send_message(SendMessageInput {
+                session_id: session.id.clone(),
+                tab_id: tab.id.clone(),
+                text: "다음 버튼 클릭해 줘".to_string(),
+                skip_interview: Some(true),
+                ..Default::default()
+            })
+            .await
+            .is_ok());
+        sleep(Duration::from_millis(120)).await;
+
+        assert_eq!(
+            h.webview.recorded_actions.lock().map(|v| v.len()).unwrap_or(0),
+            4
+        );
+        assert!(h
+            .emitter
+            .finished
+            .lock()
+            .map(|v| v.last().is_some_and(|f| {
+                f.inline_error
+                    .as_ref()
+                    .is_some_and(|e| e.code == "AI_INLINE_TOOL_FAILED")
             }))
             .unwrap_or(false));
     }

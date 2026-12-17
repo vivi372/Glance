@@ -50,6 +50,10 @@ impl AppError {
         Self::new("SECURITY_TOAST_VALIDATION_FAILED", reason)
     }
 
+    pub fn security_forbidden_tool(reason: impl Into<String>) -> Self {
+        Self::new("SECURITY_TOAST_FORBIDDEN_TOOL", reason)
+    }
+
     pub fn internal_toast(reason: impl Into<String>) -> Self {
         Self::new("SYSTEM_TOAST_INTERNAL_ERROR", reason)
     }
@@ -108,6 +112,10 @@ impl AppError {
 
     pub fn ai_inline_max_steps_reached(message: impl Into<String>) -> Self {
         Self::new("AI_INLINE_MAX_STEPS_REACHED", message)
+    }
+
+    pub fn ai_inline_tool_failed(message: impl Into<String>) -> Self {
+        Self::new("AI_INLINE_TOOL_FAILED", message)
     }
 }
 

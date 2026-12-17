@@ -116,6 +116,28 @@ impl AiEventEmitter for TauriAiEmitter {
     fn emit_task_finished(&self, payload: AiTaskFinishedEvent) {
         let _ = self.app_handle.emit("ai:task_finished", payload);
     }
+
+    fn emit_cursor_moved(&self, payload: crate::domains::ai_agent::service::AiCursorMovedEvent) {
+        let _ = self.app_handle.emit("ai:cursor_moved", payload);
+    }
+
+    fn emit_tool_step(&self, payload: crate::domains::ai_agent::service::AiToolStepEvent) {
+        let _ = self.app_handle.emit("ai:tool_step", payload);
+    }
+
+    fn emit_hitl_approval_requested(
+        &self,
+        payload: crate::domains::ai_agent::service::HitlApprovalRequestedEvent,
+    ) {
+        let _ = self.app_handle.emit("hitl:approval_requested", payload);
+    }
+
+    fn emit_hitl_aborted_by_user(
+        &self,
+        payload: crate::domains::ai_agent::service::HitlAbortedByUserEvent,
+    ) {
+        let _ = self.app_handle.emit("hitl:aborted_by_user", payload);
+    }
 }
 
 pub fn run() {
@@ -213,6 +235,31 @@ pub fn run() {
                 ai_emitter,
             ));
 
+            let ai_for_resolve = Arc::clone(&ai_agent_service);
+            let ai_for_abort = Arc::clone(&ai_agent_service);
+            browser_service.set_hitl_hooks(
+                Arc::new(move |task_id, action_id, decision, modified_text, reject_reason| {
+                    let svc = Arc::clone(&ai_for_resolve);
+                    let tid = task_id.to_string();
+                    let aid = action_id.to_string();
+                    let dec = decision.to_string();
+                    tauri::async_runtime::spawn(async move {
+                        let _ = svc
+                            .resolve_hitl_action(&tid, &aid, &dec, modified_text, reject_reason)
+                            .await;
+                    });
+                }),
+                Arc::new(move |tab_id, task_id, trigger| {
+                    let svc = Arc::clone(&ai_for_abort);
+                    let tab = tab_id.to_string();
+                    let tid = task_id.to_string();
+                    let trig = trigger.to_string();
+                    tauri::async_runtime::spawn(async move {
+                        svc.notify_hitl_aborted_by_user(&tab, &tid, &trig).await;
+                    });
+                }),
+            );
+
             if let Err(keychain_err) =
                 tauri::async_runtime::block_on(settings_service.check_keyring_availability())
             {
@@ -294,6 +341,7 @@ pub fn run() {
             domains::ai_agent::controller::ai_grant_sensitive_override,
             domains::ai_agent::controller::ai_abort_task,
             domains::ai_agent::controller::ai_set_autonomous_mode,
+            domains::ai_agent::controller::hitl_resolve_action,
         ]);
 
     if let Err(err) = builder.run(tauri::generate_context!()) {

@@ -11,6 +11,72 @@ use crate::shared::logger::{log_info, log_warn};
 
 const CONTEXT_MENU_SCRIPT_TEMPLATE: &str = include_str!("../../scripts/context_menu.js");
 const CONTEXT_COLLECT_SCRIPT_TEMPLATE: &str = include_str!("../../scripts/context_collect.js");
+const AGENT_CURSOR_HITL_SCRIPT_TEMPLATE: &str =
+    include_str!("../../scripts/agent_cursor_hitl.js");
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct DomActionRequest {
+    pub tool_name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ai_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub x: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub y: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub replace: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub value: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub delta_x: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub delta_y: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub timeout_ms: Option<u64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct DomActionResult {
+    pub ok: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub input_length: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub x: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub y: Option<i32>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct HitlPopoverRequest {
+    pub task_id: String,
+    pub action_id: String,
+    pub tab_id: String,
+    pub tool_name: String,
+    pub target_tag: String,
+    pub target_label: String,
+    pub cursor_coord: HitlCursorCoord,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub input_value: Option<String>,
+    pub forced_by_security: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub security_reason: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct HitlCursorCoord {
+    pub x: i32,
+    pub y: i32,
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -92,6 +158,16 @@ pub trait WebviewRuntimeHooks: Send + Sync {
     fn should_block_request(&self, request_url: &str, page_host: &str) -> bool;
     fn on_selection_asked(&self, tab_id: &str, selected_text: &str);
     fn on_region_captured(&self, tab_id: &str, crop_base64: &str, width: u32, height: u32);
+    fn on_hitl_resolved(
+        &self,
+        _task_id: &str,
+        _action_id: &str,
+        _decision: &str,
+        _modified_text: Option<String>,
+        _reject_reason: Option<String>,
+    ) {
+    }
+    fn on_hitl_aborted_by_user(&self, _tab_id: &str, _task_id: &str, _trigger: &str) {}
 }
 
 #[async_trait]
@@ -129,6 +205,25 @@ pub trait WebviewController: Send + Sync {
         webview_id: &str,
         previous_body: &str,
     ) -> AppResult<DomDiffSummary>;
+    async fn execute_dom_action(
+        &self,
+        webview_id: &str,
+        action: DomActionRequest,
+    ) -> AppResult<DomActionResult>;
+    async fn show_ai_cursor(
+        &self,
+        webview_id: &str,
+        x: i32,
+        y: i32,
+        action_type: &str,
+        target_label: Option<&str>,
+    ) -> AppResult<()>;
+    async fn show_hitl_popover(
+        &self,
+        webview_id: &str,
+        payload: HitlPopoverRequest,
+    ) -> AppResult<()>;
+    async fn clear_ai_overlays(&self, webview_id: &str) -> AppResult<()>;
 }
 
 /// Tauri v2 `add_child` 기반 자식 WebView2 및 투명 플로팅 오버레이 창 제어 어댑터입니다.
@@ -138,6 +233,7 @@ pub struct TauriWebviewController {
     hooks: Arc<RwLock<Option<Arc<dyn WebviewRuntimeHooks>>>>,
     boosts: Arc<RwLock<Vec<BoostScriptEntry>>>,
     pending_dom_collect: Arc<RwLock<HashMap<String, tokio::sync::oneshot::Sender<RawDomContext>>>>,
+    pending_dom_actions: Arc<RwLock<HashMap<String, tokio::sync::oneshot::Sender<DomActionResult>>>>,
 }
 
 impl TauriWebviewController {
@@ -148,6 +244,7 @@ impl TauriWebviewController {
             hooks: Arc::new(RwLock::new(None)),
             boosts: Arc::new(RwLock::new(Vec::new())),
             pending_dom_collect: Arc::new(RwLock::new(HashMap::new())),
+            pending_dom_actions: Arc::new(RwLock::new(HashMap::new())),
         }
     }
 
@@ -210,9 +307,10 @@ impl WebviewController for TauriWebviewController {
         let ctx_token = Uuid::new_v4().to_string();
         let boost_script = build_boost_injection_script(&self.boosts);
         let init_script = format!(
-            "{}\n{}\n{}",
+            "{}\n{}\n{}\n{}",
             CONTEXT_MENU_SCRIPT_TEMPLATE.replace("__GLANCE_CTX_TOKEN__", &ctx_token),
             CONTEXT_COLLECT_SCRIPT_TEMPLATE.replace("__GLANCE_CTX_TOKEN__", &ctx_token),
+            AGENT_CURSOR_HITL_SCRIPT_TEMPLATE.replace("__GLANCE_CTX_TOKEN__", &ctx_token),
             boost_script
         );
 
@@ -221,6 +319,7 @@ impl WebviewController for TauriWebviewController {
         let hosts_for_nav = Arc::clone(&self.tab_hosts);
         let hooks_for_nav = Arc::clone(&self.hooks);
         let pending_dom_for_nav = Arc::clone(&self.pending_dom_collect);
+        let pending_actions_for_nav = Arc::clone(&self.pending_dom_actions);
 
         let hooks_for_load = Arc::clone(&self.hooks);
         let tab_for_load = webview_id.to_string();
@@ -349,6 +448,85 @@ impl WebviewController for TauriWebviewController {
                                         }
                                     }
                                 });
+                            }
+                        }
+                    } else if nav_url.host_str() == Some("dom-action-result") {
+                        let mut token: Option<String> = None;
+                        let mut request_id: Option<String> = None;
+                        let mut payload: Option<String> = None;
+                        for (k, v) in nav_url.query_pairs() {
+                            match k.as_ref() {
+                                "token" => token = Some(v.into_owned()),
+                                "requestId" => request_id = Some(v.into_owned()),
+                                "payload" => payload = Some(v.into_owned()),
+                                _ => {}
+                            }
+                        }
+                        if token.as_deref() == Some(ctx_token.as_str()) {
+                            if let (Some(req_id), Some(json_str)) = (request_id, payload) {
+                                if let Ok(parsed_res) =
+                                    serde_json::from_str::<DomActionResult>(&json_str)
+                                {
+                                    if let Ok(mut guard) = pending_actions_for_nav.write() {
+                                        if let Some(tx) = guard.remove(&req_id) {
+                                            let _ = tx.send(parsed_res);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    } else if nav_url.host_str() == Some("hitl-resolve") {
+                        let mut token: Option<String> = None;
+                        let mut task_id: Option<String> = None;
+                        let mut action_id: Option<String> = None;
+                        let mut decision: Option<String> = None;
+                        let mut modified_text: Option<String> = None;
+                        let mut reject_reason: Option<String> = None;
+                        for (k, v) in nav_url.query_pairs() {
+                            match k.as_ref() {
+                                "token" => token = Some(v.into_owned()),
+                                "taskId" => task_id = Some(v.into_owned()),
+                                "actionId" => action_id = Some(v.into_owned()),
+                                "decision" => decision = Some(v.into_owned()),
+                                "modifiedText" => modified_text = Some(v.into_owned()),
+                                "rejectReason" => reject_reason = Some(v.into_owned()),
+                                _ => {}
+                            }
+                        }
+                        if token.as_deref() == Some(ctx_token.as_str()) {
+                            if let (Some(tid), Some(aid), Some(dec), Ok(guard)) =
+                                (task_id, action_id, decision, hooks_for_nav.read())
+                            {
+                                if let Some(hooks) = guard.as_ref() {
+                                    hooks.on_hitl_resolved(
+                                        &tid,
+                                        &aid,
+                                        &dec,
+                                        modified_text,
+                                        reject_reason,
+                                    );
+                                }
+                            }
+                        }
+                    } else if nav_url.host_str() == Some("hitl-aborted") {
+                        let mut token: Option<String> = None;
+                        let mut task_id: Option<String> = None;
+                        let mut trigger: Option<String> = None;
+                        for (k, v) in nav_url.query_pairs() {
+                            match k.as_ref() {
+                                "token" => token = Some(v.into_owned()),
+                                "taskId" => task_id = Some(v.into_owned()),
+                                "trigger" => trigger = Some(v.into_owned()),
+                                _ => {}
+                            }
+                        }
+                        if token.as_deref() == Some(ctx_token.as_str()) {
+                            if let (Some(tid), Some(trig), Ok(guard)) =
+                                (task_id, trigger, hooks_for_nav.read())
+                            {
+                                if let Some(hooks) = guard.as_ref() {
+                                    hooks.on_hitl_aborted_by_user(&tab_for_nav, &tid, &trig);
+                                }
                             }
                         }
                     }
@@ -694,6 +872,86 @@ impl WebviewController for TauriWebviewController {
     ) -> AppResult<DomDiffSummary> {
         Ok(DomDiffSummary::default())
     }
+
+    async fn execute_dom_action(
+        &self,
+        webview_id: &str,
+        action: DomActionRequest,
+    ) -> AppResult<DomActionResult> {
+        let Some(wv) = self.child_webview(webview_id) else {
+            return Err(AppError::internal_toast("대상 웹뷰를 찾을 수 없습니다."));
+        };
+        let req_id = Uuid::new_v4().to_string();
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        if let Ok(mut guard) = self.pending_dom_actions.write() {
+            guard.insert(req_id.clone(), tx);
+        }
+        let action_json = serde_json::to_string(&action)
+            .map_err(|_| AppError::internal_toast("동작 요청을 직렬화할 수 없습니다."))?;
+        let script = format!(
+            "window.__GLANCE_AGENT_API__?.executeDomAction?.(\"{req_id}\", {action_json});"
+        );
+        wv.eval(&script)
+            .map_err(|_| AppError::internal_toast("웹뷰 동작 스크립트를 실행할 수 없습니다."))?;
+
+        let wait_ms = if action.tool_name == "wait_for" {
+            action.timeout_ms.unwrap_or(5000).min(20_000) + 500
+        } else {
+            5000
+        };
+        let res = tokio::time::timeout(std::time::Duration::from_millis(wait_ms), rx).await;
+        if let Ok(mut guard) = self.pending_dom_actions.write() {
+            guard.remove(&req_id);
+        }
+        match res {
+            Ok(Ok(r)) => Ok(r),
+            _ => Ok(DomActionResult {
+                ok: false,
+                error: Some("웹뷰 동작 응답 시간이 초과되었습니다.".to_string()),
+                ..Default::default()
+            }),
+        }
+    }
+
+    async fn show_ai_cursor(
+        &self,
+        webview_id: &str,
+        x: i32,
+        y: i32,
+        action_type: &str,
+        target_label: Option<&str>,
+    ) -> AppResult<()> {
+        if let Some(wv) = self.child_webview(webview_id) {
+            let label_json = serde_json::to_string(&target_label).unwrap_or_else(|_| "null".into());
+            let action_json = serde_json::to_string(action_type).unwrap_or_else(|_| "\"move\"".into());
+            let script = format!(
+                "window.__GLANCE_AGENT_API__?.showCursor?.({x}, {y}, {action_json}, {label_json});"
+            );
+            let _ = wv.eval(&script);
+        }
+        Ok(())
+    }
+
+    async fn show_hitl_popover(
+        &self,
+        webview_id: &str,
+        payload: HitlPopoverRequest,
+    ) -> AppResult<()> {
+        if let Some(wv) = self.child_webview(webview_id) {
+            let json = serde_json::to_string(&payload)
+                .map_err(|_| AppError::internal_toast("승인 카드 데이터를 직렬화할 수 없습니다."))?;
+            let script = format!("window.__GLANCE_AGENT_API__?.showHitlPopover?.({json});");
+            let _ = wv.eval(&script);
+        }
+        Ok(())
+    }
+
+    async fn clear_ai_overlays(&self, webview_id: &str) -> AppResult<()> {
+        if let Some(wv) = self.child_webview(webview_id) {
+            let _ = wv.eval("window.__GLANCE_AGENT_API__?.clearOverlays?.();");
+        }
+        Ok(())
+    }
 }
 
 fn build_boost_injection_script(boosts: &Arc<RwLock<Vec<BoostScriptEntry>>>) -> String {
@@ -779,6 +1037,11 @@ pub struct MockWebviewController {
     pub mock_dom_by_tab: Mutex<HashMap<String, RawDomContext>>,
     pub mock_screenshots_by_tab: Mutex<HashMap<String, Vec<u8>>>,
     pub mask_applied_tabs: Mutex<Vec<String>>,
+    pub mock_action_results: Mutex<Vec<DomActionResult>>,
+    pub recorded_actions: Mutex<Vec<(String, DomActionRequest)>>,
+    pub cursor_events: Mutex<Vec<(String, i32, i32, String)>>,
+    pub hitl_popovers: Mutex<Vec<HitlPopoverRequest>>,
+    pub cleared_overlay_tabs: Mutex<Vec<String>>,
 }
 
 impl MockWebviewController {
@@ -995,6 +1258,61 @@ impl WebviewController for MockWebviewController {
                 "화면 변화가 없습니다.".to_string()
             },
         })
+    }
+
+    async fn execute_dom_action(
+        &self,
+        webview_id: &str,
+        action: DomActionRequest,
+    ) -> AppResult<DomActionResult> {
+        let input_len = action.text.as_ref().map(|t| t.chars().count());
+        if let Ok(mut rec) = self.recorded_actions.lock() {
+            rec.push((webview_id.to_string(), action));
+        }
+        if let Ok(mut queue) = self.mock_action_results.lock() {
+            if !queue.is_empty() {
+                return Ok(queue.remove(0));
+            }
+        }
+        Ok(DomActionResult {
+            ok: true,
+            error: None,
+            input_length: input_len,
+            x: Some(120),
+            y: Some(240),
+        })
+    }
+
+    async fn show_ai_cursor(
+        &self,
+        webview_id: &str,
+        x: i32,
+        y: i32,
+        action_type: &str,
+        _target_label: Option<&str>,
+    ) -> AppResult<()> {
+        if let Ok(mut guard) = self.cursor_events.lock() {
+            guard.push((webview_id.to_string(), x, y, action_type.to_string()));
+        }
+        Ok(())
+    }
+
+    async fn show_hitl_popover(
+        &self,
+        _webview_id: &str,
+        payload: HitlPopoverRequest,
+    ) -> AppResult<()> {
+        if let Ok(mut guard) = self.hitl_popovers.lock() {
+            guard.push(payload);
+        }
+        Ok(())
+    }
+
+    async fn clear_ai_overlays(&self, webview_id: &str) -> AppResult<()> {
+        if let Ok(mut guard) = self.cleared_overlay_tabs.lock() {
+            guard.push(webview_id.to_string());
+        }
+        Ok(())
     }
 }
 

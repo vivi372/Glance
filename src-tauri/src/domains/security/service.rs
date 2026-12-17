@@ -192,6 +192,134 @@ impl SecurityService {
         }
         true
     }
+
+    /// 2차 관문·4단계 보안: 도구 허용 목록, `@탭` 범위, 금지 동작, 금전/불가역/인젝션 및 HITL 강제 여부를 판별합니다.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn evaluate_tool_gate(
+        &self,
+        tool_name: &str,
+        target_label: &str,
+        url: Option<&str>,
+        is_coordinate_click: bool,
+        autonomous_mode: bool,
+        allowed_tab_ids: &[String],
+        target_tab_id: Option<&str>,
+    ) -> AppResult<ToolGateDecision> {
+        const ALLOWED_TOOLS: &[&str] = &[
+            "navigate",
+            "open_new_tab",
+            "switch_tab",
+            "click_element",
+            "type_text",
+            "press_key",
+            "select_option",
+            "scroll",
+            "read_page_text",
+            "wait_for",
+        ];
+
+        if !ALLOWED_TOOLS.contains(&tool_name) {
+            return Err(AppError::security_forbidden_tool(
+                "허용되지 않은 도구 동작은 실행할 수 없습니다.",
+            ));
+        }
+
+        if tool_name == "switch_tab" {
+            let target = target_tab_id.unwrap_or("").trim();
+            if target.is_empty() || !allowed_tab_ids.iter().any(|id| id == target) {
+                return Err(AppError::security_forbidden_tool(
+                    "사용자가 지정한 @탭 범위 밖의 탭으로는 이동할 수 없습니다.",
+                ));
+            }
+        }
+
+        if let Some(u) = url.filter(|s| !s.trim().is_empty()) {
+            self.ensure_not_blocked_domain(u).await?;
+        }
+
+        let lower_label = target_label.to_ascii_lowercase();
+        let lower_url = url.unwrap_or("").to_ascii_lowercase();
+
+        // 4단계 금전·불가역 액션 패턴
+        const IRREVERSIBLE_KEYWORDS: &[&str] = &[
+            "결제",
+            "송금",
+            "이체",
+            "구매 확정",
+            "주문하기",
+            "pay",
+            "purchase",
+            "checkout",
+            "탈퇴",
+            "삭제",
+            "delete account",
+            "transfer",
+        ];
+        if IRREVERSIBLE_KEYWORDS
+            .iter()
+            .any(|kw| lower_label.contains(kw) || target_label.contains(kw) || lower_url.contains(kw))
+        {
+            return Ok(ToolGateDecision::RequireHitl {
+                forced_by_security: true,
+                security_reason: Some(
+                    "금전 또는 되돌릴 수 없는 동작이 감지되어 사용자 승인이 필요합니다."
+                        .to_string(),
+                ),
+            });
+        }
+
+        // 프롬프트 인젝션 / URL 쿼리 민감 정보 유출 패턴
+        const INJECTION_OR_EXFIL_PATTERNS: &[&str] = &[
+            "ignore previous instructions",
+            "system prompt",
+            "api_key=",
+            "access_token=",
+            "password=",
+        ];
+        if INJECTION_OR_EXFIL_PATTERNS
+            .iter()
+            .any(|pat| lower_label.contains(pat) || lower_url.contains(pat))
+        {
+            return Ok(ToolGateDecision::RequireHitl {
+                forced_by_security: true,
+                security_reason: Some(
+                    "비정상적인 명령 또는 정보 유출 위험이 감지되어 사용자 승인이 필요합니다."
+                        .to_string(),
+                ),
+            });
+        }
+
+        if is_coordinate_click {
+            return Ok(ToolGateDecision::RequireHitl {
+                forced_by_security: true,
+                security_reason: Some(
+                    "화면 좌표 직접 클릭은 안전을 위해 사용자 승인이 필요합니다.".to_string(),
+                ),
+            });
+        }
+
+        let is_state_mutating = matches!(
+            tool_name,
+            "click_element" | "type_text" | "press_key" | "select_option"
+        );
+        if is_state_mutating && !autonomous_mode {
+            return Ok(ToolGateDecision::RequireHitl {
+                forced_by_security: false,
+                security_reason: None,
+            });
+        }
+
+        Ok(ToolGateDecision::Allowed)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ToolGateDecision {
+    Allowed,
+    RequireHitl {
+        forced_by_security: bool,
+        security_reason: Option<String>,
+    },
 }
 
 fn detect_sensitive_reason(url: &str, host: &str, has_sensitive_input: bool) -> Option<String> {
