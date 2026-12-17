@@ -10,6 +10,7 @@ import type {
   AiToolStepPayload,
   BrowserRegionCapturedPayload,
   BrowserSelectionAskedPayload,
+  BrowserWebviewCrashedPayload,
 } from '../../../shared/types/ipc';
 import { useAiOverlayStore } from '../store/aiOverlayStore';
 
@@ -27,6 +28,7 @@ export function useAiOverlayEvents(): void {
   const applyStreamChunk = useAiOverlayStore((s) => s.applyStreamChunk);
   const applyToolStep = useAiOverlayStore((s) => s.applyToolStep);
   const applyTaskFinished = useAiOverlayStore((s) => s.applyTaskFinished);
+  const applyWebviewCrashed = useAiOverlayStore((s) => s.applyWebviewCrashed);
 
   useEffect(() => {
     let disposed = false;
@@ -57,6 +59,9 @@ export function useAiOverlayEvents(): void {
         ),
         listenEvent<AiToolStepPayload>('ai:tool_step', (p) => applyToolStep(p)),
         listenEvent<AiTaskFinishedPayload>('ai:task_finished', (p) => applyTaskFinished(p)),
+        listenEvent<BrowserWebviewCrashedPayload>('browser:webview_crashed', (p) =>
+          applyWebviewCrashed(p.tabId),
+        ),
       ]);
 
       if (disposed) {
@@ -82,6 +87,7 @@ export function useAiOverlayEvents(): void {
     applyStreamChunk,
     applyTaskFinished,
     applyToolStep,
+    applyWebviewCrashed,
     setOverlayState,
     setQuoteText,
     setRegionCropBase64,

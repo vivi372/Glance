@@ -4,6 +4,7 @@ import type {
   AiCursorMovedPayload,
   AiStatusChangedPayload,
   AiTaskFinishedPayload,
+  BrowserWebviewCrashedPayload,
   HitlAbortedByUserPayload,
   HitlApprovalRequestedPayload,
 } from '../../../shared/types/ipc';
@@ -14,7 +15,7 @@ import { useHitlStore } from '../store/hitlStore';
  * 이벤트를 구독해 AI 가짜 커서와 인라인 HITL 승인 상태를 동기화한다.
  */
 export function useHitlEvents(): void {
-  const setWebviewState = useHitlStore((s) => s.setWebviewState);
+  const setStatusState = useHitlStore((s) => s.setStatusState);
   const applyCursorMoved = useHitlStore((s) => s.applyCursorMoved);
   const applyApprovalRequested = useHitlStore((s) => s.applyApprovalRequested);
   const clearApprovalAndCursor = useHitlStore((s) => s.clearApprovalAndCursor);
@@ -26,7 +27,7 @@ export function useHitlEvents(): void {
     const register = async () => {
       const fns = await Promise.all([
         listenEvent<AiStatusChangedPayload>('ai:status_changed', (p) => {
-          setWebviewState(p.webviewState);
+          setStatusState(p.tabId, p.webviewState);
           if (p.webviewState === 'Idle') {
             clearApprovalAndCursor();
           }
@@ -39,6 +40,16 @@ export function useHitlEvents(): void {
           clearApprovalAndCursor(p.trigger),
         ),
         listenEvent<AiTaskFinishedPayload>('ai:task_finished', () => clearApprovalAndCursor()),
+        listenEvent<BrowserWebviewCrashedPayload>('browser:webview_crashed', (p) => {
+          const state = useHitlStore.getState();
+          if (
+            state.activeTabId === p.tabId ||
+            state.cursor?.tabId === p.tabId ||
+            state.pendingApproval?.tabId === p.tabId
+          ) {
+            clearApprovalAndCursor('webview_crashed');
+          }
+        }),
       ]);
 
       if (disposed) {
@@ -56,5 +67,5 @@ export function useHitlEvents(): void {
         fn();
       }
     };
-  }, [applyApprovalRequested, applyCursorMoved, clearApprovalAndCursor, setWebviewState]);
+  }, [applyApprovalRequested, applyCursorMoved, clearApprovalAndCursor, setStatusState]);
 }

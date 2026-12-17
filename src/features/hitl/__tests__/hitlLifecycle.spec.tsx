@@ -37,7 +37,7 @@ describe('hitl lifecycle integration', () => {
 
   it('hitl:approval_requested 및 hitl:aborted_by_user 이벤트 처리와 언마운트 리스너 해제를 검증한다', async () => {
     const handlers: Record<string, (payload: unknown) => void> = {};
-    const unlistenFns = Array.from({ length: 5 }, () => vi.fn<() => void>());
+    const unlistenFns = Array.from({ length: 6 }, () => vi.fn<() => void>());
     let idx = 0;
 
     vi.spyOn(tauriClient, 'listenEvent').mockImplementation(async (name, handler) => {
@@ -74,6 +74,44 @@ describe('hitl lifecycle integration', () => {
     expect(useHitlStore.getState().webviewState).toBe('Idle');
     expect(useHitlStore.getState().pendingApproval).toBeNull();
     expect(useHitlStore.getState().lastAbortedTrigger).toBe('webview_input');
+
+    // browser:webview_crashed 수신 시 크래시 탭의 커서와 승인 카드를 즉시 제거한다
+    await act(async () => {
+      handlers['hitl:approval_requested']?.({
+        taskId: 'task-2',
+        actionId: 'act-2',
+        tabId: 'tab-crashed',
+        toolName: 'click_element',
+        targetTag: 'button',
+        targetLabel: '결제',
+        cursorCoord: { x: 100, y: 120 },
+        forcedBySecurity: true,
+      });
+      handlers['browser:webview_crashed']?.({ tabId: 'tab-crashed', reason: 'crash' });
+    });
+    expect(useHitlStore.getState().webviewState).toBe('Idle');
+    expect(useHitlStore.getState().pendingApproval).toBeNull();
+    expect(useHitlStore.getState().cursor).toBeNull();
+    expect(useHitlStore.getState().lastAbortedTrigger).toBe('webview_crashed');
+
+    // Acting(광학 글로우) 상태에서 해당 탭 크래시 시 webviewState가 Idle로 정리되고 타 탭 크래시는 격리된다
+    await act(async () => {
+      handlers['ai:status_changed']?.({
+        taskId: 'task-3',
+        sessionId: 'sess-1',
+        tabId: 'tab-acting',
+        overlayState: 'StatusBar',
+        webviewState: 'Acting',
+      });
+      handlers['browser:webview_crashed']?.({ tabId: 'tab-other', reason: 'crash' });
+    });
+    expect(useHitlStore.getState().webviewState).toBe('Acting');
+
+    await act(async () => {
+      handlers['browser:webview_crashed']?.({ tabId: 'tab-acting', reason: 'crash' });
+    });
+    expect(useHitlStore.getState().webviewState).toBe('Idle');
+    expect(useHitlStore.getState().activeTabId).toBeNull();
 
     await act(async () => {
       root.unmount();

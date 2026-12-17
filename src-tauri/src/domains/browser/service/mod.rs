@@ -236,6 +236,7 @@ impl Default for BrowserRuntimeState {
 pub type HitlResolveCallback =
     Arc<dyn Fn(&str, &str, &str, Option<String>, Option<String>) + Send + Sync>;
 pub type HitlAbortCallback = Arc<dyn Fn(&str, &str, &str) + Send + Sync>;
+pub type WebviewCrashCallback = Arc<dyn Fn(&str) + Send + Sync>;
 
 pub struct BrowserService {
     repo: BrowserRepository,
@@ -251,6 +252,7 @@ pub struct BrowserService {
     download_cancellations: Mutex<HashMap<String, Arc<AtomicBool>>>,
     hitl_resolve_cb: std::sync::RwLock<Option<HitlResolveCallback>>,
     hitl_abort_cb: std::sync::RwLock<Option<HitlAbortCallback>>,
+    crash_hook: std::sync::RwLock<Option<WebviewCrashCallback>>,
 }
 
 impl BrowserService {
@@ -291,6 +293,14 @@ impl BrowserService {
             download_cancellations: Mutex::new(HashMap::new()),
             hitl_resolve_cb: std::sync::RwLock::new(None),
             hitl_abort_cb: std::sync::RwLock::new(None),
+            crash_hook: std::sync::RwLock::new(None),
+        }
+    }
+
+    /// 웹뷰 크래시 시 연결된 백그라운드 에이전트 작업을 중단하기 위한 콜백을 등록한다.
+    pub fn set_crash_hook(&self, hook: WebviewCrashCallback) {
+        if let Ok(mut g) = self.crash_hook.write() {
+            *g = Some(hook);
         }
     }
 

@@ -37,6 +37,7 @@ export const config: WebdriverIO.Config = {
             '@wdio/tauri-service',
             {
                 // tauri-driver가 PATH에 설치되어 있으며, 필요 시 EdgeDriver 자동 매칭을 지원합니다.
+                driverProvider: 'external',
                 autoInstallTauriDriver: true,
                 captureBackendLogs: true,
                 captureFrontendLogs: true,

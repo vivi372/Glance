@@ -234,16 +234,28 @@ export default function App({ bindings }: { bindings?: Unit6PublishingBindings }
 
   useEffect(() => {
     if (!bindings?.isTauri || !bindings?.syncedGroups) return;
-    setGroups(
-      bindings.syncedGroups.map((g) => ({
-        id: g.id,
-        name: g.name,
-        color: g.color,
-        isCollapsed: g.isCollapsed,
-        lastActiveTabId: null,
-      }))
+    const syncedTabs = bindings.syncedTabs ?? [];
+    setGroups((prev) =>
+      bindings.syncedGroups.map((g) => {
+        const groupTabs = syncedTabs.filter((t) => t.groupId === g.id);
+        const existing = prev.find((p) => p.id === g.id);
+        const preservedId =
+          existing?.lastActiveTabId && groupTabs.some((t) => t.id === existing.lastActiveTabId)
+            ? existing.lastActiveTabId
+            : null;
+        const latestTab = [...groupTabs].sort((a, b) =>
+          (b.lastActiveAt || '').localeCompare(a.lastActiveAt || ''),
+        )[0];
+        return {
+          id: g.id,
+          name: g.name,
+          color: g.color,
+          isCollapsed: g.isCollapsed,
+          lastActiveTabId: preservedId ?? latestTab?.id ?? null,
+        };
+      })
     );
-  }, [bindings?.isTauri, bindings?.syncedGroups]);
+  }, [bindings?.isTauri, bindings?.syncedGroups, bindings?.syncedTabs]);
 
   useEffect(() => {
     if (!bindings?.isTauri || !bindings?.syncedSplitState) return;
@@ -353,9 +365,31 @@ export default function App({ bindings }: { bindings?: Unit6PublishingBindings }
 
     if (ai.toolSteps.length > 0) {
       const latest = ai.toolSteps[ai.toolSteps.length - 1];
+      const toolLabelMap: Record<string, string> = {
+        read_page: '페이지 읽기',
+        read_page_text: '페이지 본문 읽기',
+        click_element: '요소 클릭',
+        type_text: '텍스트 입력',
+        press_key: '키 입력',
+        select_option: '옵션 선택',
+        scroll: '스크롤 이동',
+        scroll_page: '스크롤 이동',
+        navigate: '페이지 이동',
+        open_new_tab: '새 탭 열기',
+        switch_tab: '탭 전환',
+        wait_for: '응답 대기',
+      };
+      const statusLabelMap: Record<string, string> = {
+        running: '실행 중',
+        succeeded: '완료',
+        retrying: '재시도 중',
+        failed: '실패',
+      };
+      const toolText = toolLabelMap[latest.toolName] ?? '작업 처리';
+      const stateText = statusLabelMap[latest.status] ?? '진행 중';
       setStatusStep({
         key: latest.step,
-        text: `[${latest.step}/${latest.maxSteps}] ${latest.toolName}: ${latest.detail || latest.status}`,
+        text: `[${latest.step}/${latest.maxSteps}] ${toolText}: ${latest.detail || stateText}`,
       });
     } else if (ai.switchedModel) {
       setStatusStep({
@@ -588,8 +622,12 @@ export default function App({ bindings }: { bindings?: Unit6PublishingBindings }
     setSelectionPopup(null);
     setContextMenu(null);
     setProtectedOneTimeAllowed(false);
-    // 그룹의 마지막 활성(대표) 탭 기록 갱신
-    if (activeTab.groupId) {
+    // 그룹의 마지막 활성(대표) 탭 기록 갱신 (Tauri 동기화 전 초기 목업 탭으로 덮어쓰지 않음)
+    const isSyncedTabValid =
+      !bindings?.isTauri ||
+      !bindings?.syncedTabs ||
+      bindings.syncedTabs.some((t) => t.id === activeTab.id);
+    if (activeTab.groupId && isSyncedTabValid) {
       setGroups((prev) =>
         prev.map((g) => (g.id === activeTab.groupId ? { ...g, lastActiveTabId: activeTab.id } : g))
       );
@@ -1088,7 +1126,9 @@ export default function App({ bindings }: { bindings?: Unit6PublishingBindings }
   useEffect(() => {
     const onKeyDown = (e) => {
       if (e.key === 'Escape') {
-        if (miniPreview) {
+        if (tabSwitcherOpen) {
+          return;
+        } else if (miniPreview) {
           void bindings?.onClosePreview?.();
           setMiniPreview(null);
         } else if (findBarOpen) {

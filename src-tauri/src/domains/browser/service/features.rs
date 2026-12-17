@@ -678,6 +678,11 @@ impl BrowserService {
 
     pub fn report_webview_crash(&self, tab_id: &str, reason: &str) {
         self.cancel_navigation_timeout(tab_id);
+        if let Ok(guard) = self.crash_hook.read() {
+            if let Some(hook) = guard.as_ref() {
+                hook(tab_id);
+            }
+        }
         self.emitter.emit_webview_crashed(WebviewCrashedEvent {
             tab_id: tab_id.to_string(),
             reason: reason.to_string(),

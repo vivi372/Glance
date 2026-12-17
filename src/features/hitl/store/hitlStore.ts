@@ -16,24 +16,31 @@ export interface HitlCursorState {
 
 export interface HitlState {
   webviewState: WebviewActingState;
+  activeTabId: string | null;
   cursor: HitlCursorState | null;
   pendingApproval: HitlApprovalRequestedPayload | null;
-  lastAbortedTrigger: HitlAbortedByUserPayload['trigger'] | null;
+  lastAbortedTrigger: HitlAbortedByUserPayload['trigger'] | 'webview_crashed' | null;
 
   setWebviewState: (webviewState: WebviewActingState) => void;
+  setStatusState: (tabId: string, webviewState: WebviewActingState) => void;
   applyCursorMoved: (payload: AiCursorMovedPayload) => void;
   applyApprovalRequested: (payload: HitlApprovalRequestedPayload) => void;
-  clearApprovalAndCursor: (trigger?: HitlAbortedByUserPayload['trigger']) => void;
+  clearApprovalAndCursor: (
+    trigger?: HitlAbortedByUserPayload['trigger'] | 'webview_crashed',
+  ) => void;
   reset: () => void;
 }
 
 export const useHitlStore = create<HitlState>((set) => ({
   webviewState: 'Idle',
+  activeTabId: null,
   cursor: null,
   pendingApproval: null,
   lastAbortedTrigger: null,
 
   setWebviewState: (webviewState) => set({ webviewState }),
+  setStatusState: (activeTabId, webviewState) =>
+    set({ activeTabId: webviewState === 'Idle' ? null : activeTabId, webviewState }),
 
   applyCursorMoved: (payload) =>
     set({
@@ -62,6 +69,7 @@ export const useHitlStore = create<HitlState>((set) => ({
   clearApprovalAndCursor: (trigger) =>
     set((state) => ({
       webviewState: 'Idle',
+      activeTabId: null,
       cursor: null,
       pendingApproval: null,
       lastAbortedTrigger: trigger ?? state.lastAbortedTrigger,
@@ -70,6 +78,7 @@ export const useHitlStore = create<HitlState>((set) => ({
   reset: () =>
     set({
       webviewState: 'Idle',
+      activeTabId: null,
       cursor: null,
       pendingApproval: null,
       lastAbortedTrigger: null,

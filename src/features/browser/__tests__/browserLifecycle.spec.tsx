@@ -374,4 +374,114 @@ describe('browser lifecycle & GlancePublishing DOM integration', () => {
     expect(onGetAutocomplete).toHaveBeenCalledWith('glance');
     expect(container.textContent).toContain('Glance Docs');
   });
+
+  it('접힌 그룹 스택에서 Ctrl+↓/↑ 세로 펼침·접기와 syncedGroups lastActiveTabId 매핑을 검증한다', async () => {
+    const bindings: Unit6PublishingBindings = {
+      isTauri: true,
+      syncedGroups: [
+        {
+          id: 'grp-research',
+          name: '리서치',
+          color: '#3B82F6',
+          orderIndex: 0,
+          isCollapsed: true,
+          createdAt: '2026-12-17T00:00:00Z',
+          updatedAt: '2026-12-17T00:00:00Z',
+        },
+      ],
+      syncedTabs: [
+        {
+          id: 'tab-other-active',
+          url: 'https://active.example.com',
+          title: '다른 활성 탭',
+          orderIndex: 0,
+          isActive: true,
+          isSleeping: false,
+          isPinned: false,
+          isMuted: false,
+          lastActiveAt: '2026-12-17T06:00:00Z',
+          createdAt: '2026-12-17T00:00:00Z',
+          updatedAt: '2026-12-17T06:00:00Z',
+        },
+        {
+          id: 'tab-old',
+          groupId: 'grp-research',
+          url: 'https://old.example.com',
+          title: '오래된 리서치 탭',
+          orderIndex: 1,
+          isActive: false,
+          isSleeping: false,
+          isPinned: false,
+          isMuted: false,
+          lastActiveAt: '2026-12-17T01:00:00Z',
+          createdAt: '2026-12-17T00:00:00Z',
+          updatedAt: '2026-12-17T01:00:00Z',
+        },
+        {
+          id: 'tab-latest',
+          groupId: 'grp-research',
+          url: 'https://latest.example.com',
+          title: '최신 리서치 대표 탭',
+          orderIndex: 2,
+          isActive: false,
+          isSleeping: false,
+          isPinned: false,
+          isMuted: false,
+          lastActiveAt: '2026-12-17T05:00:00Z',
+          createdAt: '2026-12-17T00:00:00Z',
+          updatedAt: '2026-12-17T05:00:00Z',
+        },
+      ],
+    };
+
+    await act(async () => {
+      root.render(<GlancePublishing bindings={bindings} />);
+    });
+
+    // Ctrl+Tab 으로 스위처 오픈 -> 접힌 그룹의 대표 탭(lastActiveAt 최신: 최신 리서치 대표 탭)만 렌더링 확인
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', ctrlKey: true, bubbles: true }));
+    });
+    expect(container.textContent).toContain('최신 리서치 대표 탭');
+    expect(container.textContent).not.toContain('오래된 리서치 탭');
+
+    // ArrowLeft로 접힌 그룹 스택(인덱스 0)에 포커스 이동 후 Ctrl+ArrowDown -> 그룹 세로 펼침으로 두 멤버 탭 모두 노출
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }));
+    });
+    await act(async () => {
+      window.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'ArrowDown', ctrlKey: true, bubbles: true }),
+      );
+    });
+    expect(container.textContent).toContain('오래된 리서치 탭');
+    expect(container.textContent).toContain('최신 리서치 대표 탭');
+    expect(container.textContent).toContain('클릭 또는 Enter로 이동');
+
+    // Ctrl+ArrowUp -> 다시 접히면서 대표 탭만 유지
+    await act(async () => {
+      window.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'ArrowUp', ctrlKey: true, bubbles: true }),
+      );
+    });
+    expect(container.textContent).not.toContain('오래된 리서치 탭');
+    expect(container.textContent).toContain('최신 리서치 대표 탭');
+
+    // 다시 Ctrl+ArrowDown 으로 펼친 뒤 1차 Esc -> 스택만 접히고 스위처 유지, 2차 Esc -> 스위처 닫힘
+    await act(async () => {
+      window.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'ArrowDown', ctrlKey: true, bubbles: true }),
+      );
+    });
+    expect(container.textContent).toContain('오래된 리서치 탭');
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    });
+    expect(container.textContent).not.toContain('오래된 리서치 탭');
+    expect(container.textContent).toContain('최신 리서치 대표 탭');
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    });
+    expect(container.textContent).not.toContain('가로 이동');
+  });
 });
