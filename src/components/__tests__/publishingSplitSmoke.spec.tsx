@@ -2,9 +2,9 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import GlancePublishing from '../../../components/GlancePublishing';
-import { DownloadsInternalPage } from '../../downloads/components/DownloadsInternalPage';
-import { SettingsInternalPage } from '../../settings/components/SettingsInternalPage';
+import GlancePublishing from '../GlancePublishing';
+import { DownloadsInternalPage } from '../../features/downloads/components/DownloadsInternalPage';
+import { SettingsInternalPage } from '../../features/settings/components/SettingsInternalPage';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -78,10 +78,24 @@ describe('publishing split components smoke tests', () => {
     expect(container.textContent).toContain('다운로드 기록이 없습니다.');
   });
 
-  it('GlancePublishing이 새 탭(GlanceLogo) 및 Ctrl+K AI 오버레이 진입 시 크래시 없이 렌더링된다', async () => {
+  it('GlancePublishing이 새 탭(GlanceLogo), Ctrl+J(다운로드), 우클릭 컨텍스트 메뉴(Save/ImageIcon), Ctrl+K AI 오버레이를 크래시 없이 렌더링한다', async () => {
     await act(async () => {
       root.render(<GlancePublishing />);
     });
+
+    // 우클릭 컨텍스트 메뉴 오픈 확인 (Save / ImageIcon 렌더링)
+    const pane = container.querySelector('section');
+    expect(pane).not.toBeNull();
+    await act(async () => {
+      pane?.dispatchEvent(new MouseEvent('contextmenu', { clientX: 100, clientY: 100, bubbles: true }));
+    });
+    expect(container.textContent).toContain('페이지 저장');
+
+    // Ctrl+J로 다운로드 내부 페이지 오픈 확인 (downloads prop 전달 검증)
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'j', ctrlKey: true, bubbles: true }));
+    });
+    expect(container.textContent).toContain('샘플 다운로드 시작');
 
     // Ctrl+T로 새 탭 오픈 (GlanceLogo 렌더링 확인)
     await act(async () => {

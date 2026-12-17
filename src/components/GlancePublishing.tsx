@@ -44,6 +44,8 @@ import {
   Maximize2,
   GripVertical,
   ArrowLeftRight,
+  Save,
+  Image as ImageIcon,
 } from 'lucide-react';
 
 
@@ -2316,6 +2318,7 @@ export default function App({ bindings }: { bindings?: Unit6PublishingBindings }
 
             {tab.type === 'downloads' && (
               <DownloadsInternalPage
+                downloads={downloads}
                 onTriggerSampleDownload={triggerSampleDownload}
                 onCancelDownload={(id) => {
                   void bindings?.onCancelDownload?.(id);
@@ -3165,7 +3168,6 @@ export default function App({ bindings }: { bindings?: Unit6PublishingBindings }
         dockMoreOpen={dockMoreOpen}
         dockVisible={dockVisible}
         domainHovered={domainHovered}
-        downloads={downloads}
         findBarOpen={findBarOpen}
         findQuery={findQuery}
         handleNewTab={handleNewTab}
