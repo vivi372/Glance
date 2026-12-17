@@ -1,0 +1,139 @@
+import { useEffect } from 'react';
+import { useFeedbackStore } from '../../../shared/api/feedbackStore';
+import { listenEvent } from '../../../shared/api/tauriClient';
+import type {
+  BrowserContextMenuActionPayload,
+  BrowserFindResultPayload,
+  BrowserNavigationUpdatedPayload,
+  BrowserTabStateChangedPayload,
+  BrowserWebviewCrashedPayload,
+} from '../../../shared/types/ipc';
+import { browserApi } from '../api/browserApi';
+import { useBrowserStore } from '../store/browserStore';
+
+/**
+ * `browser:context_menu_action` 10종 액션을 해당 IPC·스토어 동작으로 라우팅한다.
+ */
+export async function dispatchContextMenuAction(
+  payload: BrowserContextMenuActionPayload,
+): Promise<void> {
+  const store = useBrowserStore.getState();
+
+  switch (payload.action) {
+    case 'new_tab': {
+      await browserApi.createTab({ url: payload.linkUrl, activate: true });
+      const tabsRes = await browserApi.getTabs({ suppressAutoFeedback: true });
+      store.hydrateTabs(tabsRes.tabs, tabsRes.groups, tabsRes.splitState);
+      return;
+    }
+    case 'preview': {
+      if (!payload.linkUrl) return;
+      const res = await browserApi.openPreview(payload.linkUrl);
+      store.setMiniPreview({ previewId: res.previewId, url: res.url });
+      return;
+    }
+    case 'reader_mode': {
+      const content = await browserApi.getReaderContent(payload.tabId);
+      store.setReaderView(payload.tabId, content);
+      return;
+    }
+    case 'split_view': {
+      const res = await browserApi.setSplitView({ enabled: true, splitTabId: payload.tabId });
+      store.setSplitState(res.splitState);
+      return;
+    }
+    case 'print': {
+      await browserApi.printPage(payload.tabId);
+      return;
+    }
+    case 'save_page': {
+      await browserApi.savePage(payload.tabId, 'page', payload.linkUrl);
+      return;
+    }
+    case 'save_image': {
+      await browserApi.savePage(payload.tabId, 'image', payload.imageUrl);
+      return;
+    }
+    case 'open_external': {
+      const targetUrl = payload.linkUrl ?? store.tabs.find((t) => t.id === payload.tabId)?.url;
+      if (targetUrl) {
+        await browserApi.openExternal(targetUrl);
+      }
+      return;
+    }
+    case 'open_settings': {
+      await browserApi.navigate(payload.tabId, 'glance://settings');
+      return;
+    }
+    case 'copy_link': {
+      const urlToCopy = payload.linkUrl ?? store.tabs.find((t) => t.id === payload.tabId)?.url;
+      if (urlToCopy && typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(urlToCopy);
+      }
+    }
+  }
+}
+
+/**
+ * `browser:*` 실시간 Tauri 이벤트를 구독해 Zustand 스토어와 피드백 상태를 갱신한다.
+ */
+export function useBrowserEvents(): void {
+  const applyTabStateChanged = useBrowserStore((s) => s.applyTabStateChanged);
+  const applyNavigationUpdated = useBrowserStore((s) => s.applyNavigationUpdated);
+  const setFindResult = useBrowserStore((s) => s.setFindResult);
+  const showModal = useFeedbackStore((s) => s.showModal);
+
+  useEffect(() => {
+    let disposed = false;
+    const unlisteners: Array<() => void> = [];
+
+    const register = async () => {
+      const u1 = await listenEvent<BrowserTabStateChangedPayload>(
+        'browser:tab_state_changed',
+        (payload) => applyTabStateChanged(payload),
+      );
+      const u2 = await listenEvent<BrowserNavigationUpdatedPayload>(
+        'browser:navigation_updated',
+        (payload) => applyNavigationUpdated(payload),
+      );
+      const u3 = await listenEvent<BrowserFindResultPayload>(
+        'browser:find_result',
+        (payload) => setFindResult(payload),
+      );
+      const u4 = await listenEvent<BrowserWebviewCrashedPayload>(
+        'browser:webview_crashed',
+        () => {
+          showModal({
+            code: 'BROWSER_MODAL_WEBVIEW_CRASH',
+            message: '웹 페이지가 예기치 않게 종료되었습니다. 탭을 새로고침하거나 다시 열어 주세요.',
+          });
+        },
+      );
+      const u5 = await listenEvent<BrowserContextMenuActionPayload>(
+        'browser:context_menu_action',
+        (payload) => {
+          void dispatchContextMenuAction(payload).catch(() => {});
+        },
+      );
+
+      if (disposed) {
+        u1();
+        u2();
+        u3();
+        u4();
+        u5();
+        return;
+      }
+      unlisteners.push(u1, u2, u3, u4, u5);
+    };
+
+    void register();
+
+    return () => {
+      disposed = true;
+      for (const unlisten of unlisteners) {
+        unlisten();
+      }
+    };
+  }, [applyNavigationUpdated, applyTabStateChanged, setFindResult, showModal]);
+}

@@ -1,0 +1,130 @@
+import type { MutableRefObject } from 'react';
+import type {
+  AppSettingsDto,
+  AutocompleteItemDto,
+  BlockedDomainDto,
+  BrowserFindResultPayload,
+  DownloadDto,
+  FocusedPane,
+  HistoryActionType,
+  ProviderConfigDto,
+  ProviderType,
+  ReaderContentDto,
+  ResolvedTheme,
+  SiteBoostDto,
+  SitePermissionDecision,
+  SitePermissionDto,
+  SitePermissionType,
+  SplitStateDto,
+  TabDto,
+  TabGroupDto,
+} from './ipc';
+
+export interface ClearBrowsingDataOptions {
+  clearCookies: boolean;
+  clearCache: boolean;
+  clearHistory: boolean;
+}
+
+/**
+ * `GlancePublishing` 퍼블리싱 UI를 `features/`(`browser`, `downloads`, `settings`)에
+ * 비침습적으로 바인딩하기 위한 선택적 어댑터 인터페이스.
+ */
+export interface Unit6PublishingBindings {
+  isTauri?: boolean;
+  viewportRef?: MutableRefObject<HTMLElement | null>;
+  onActiveUrlChange?: (url: string | undefined) => void;
+  onOverlayOpenChange?: (open: boolean) => void;
+  onNavigate?: (tabId: string, rawInput: string) => Promise<void> | void;
+  onActivateTab?: (tabId: string) => Promise<void> | void;
+  onCreateTab?: (url?: string, groupId?: string) => Promise<void> | void;
+  onCloseTab?: (tabId: string) => Promise<void> | void;
+  onReopenClosedTab?: () => Promise<void> | void;
+  onTogglePinTab?: (tabId: string) => Promise<void> | void;
+  onToggleMuteTab?: (tabId: string) => Promise<void> | void;
+  onToggleTranslate?: (tabId: string) => Promise<void> | void;
+  onHistoryAction?: (tabId: string, action: HistoryActionType) => Promise<void> | void;
+  onToggleSplitView?: (
+    enabled: boolean,
+    splitTabId?: string,
+    splitRatio?: number,
+    focusedPane?: FocusedPane,
+  ) => Promise<void> | void;
+  onToggleAlwaysOnTop?: (pinned: boolean) => Promise<void> | void;
+  onFindInPage?: (tabId: string, query: string, forward?: boolean) => Promise<void> | void;
+  onSetZoom?: (tabId: string, zoomFactor: number) => Promise<void> | void;
+  onPrintPage?: (tabId: string) => Promise<void> | void;
+  onSavePage?: (tabId: string) => Promise<void> | void;
+  onOpenPreview?: (url: string) => Promise<void> | void;
+  onClosePreview?: () => Promise<void> | void;
+  onPromotePreview?: () => Promise<void> | void;
+  onOpenReader?: (tabId: string) => Promise<void> | void;
+  onCloseReader?: () => void;
+  onOpenExternal?: (url: string) => Promise<void> | void;
+  onGetTabThumbnails?: () => Promise<Record<string, string>> | void;
+  onUpsertGroup?: (req: {
+    id?: string;
+    name: string;
+    color: string;
+    isCollapsed?: boolean;
+  }) => Promise<void> | void;
+  onDeleteGroup?: (groupId: string) => Promise<void> | void;
+  onAssignTabGroup?: (tabId: string, groupId: string | null) => Promise<void> | void;
+  onUpsertBoost?: (req: {
+    id?: string;
+    domainPattern: string;
+    customCss: string;
+    customJs: string;
+    isEnabled: boolean;
+  }) => Promise<void> | void;
+  onDeleteBoost?: (id: string) => Promise<void> | void;
+  findResult?: BrowserFindResultPayload | null;
+  readerContent?: ReaderContentDto | null;
+  miniPreview?: { previewId?: string; url: string } | null;
+  syncedBoosts?: SiteBoostDto[];
+  onGetAutocomplete?: (
+    query: string,
+  ) => Promise<{ inlineSuggestion?: string; items: AutocompleteItemDto[] }> | void;
+  onUpdateSettings?: (patch: Partial<AppSettingsDto>) => Promise<void> | void;
+  onOpenDefaultBrowserSettings?: () => Promise<void> | void;
+  onUpsertBlockedDomain?: (domainPattern: string, isEnabled?: boolean) => Promise<void> | void;
+  onDeleteBlockedDomain?: (id: string) => Promise<void> | void;
+  onUpsertSitePermission?: (
+    domain: string,
+    permissionType: SitePermissionType,
+    decision: SitePermissionDecision,
+  ) => Promise<void> | void;
+  onClearBrowsingData?: (opts: ClearBrowsingDataOptions) => Promise<void> | void;
+  onTestProviderConnection?: (params: {
+    providerType: ProviderType;
+    baseUrl?: string;
+    model: string;
+    apiKey?: string;
+  }) => Promise<void> | void;
+  onSaveProvider?: (params: {
+    providerType: ProviderType;
+    baseUrl?: string;
+    model: string;
+    apiKey?: string;
+    setActive: boolean;
+  }) => Promise<void> | void;
+  onCancelDownload?: (downloadId: string) => Promise<void> | void;
+  onOpenDownload?: (downloadId: string) => Promise<void> | void;
+  onOpenDownloadFolder?: (downloadId: string) => Promise<void> | void;
+  onRemoveDownload?: (downloadId: string) => Promise<void> | void;
+  onClearDownloadHistory?: () => Promise<void> | void;
+  dockDownloadProgress?: number | null;
+  resolvedTheme?: ResolvedTheme;
+  errorByTab?: Record<string, string | undefined>;
+  translatedByTab?: Record<string, boolean>;
+  audibleByTab?: Record<string, boolean>;
+  zoomByTab?: Record<string, number>;
+  syncedTabs?: TabDto[];
+  syncedGroups?: TabGroupDto[];
+  syncedSplitState?: SplitStateDto;
+  syncedProviders?: ProviderConfigDto[];
+  syncedBlockedDomains?: BlockedDomainDto[];
+  syncedSitePermissions?: SitePermissionDto[];
+  syncedDownloads?: DownloadDto[];
+  syncedSettings?: AppSettingsDto;
+}

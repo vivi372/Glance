@@ -72,4 +72,24 @@ describe('invokeCommand', () => {
     expect(useFeedbackStore.getState().modalError).toBeNull();
     expect(useFeedbackStore.getState().toasts).toHaveLength(0);
   });
+
+  it('실패 시 traceId를 자동 생성하여 IpcAppError에 주입하고 BROWSER_MODAL_WEBVIEW_CRASH를 모달로 분기한다', async () => {
+    let caught: unknown;
+    try {
+      await invokeCommand('browser_activate_tab', { tabId: 'tab-1' }, {
+        invoker: async () => {
+          throw {
+            code: 'BROWSER_MODAL_WEBVIEW_CRASH',
+            message: '웹 페이지가 예기치 않게 종료되었습니다.',
+          };
+        },
+      });
+    } catch (err) {
+      caught = err;
+    }
+
+    expect(caught).toBeInstanceOf(IpcAppError);
+    expect((caught as IpcAppError).traceId).toMatch(/^ipc-/);
+    expect(useFeedbackStore.getState().modalError?.code).toBe('BROWSER_MODAL_WEBVIEW_CRASH');
+  });
 });

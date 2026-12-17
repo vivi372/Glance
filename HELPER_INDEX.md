@@ -28,4 +28,7 @@
 | `shared/api/feedbackStore` | `useFeedbackStore` | 공용 `MODAL`/`TOAST` 알림 상태 관리(Zustand) |
 | `shared/utils/errorClassifier` | `classifyErrorUx`, `normalizeAppError` | 표준 에러 코드 파싱 및 정규화 |
 | `shared/hooks/useSystemTheme` | `useSystemTheme` | `settings:system_theme_changed` 실시간 이벤트 구독 |
-| `shared/ui/FeedbackHost` | `FeedbackHost` | 공용 `MODAL`/`TOAST` 렌더링 골격 |
+| `shared/ui/FeedbackHost` | `FeedbackHost` | 공용 `MODAL`/`TOAST` 렌더링 및 WebView2 가시성 콜백 연동 |
+| `shared/utils/runtime` | `isTauriRuntime`, `createTraceId` | Tauri 런타임 환경 판별 및 종단간 추적용 `traceId` 생성 |
+| `features/browser/helpers/splitLayout` | `canEnableSplitView`, `clampSplitRatio`, `selectRepresentativeTab`, `resolveInternalPage`, `isInternalGlanceUrl` | 320px 2분할 폭 가드, 그룹 대표 탭 선택 및 `glance://` 내부 페이지 판별 |
+| `features/downloads/store/downloadsStore` | `computeDockDownloadProgress` | 진행 중 다운로드 항목 기반 하단 독 진행률 링(0~1) 계산 |
