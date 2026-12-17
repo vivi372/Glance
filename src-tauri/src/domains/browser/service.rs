@@ -344,13 +344,44 @@ impl BrowserService {
         };
 
         if let Some(pane) = split_target {
-            let tab = self
+            let mut tab = self
                 .repo
                 .list_tabs()
                 .await?
                 .into_iter()
                 .find(|t| t.id == tab_id)
                 .ok_or_else(|| AppError::browser_validation_failed("대상 탭을 찾을 수 없습니다."))?;
+            if tab.is_sleeping {
+                let bounds = {
+                    let st = self
+                        .state
+                        .lock()
+                        .map_err(|_| AppError::internal_toast("브라우저 상태를 확인할 수 없습니다."))?;
+                    let ratio = st.split_ratio;
+                    let vp = st.viewport_bounds;
+                    if pane == FocusedPane::Left {
+                        ViewportBounds {
+                            x: vp.x,
+                            y: vp.y,
+                            width: (vp.width * ratio).max(120.0),
+                            height: vp.height,
+                        }
+                    } else {
+                        let lw = (vp.width * ratio).max(120.0);
+                        ViewportBounds {
+                            x: vp.x + lw,
+                            y: vp.y,
+                            width: (vp.width - lw).max(120.0),
+                            height: vp.height,
+                        }
+                    }
+                };
+                self.webview
+                    .ensure_tab_webview(&tab.id, &tab.url, bounds, true)
+                    .await?;
+                self.repo.set_tab_sleeping(&tab.id, false).await?;
+                tab.is_sleeping = false;
+            }
             self.emitter.emit_tab_state_changed(TabStateChangedEvent {
                 tab_id: tab.id.clone(),
                 is_active: true,
@@ -2573,5 +2604,45 @@ mod tests {
             .is_ok_and(|p| p.items.is_empty()));
 
         let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[tokio::test]
+    async fn 에이전트_switch_tab_2분할_포커스전환_및_절전탭_재로드를_검증한다() {
+        let Ok(pool) = crate::shared::db::init_in_memory_pool().await else {
+            panic!("인메모리 DB 생성 실패");
+        };
+        let repo = BrowserRepository::new(pool.clone());
+        let webview = Arc::new(MockWebviewController::default());
+        let emitter = Arc::new(MockBrowserEventEmitter::default());
+        let service = BrowserService::new(
+            BrowserRepository::new(pool),
+            Arc::clone(&webview) as Arc<dyn super::WebviewController>,
+            Arc::clone(&emitter) as Arc<dyn super::BrowserEventEmitter>,
+        );
+
+        let Ok(left_tab) = repo.create_tab("https://left.example.com", "왼쪽", true).await else {
+            panic!("왼쪽 탭 생성 실패");
+        };
+        let Ok(right_tab) = repo.create_tab("https://right.example.com", "오른쪽", false).await else {
+            panic!("오른쪽 탭 생성 실패");
+        };
+        assert!(repo.set_tab_sleeping(&right_tab.id, true).await.is_ok());
+        assert!(service.activate_tab(&left_tab.id).await.is_ok());
+        assert!(service
+            .set_split_view(true, Some(right_tab.id.clone()), Some(FocusedPane::Left), None)
+            .await
+            .is_ok());
+
+        let Ok(switched) = service.switch_tab_for_agent(&right_tab.id).await else {
+            panic!("switch_tab_for_agent 실패");
+        };
+        assert!(!switched.is_sleeping);
+        assert!(emitter
+            .tab_states
+            .lock()
+            .map(|v| v.last().is_some_and(|e| {
+                e.tab_id == right_tab.id && e.focused_pane == Some(FocusedPane::Right)
+            }))
+            .unwrap_or(false));
     }
 }

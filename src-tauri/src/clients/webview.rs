@@ -38,6 +38,8 @@ pub struct DomActionRequest {
     pub delta_y: Option<i32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub timeout_ms: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub disappear: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
@@ -234,6 +236,7 @@ pub struct TauriWebviewController {
     boosts: Arc<RwLock<Vec<BoostScriptEntry>>>,
     pending_dom_collect: Arc<RwLock<HashMap<String, tokio::sync::oneshot::Sender<RawDomContext>>>>,
     pending_dom_actions: Arc<RwLock<HashMap<String, tokio::sync::oneshot::Sender<DomActionResult>>>>,
+    pending_dom_diffs: Arc<RwLock<HashMap<String, tokio::sync::oneshot::Sender<DomDiffSummary>>>>,
 }
 
 impl TauriWebviewController {
@@ -245,6 +248,7 @@ impl TauriWebviewController {
             boosts: Arc::new(RwLock::new(Vec::new())),
             pending_dom_collect: Arc::new(RwLock::new(HashMap::new())),
             pending_dom_actions: Arc::new(RwLock::new(HashMap::new())),
+            pending_dom_diffs: Arc::new(RwLock::new(HashMap::new())),
         }
     }
 
@@ -320,6 +324,7 @@ impl WebviewController for TauriWebviewController {
         let hooks_for_nav = Arc::clone(&self.hooks);
         let pending_dom_for_nav = Arc::clone(&self.pending_dom_collect);
         let pending_actions_for_nav = Arc::clone(&self.pending_dom_actions);
+        let pending_diffs_for_nav = Arc::clone(&self.pending_dom_diffs);
 
         let hooks_for_load = Arc::clone(&self.hooks);
         let tab_for_load = webview_id.to_string();
@@ -470,6 +475,31 @@ impl WebviewController for TauriWebviewController {
                                     if let Ok(mut guard) = pending_actions_for_nav.write() {
                                         if let Some(tx) = guard.remove(&req_id) {
                                             let _ = tx.send(parsed_res);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    } else if nav_url.host_str() == Some("dom-diff-result") {
+                        let mut token: Option<String> = None;
+                        let mut request_id: Option<String> = None;
+                        let mut payload: Option<String> = None;
+                        for (k, v) in nav_url.query_pairs() {
+                            match k.as_ref() {
+                                "token" => token = Some(v.into_owned()),
+                                "requestId" => request_id = Some(v.into_owned()),
+                                "payload" => payload = Some(v.into_owned()),
+                                _ => {}
+                            }
+                        }
+                        if token.as_deref() == Some(ctx_token.as_str()) {
+                            if let (Some(req_id), Some(json_str)) = (request_id, payload) {
+                                if let Ok(parsed_diff) =
+                                    serde_json::from_str::<DomDiffSummary>(&json_str)
+                                {
+                                    if let Ok(mut guard) = pending_diffs_for_nav.write() {
+                                        if let Some(tx) = guard.remove(&req_id) {
+                                            let _ = tx.send(parsed_diff);
                                         }
                                     }
                                 }
@@ -867,10 +897,42 @@ impl WebviewController for TauriWebviewController {
 
     async fn evaluate_dom_diff(
         &self,
-        _webview_id: &str,
-        _previous_body: &str,
+        webview_id: &str,
+        previous_body: &str,
     ) -> AppResult<DomDiffSummary> {
-        Ok(DomDiffSummary::default())
+        if let Some(wv) = self.child_webview(webview_id) {
+            let req_id = Uuid::new_v4().to_string();
+            let (tx, rx) = tokio::sync::oneshot::channel();
+            if let Ok(mut guard) = self.pending_dom_diffs.write() {
+                guard.insert(req_id.clone(), tx);
+            }
+            let prev_json = serde_json::to_string(&serde_json::json!({
+                "url": "",
+                "bodyText": previous_body,
+                "activeId": ""
+            }))
+            .unwrap_or_else(|_| "{}".to_string());
+            let prev_arg = serde_json::to_string(&prev_json).unwrap_or_else(|_| "\"{}\"".into());
+            let script = format!(
+                "window.__GLANCE_AGENT_API__?.evaluateDomDiff?.(\"{req_id}\", {prev_arg});"
+            );
+            if wv.eval(&script).is_ok() {
+                if let Ok(Ok(diff)) =
+                    tokio::time::timeout(std::time::Duration::from_millis(500), rx).await
+                {
+                    return Ok(diff);
+                }
+            }
+            if let Ok(mut guard) = self.pending_dom_diffs.write() {
+                guard.remove(&req_id);
+            }
+        }
+        Ok(DomDiffSummary {
+            url_changed: false,
+            new_alerts: Vec::new(),
+            focus_changed: false,
+            summary: "화면 변화 없음".to_string(),
+        })
     }
 
     async fn execute_dom_action(
@@ -897,7 +959,7 @@ impl WebviewController for TauriWebviewController {
         let wait_ms = if action.tool_name == "wait_for" {
             action.timeout_ms.unwrap_or(5000).min(20_000) + 500
         } else {
-            5000
+            4600
         };
         let res = tokio::time::timeout(std::time::Duration::from_millis(wait_ms), rx).await;
         if let Ok(mut guard) = self.pending_dom_actions.write() {
@@ -905,11 +967,12 @@ impl WebviewController for TauriWebviewController {
         }
         match res {
             Ok(Ok(r)) => Ok(r),
-            _ => Ok(DomActionResult {
+            Ok(Err(_)) => Ok(DomActionResult {
                 ok: false,
-                error: Some("웹뷰 동작 응답 시간이 초과되었습니다.".to_string()),
+                error: Some("웹뷰 동작 결과를 수신하지 못했습니다.".to_string()),
                 ..Default::default()
             }),
+            Err(_) => Err(AppError::ai_inline_timeout()),
         }
     }
 
@@ -1038,6 +1101,8 @@ pub struct MockWebviewController {
     pub mock_screenshots_by_tab: Mutex<HashMap<String, Vec<u8>>>,
     pub mask_applied_tabs: Mutex<Vec<String>>,
     pub mock_action_results: Mutex<Vec<DomActionResult>>,
+    pub mock_dom_diff_override: Mutex<Option<DomDiffSummary>>,
+    pub mock_action_delay_ms: Mutex<u64>,
     pub recorded_actions: Mutex<Vec<(String, DomActionRequest)>>,
     pub cursor_events: Mutex<Vec<(String, i32, i32, String)>>,
     pub hitl_popovers: Mutex<Vec<HitlPopoverRequest>>,
@@ -1246,6 +1311,11 @@ impl WebviewController for MockWebviewController {
         webview_id: &str,
         previous_body: &str,
     ) -> AppResult<DomDiffSummary> {
+        if let Ok(mut ov) = self.mock_dom_diff_override.lock() {
+            if let Some(diff) = ov.take() {
+                return Ok(diff);
+            }
+        }
         let current = self.collect_dom_context(webview_id).await.unwrap_or_default();
         let changed = current.body_text != previous_body;
         Ok(DomDiffSummary {
@@ -1265,6 +1335,10 @@ impl WebviewController for MockWebviewController {
         webview_id: &str,
         action: DomActionRequest,
     ) -> AppResult<DomActionResult> {
+        let delay = self.mock_action_delay_ms.lock().map(|g| *g).unwrap_or(0);
+        if delay > 0 {
+            tokio::time::sleep(std::time::Duration::from_millis(delay)).await;
+        }
         let input_len = action.text.as_ref().map(|t| t.chars().count());
         if let Ok(mut rec) = self.recorded_actions.lock() {
             rec.push((webview_id.to_string(), action));

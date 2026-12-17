@@ -405,19 +405,21 @@
         const start = Date.now();
         const text = action.text ? String(action.text) : '';
         const aiId = action.aiId ? String(action.aiId) : '';
-        let found = false;
+        const wantDisappear = Boolean(action.disappear);
+        let matched = false;
         while (Date.now() - start <= timeoutMs) {
-          const hasText = text && (document.body?.innerText || '').includes(text);
-          const hasEl = aiId && Boolean(findTargetElement(aiId));
-          if (hasText || hasEl) {
-            found = true;
+          const hasText = text ? (document.body?.innerText || '').includes(text) : false;
+          const hasEl = aiId ? Boolean(findTargetElement(aiId)) : false;
+          const present = Boolean((text && hasText) || (aiId && hasEl));
+          if (wantDisappear ? !present : present) {
+            matched = true;
             break;
           }
           await new Promise((r) => setTimeout(r, 150));
         }
-        result = found
+        result = matched
           ? { ok: true }
-          : { ok: false, error: '지정한 화면 상태가 시간 내에 나타나지 않았습니다.' };
+          : { ok: false, error: '지정한 화면 상태가 시간 내에 충족되지 않았습니다.' };
       }
     } catch (_) {
       result = { ok: false, error: '화면 동작 실행 중 오류가 발생했습니다.' };
@@ -431,10 +433,44 @@
     window.location.href = `glance-cmd://dom-action-result?${params.toString()}`;
   }
 
+  function evaluateDomDiff(requestId, prevJson) {
+    let prev = { url: '', bodyText: '', activeId: '' };
+    try {
+      prev = JSON.parse(prevJson || '{}');
+    } catch (_) {}
+    const currentUrl = window.location.href || '';
+    const urlChanged = Boolean(prev.url && prev.url !== currentUrl);
+    const active = document.activeElement;
+    const activeId = active
+      ? active.getAttribute('data-ai-id') || active.id || active.tagName.toLowerCase()
+      : '';
+    const focusChanged = Boolean(activeId && activeId !== prev.activeId);
+    const newAlerts = Array.from(
+      document.querySelectorAll('[role="alert"],[role="dialog"],[aria-modal="true"],.alert,.error'),
+    )
+      .map((el) => (el.innerText || '').trim().slice(0, 120))
+      .filter((t) => t.length > 0 && !(prev.bodyText || '').includes(t))
+      .slice(0, 5);
+
+    const parts = [];
+    if (urlChanged) parts.push(`URL 변경(${currentUrl})`);
+    if (newAlerts.length > 0) parts.push(`알림/모달 출현(${newAlerts.join('; ')})`);
+    if (focusChanged) parts.push(`포커스 이동(${activeId})`);
+    const summary = parts.length > 0 ? parts.join(', ') : '화면 변화 없음';
+
+    const params = new URLSearchParams({
+      token: CTX_TOKEN,
+      requestId: String(requestId || ''),
+      payload: JSON.stringify({ urlChanged, newAlerts, focusChanged, summary }),
+    });
+    window.location.href = `glance-cmd://dom-diff-result?${params.toString()}`;
+  }
+
   window.__GLANCE_AGENT_API__ = {
     showCursor,
     showHitlPopover,
     clearOverlays,
     executeDomAction,
+    evaluateDomDiff,
   };
 })();

@@ -193,13 +193,14 @@ impl SecurityService {
         true
     }
 
-    /// 2차 관문·4단계 보안: 도구 허용 목록, `@탭` 범위, 금지 동작, 금전/불가역/인젝션 및 HITL 강제 여부를 판별합니다.
+    /// 2차 관문·4단계 보안: 도구 허용 목록, `@탭` 범위, 금지 동작, 금전/불가역/인젝션/무단 외부 도메인 이동 및 HITL 강제 여부를 판별합니다.
     #[allow(clippy::too_many_arguments)]
     pub async fn evaluate_tool_gate(
         &self,
         tool_name: &str,
         target_label: &str,
         url: Option<&str>,
+        current_page_url: Option<&str>,
         is_coordinate_click: bool,
         autonomous_mode: bool,
         allowed_tab_ids: &[String],
@@ -235,6 +236,25 @@ impl SecurityService {
 
         if let Some(u) = url.filter(|s| !s.trim().is_empty()) {
             self.ensure_not_blocked_domain(u).await?;
+
+            // 무단 외부 도메인 이동 감지
+            if matches!(tool_name, "navigate" | "open_new_tab") {
+                if let (Some(curr), Ok(dest_url)) = (current_page_url, Url::parse(u)) {
+                    if let Ok(curr_url) = Url::parse(curr) {
+                        let curr_host = curr_url.host_str().unwrap_or_default().to_ascii_lowercase();
+                        let dest_host = dest_url.host_str().unwrap_or_default().to_ascii_lowercase();
+                        if !curr_host.is_empty() && !dest_host.is_empty() && curr_host != dest_host {
+                            return Ok(ToolGateDecision::RequireHitl {
+                                forced_by_security: true,
+                                security_reason: Some(
+                                    "외부 도메인으로 이동하는 동작이 감지되어 사용자 승인이 필요합니다."
+                                        .to_string(),
+                                ),
+                            });
+                        }
+                    }
+                }
+            }
         }
 
         let lower_label = target_label.to_ascii_lowercase();
