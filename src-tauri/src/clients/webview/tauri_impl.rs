@@ -570,13 +570,13 @@ impl WebviewController for TauriWebviewController {
         let _ = overlay.set_ignore_cursor_events(click_through);
         if let Ok(main_win) = self.main_window() {
             if let (Ok(main_pos), Ok(main_size), Ok(ov_size), Ok(scale)) = (
-                main_win.outer_position(),
-                main_win.outer_size(),
+                main_win.inner_position(),
+                main_win.inner_size(),
                 overlay.outer_size(),
                 main_win.scale_factor(),
             ) {
                 let x = main_pos.x + ((main_size.width as i32 - ov_size.width as i32) / 2);
-                let y = main_pos.y + (72.0 * scale) as i32;
+                let y = main_pos.y + (64.0 * scale) as i32;
                 let _ = overlay.set_position(tauri::PhysicalPosition::new(x, y));
             }
         }

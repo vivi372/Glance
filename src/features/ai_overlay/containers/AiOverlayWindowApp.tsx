@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { getCurrentWindow, LogicalSize } from '@tauri-apps/api/window';
 import { invokeCommand, listenEvent } from '../../../shared/api/tauriClient';
 import { getThemeVars } from '../../../shared/constants/designTokens';
 import type { Unit6PublishingBindings } from '../../../shared/types/publishingBindings';
@@ -251,6 +252,26 @@ export function AiOverlayWindowApp() {
     setPlanSteps,
     setResultFocused,
   });
+
+  useEffect(() => {
+    const el = aiContainerRef.current;
+    if (!el || typeof ResizeObserver === 'undefined' || aiStage === 'closed') {
+      return;
+    }
+    const syncSize = () => {
+      const rect = el.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return;
+      const targetW = Math.ceil(rect.width + 24);
+      const targetH = Math.ceil(rect.height + 24);
+      void getCurrentWindow()
+        .setSize(new LogicalSize(targetW, targetH))
+        .catch(() => {});
+    };
+    syncSize();
+    const observer = new ResizeObserver(syncSize);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [aiStage, aiOverlayState.overlayState]);
 
   const themeVars = getThemeVars(darkMode);
   const allInterviewAnswered = Boolean(

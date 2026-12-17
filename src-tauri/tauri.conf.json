@@ -22,11 +22,12 @@
       {
         "label": "ai_overlay",
         "title": "Glance Overlay",
-        "width": 640,
-        "height": 420,
+        "width": 584,
+        "height": 220,
         "visible": false,
         "transparent": true,
         "decorations": false,
+        "shadow": false,
         "alwaysOnTop": true,
         "skipTaskbar": true,
         "resizable": false
