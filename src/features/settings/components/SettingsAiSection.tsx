@@ -1,4 +1,3 @@
-// @ts-nocheck
 export function SettingsAiSection({
   primaryProvider,
   setPrimaryProvider,
@@ -8,7 +7,7 @@ export function SettingsAiSection({
   onTestConnection,
   visionAutoSwitch,
   setVisionAutoSwitch,
-}) {
+}: any) {
   return (
             <div className="max-w-lg space-y-6">
               <h1 className="text-[16px] font-semibold tracking-[-0.02em]">AI 모델</h1>
@@ -28,7 +27,7 @@ export function SettingsAiSection({
                     {Array.from(
                       new Set([
                         primaryProvider,
-                        ...syncedProviders.map((p) => p.model),
+                        ...syncedProviders.map((p: any) => p.model),
                         'K-EXAONE 2.5',
                         'Claude 3.7 Sonnet',
                         'Ollama (Local)',
@@ -49,7 +48,7 @@ export function SettingsAiSection({
                     </p>
                   </div>
                   <button
-                    onClick={() => setApiConfigured((v) => !v)}
+                    onClick={() => setApiConfigured((v: any) => !v)}
                     className={`h-8 px-3 rounded-lg text-[12px] font-medium transition-colors ${
                       apiConfigured
                         ? 'bg-[var(--bg-subtle)] text-[var(--text-primary)]'

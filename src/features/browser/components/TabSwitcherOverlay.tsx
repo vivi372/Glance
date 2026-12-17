@@ -1,59 +1,15 @@
-// @ts-nocheck
 import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
-import type { Unit6PublishingBindings } from '../shared/types/publishingBindings';
 import {
-  ArrowLeft,
-  ArrowRight,
-  RotateCw,
   X,
-  MoreHorizontal,
   Plus,
   Pin,
-  Download,
-  Settings,
-  Languages,
-  Crop,
-  Copy,
-  MessageSquare,
-  AtSign,
   Check,
-  Shield,
-  Sun,
-  Moon,
-  Key,
-  Sliders,
-  Keyboard,
-  Trash2,
   Columns,
-  ArrowLeftRight,
-  CornerDownLeft,
-  GripVertical,
-  Search,
-  BookOpen,
-  ExternalLink,
   Volume2,
   VolumeX,
-  FolderOpen,
-  Code2,
   Layers,
-  Printer,
-  Save,
-  Sparkles,
-  Globe,
-  Bookmark,
-  Clock,
-  Command,
-  Play,
-  Pause,
-  Edit3,
   Undo2,
-  Maximize2,
-  Image as ImageIcon,
-  ListChecks,
-  ChevronDown,
-  ChevronUp,
-  AlertCircle,
-  RefreshCw,
+  Edit3,
 } from 'lucide-react';
 import { GROUP_COLORS } from '../../../shared/constants/publishingMockData';
 
@@ -79,25 +35,25 @@ const TabSwitcherOverlay = ({
   onReopenClosedTab,
   onNewTab,
   onDismiss,
-}) => {
+}: any) => {
   // 캐러셀 슬롯 구성: 선두 고정 탭 -> 접힌 그룹은 세로 스택 1슬롯, 펼친 그룹은 개별 카드 -> 미분류 탭
   const deckItems = useMemo(() => {
     const pinnedItems = tabs
-      .filter((t) => t.pinned)
-      .map((t) => ({ kind: 'tab', id: t.id, tab: t, group: null }));
+      .filter((t: any) => t.pinned)
+      .map((t: any) => ({ kind: 'tab', id: t.id, tab: t, group: null }));
 
-    const unpinned = tabs.filter((t) => !t.pinned);
-    const groupedItems = [];
+    const unpinned = tabs.filter((t: any) => !t.pinned);
+    const groupedItems: any[] = [];
     const consumedIds = new Set();
 
-    groups.forEach((grp) => {
-      const members = unpinned.filter((t) => t.groupId === grp.id);
+    groups.forEach((grp: any) => {
+      const members = unpinned.filter((t: any) => t.groupId === grp.id);
       if (members.length === 0) return;
-      members.forEach((m) => consumedIds.add(m.id));
+      members.forEach((m: any) => consumedIds.add(m.id));
       if (grp.isCollapsed) {
         const rep =
-          members.find((m) => m.id === grp.lastActiveTabId) ||
-          members.find((m) => m.id === activeTabId) ||
+          members.find((m: any) => m.id === grp.lastActiveTabId) ||
+          members.find((m: any) => m.id === activeTabId) ||
           members[0];
         groupedItems.push({
           kind: 'stack',
@@ -107,13 +63,13 @@ const TabSwitcherOverlay = ({
           representative: rep,
         });
       } else {
-        members.forEach((m) => groupedItems.push({ kind: 'tab', id: m.id, tab: m, group: grp }));
+        members.forEach((m: any) => groupedItems.push({ kind: 'tab', id: m.id, tab: m, group: grp }));
       }
     });
 
     const ungroupedItems = unpinned
-      .filter((t) => !consumedIds.has(t.id))
-      .map((t) => ({ kind: 'tab', id: t.id, tab: t, group: null }));
+      .filter((t: any) => !consumedIds.has(t.id))
+      .map((t: any) => ({ kind: 'tab', id: t.id, tab: t, group: null }));
 
     return [...pinnedItems, ...groupedItems, ...ungroupedItems];
   }, [tabs, groups, activeTabId]);
@@ -122,24 +78,24 @@ const TabSwitcherOverlay = ({
     const idx = deckItems.findIndex((item) =>
       item.kind === 'tab'
         ? item.tab.id === activeTabId
-        : item.members.some((m) => m.id === activeTabId)
+        : item.members.some((m: any) => m.id === activeTabId)
     );
     return Math.max(0, idx);
   }, [deckItems, activeTabId]);
 
   const [focusedIndex, setFocusedIndex] = useState(initialIndex);
   // 중앙 세로 스택이 제자리에서 펼쳐진 상태 (groupId) + 내부 세로 포커스 인덱스
-  const [expandedStackId, setExpandedStackId] = useState(null);
+  const [expandedStackId, setExpandedStackId] = useState<any>(null);
   const [verticalIdx, setVerticalIdx] = useState(0);
 
   const [dragOffsetX, setDragOffsetX] = useState(0);
-  const [groupMenuTabId, setGroupMenuTabId] = useState(null);
-  const [editingGroupId, setEditingGroupId] = useState(null);
+  const [groupMenuTabId, setGroupMenuTabId] = useState<any>(null);
+  const [editingGroupId, setEditingGroupId] = useState<any>(null);
   const [editGroupName, setEditGroupName] = useState('');
   const [editGroupColor, setEditGroupColor] = useState('#2563EB');
 
-  const pointerStartRef = useRef(null);
-  const backdropDownRef = useRef(null);
+  const pointerStartRef = useRef<any>(null);
+  const backdropDownRef = useRef<any>(null);
   const wheelLockRef = useRef(false);
 
   useEffect(() => {
@@ -150,7 +106,7 @@ const TabSwitcherOverlay = ({
 
   // 가로 이동 시 열려 있던 세로 스택 닫기
   const moveHorizontal = useCallback(
-    (delta) => {
+    (delta: any) => {
       setExpandedStackId(null);
       setVerticalIdx(0);
       setFocusedIndex((prev) => {
@@ -165,7 +121,7 @@ const TabSwitcherOverlay = ({
 
   // 2축 키보드 탐색 (방안 A): Ctrl+Tab 가로 순환, ↓/↑ 세로 스택 제자리 펼침 및 이동, Ctrl 릴리즈 시 대표 탭/선택 탭 즉시 진입
   useEffect(() => {
-    const handleKeyDown = (e) => {
+    const handleKeyDown = (e: any) => {
       if (editingGroupId) return;
       if (e.key === 'Escape') {
         e.preventDefault();
@@ -226,7 +182,7 @@ const TabSwitcherOverlay = ({
       }
     };
 
-    const handleKeyUp = (e) => {
+    const handleKeyUp = (e: any) => {
       if (!openedViaCtrlTab) return;
       if (e.key === 'Control' || e.key === 'Meta') {
         const cur = deckItems[focusedIndex];
@@ -264,7 +220,7 @@ const TabSwitcherOverlay = ({
   ]);
 
   // 마우스 휠: 세로 스택이 펼쳐져 있으면 세로 이동, 아니면 가로 캐러셀 이동
-  const handleWheel = (e) => {
+  const handleWheel = (e: any) => {
     if (wheelLockRef.current) return;
     const cur = deckItems[focusedIndex];
     const delta = Math.abs(e.deltaY) >= Math.abs(e.deltaX) ? e.deltaY : e.deltaX;
@@ -283,7 +239,7 @@ const TabSwitcherOverlay = ({
     }, 130);
   };
 
-  const handleBackdropMouseDown = (e) => {
+  const handleBackdropMouseDown = (e: any) => {
     if (e.target === e.currentTarget) {
       backdropDownRef.current = { x: e.clientX, y: e.clientY };
     } else {
@@ -291,7 +247,7 @@ const TabSwitcherOverlay = ({
     }
   };
 
-  const handleBackdropMouseUp = (e) => {
+  const handleBackdropMouseUp = (e: any) => {
     if (pointerStartRef.current) {
       finalizeDeckDrag();
       return;
@@ -309,7 +265,7 @@ const TabSwitcherOverlay = ({
     backdropDownRef.current = null;
   };
 
-  const handleCardMouseDown = (e, item, index) => {
+  const handleCardMouseDown = (e: any, item: any, index: any) => {
     if (e.button === 1 && item.kind === 'tab' && !item.tab.pinned) {
       e.preventDefault();
       onCloseTab(item.tab.id);
@@ -328,7 +284,7 @@ const TabSwitcherOverlay = ({
     };
   };
 
-  const handleMouseMove = (e) => {
+  const handleMouseMove = (e: any) => {
     const start = pointerStartRef.current;
     if (!start) return;
     const dx = e.clientX - start.x;
@@ -391,8 +347,8 @@ const TabSwitcherOverlay = ({
         className="absolute top-5 left-1/2 -translate-x-1/2 flex items-center gap-1.5 px-2.5 py-1.5 rounded-full bg-[var(--bg-surface)]/95 ring-1 ring-inset ring-[var(--ring-subtle)] shadow-md max-w-[92vw] overflow-x-auto"
       >
         <span className="text-[11px] font-medium text-[var(--text-muted)] px-1.5 shrink-0">그룹</span>
-        {groups.map((grp) => {
-          const count = tabs.filter((t) => !t.pinned && t.groupId === grp.id).length;
+        {groups.map((grp: any) => {
+          const count = tabs.filter((t: any) => !t.pinned && t.groupId === grp.id).length;
           return (
             <div
               key={grp.id}
@@ -595,7 +551,7 @@ const TabSwitcherOverlay = ({
                       </button>
                     </div>
 
-                    {item.members.map((member, mIdx) => {
+                    {item.members.map((member: any, mIdx: any) => {
                       const vOffset = mIdx - verticalIdx;
                       const isVFocused = vOffset === 0;
                       return (
@@ -728,7 +684,7 @@ const TabSwitcherOverlay = ({
                         onMouseDown={(e) => e.stopPropagation()}
                         onClick={(e) => {
                           e.stopPropagation();
-                          setGroupMenuTabId((prev) => (prev === tab.id ? null : tab.id));
+                          setGroupMenuTabId((prev: any) => (prev === tab.id ? null : tab.id));
                         }}
                         title="그룹 지정"
                         className="p-1 rounded-md text-[var(--text-muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
@@ -740,7 +696,7 @@ const TabSwitcherOverlay = ({
                           onMouseDown={(e) => e.stopPropagation()}
                           className="absolute right-0 top-7 z-50 w-36 p-1 rounded-lg bg-[var(--bg-surface)] ring-1 ring-inset ring-[var(--ring-subtle)] shadow-xl space-y-0.5 text-[11.5px]"
                         >
-                          {groups.map((g) => (
+                          {groups.map((g: any) => (
                             <button
                               key={g.id}
                               onClick={(e) => {

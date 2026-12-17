@@ -1,60 +1,4 @@
-// @ts-nocheck
-import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
-import type { Unit6PublishingBindings } from '../shared/types/publishingBindings';
-import {
-  ArrowLeft,
-  ArrowRight,
-  RotateCw,
-  X,
-  MoreHorizontal,
-  Plus,
-  Pin,
-  Download,
-  Settings,
-  Languages,
-  Crop,
-  Copy,
-  MessageSquare,
-  AtSign,
-  Check,
-  Shield,
-  Sun,
-  Moon,
-  Key,
-  Sliders,
-  Keyboard,
-  Trash2,
-  Columns,
-  ArrowLeftRight,
-  CornerDownLeft,
-  GripVertical,
-  Search,
-  BookOpen,
-  ExternalLink,
-  Volume2,
-  VolumeX,
-  FolderOpen,
-  Code2,
-  Layers,
-  Printer,
-  Save,
-  Sparkles,
-  Globe,
-  Bookmark,
-  Clock,
-  Command,
-  Play,
-  Pause,
-  Edit3,
-  Undo2,
-  Maximize2,
-  Image as ImageIcon,
-  ListChecks,
-  ChevronDown,
-  ChevronUp,
-  AlertCircle,
-  RefreshCw,
-} from 'lucide-react';
+import React from 'react';
 
 export function HitlInlineOverlay({
   aiCursor,
@@ -63,7 +7,7 @@ export function HitlInlineOverlay({
   handleRejectInlineAction,
   inlineApproval,
   setInlineApproval,
-}) {
+}: any) {
   return (
     <>
       {aiCursor && (
@@ -139,7 +83,7 @@ export function HitlInlineOverlay({
                     type="text"
                     value={inlineApproval.value}
                     onChange={(e) =>
-                      setInlineApproval((prev) => ({ ...prev, value: e.target.value }))
+                      setInlineApproval((prev: any) => ({ ...prev, value: e.target.value }))
                     }
                     className="w-full h-8 px-2.5 rounded-lg bg-[var(--bg-subtle)] text-[12px] font-mono text-[var(--text-primary)] focus:outline-none focus:ring-1 focus:ring-[var(--accent-signal)] select-text"
                   />
@@ -152,11 +96,11 @@ export function HitlInlineOverlay({
                   <select
                     value={inlineApproval.value}
                     onChange={(e) =>
-                      setInlineApproval((prev) => ({ ...prev, value: e.target.value }))
+                      setInlineApproval((prev: any) => ({ ...prev, value: e.target.value }))
                     }
                     className="w-full h-8 px-2.5 rounded-lg bg-[var(--bg-subtle)] text-[12px] text-[var(--text-primary)] focus:outline-none focus:ring-1 focus:ring-[var(--accent-signal)]"
                   >
-                    {(inlineApproval.options || []).map((opt) => (
+                    {(inlineApproval.options || []).map((opt: any) => (
                       <option key={opt} value={opt}>
                         {opt}
                       </option>
@@ -178,7 +122,7 @@ export function HitlInlineOverlay({
                     type="text"
                     value={inlineApproval.rejectReason}
                     onChange={(e) =>
-                      setInlineApproval((prev) => ({ ...prev, rejectReason: e.target.value }))
+                      setInlineApproval((prev: any) => ({ ...prev, rejectReason: e.target.value }))
                     }
                     placeholder="거절 사유 입력 후 Enter..."
                     className="w-full h-8 px-2.5 rounded-lg bg-[var(--bg-subtle)] text-[12px] focus:outline-none select-text"
@@ -186,7 +130,7 @@ export function HitlInlineOverlay({
                   <div className="flex items-center justify-end gap-1.5">
                     <button
                       type="button"
-                      onClick={() => setInlineApproval((prev) => ({ ...prev, rejecting: false }))}
+                      onClick={() => setInlineApproval((prev: any) => ({ ...prev, rejecting: false }))}
                       className="h-7 px-2.5 rounded-full text-[11.5px] text-[var(--text-muted)] hover:bg-[var(--bg-subtle)]"
                     >
                       취소
@@ -202,7 +146,7 @@ export function HitlInlineOverlay({
               ) : (
                 <div className="flex items-center justify-end gap-1.5 pt-0.5">
                   <button
-                    onClick={() => setInlineApproval((prev) => ({ ...prev, rejecting: true }))}
+                    onClick={() => setInlineApproval((prev: any) => ({ ...prev, rejecting: true }))}
                     className="h-7 px-2.5 rounded-full text-[11.5px] font-medium text-[var(--text-muted)] hover:bg-[var(--bg-subtle)]"
                   >
                     거절

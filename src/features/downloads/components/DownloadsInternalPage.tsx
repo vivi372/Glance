@@ -1,58 +1,6 @@
-// @ts-nocheck
-import type { Unit6PublishingBindings } from '../shared/types/publishingBindings';
 import {
-  ArrowLeft,
-  ArrowRight,
-  RotateCw,
   X,
-  MoreHorizontal,
-  Plus,
-  Pin,
-  Download,
-  Settings,
-  Languages,
-  Crop,
-  Copy,
-  MessageSquare,
-  AtSign,
-  Check,
-  Shield,
-  Sun,
-  Moon,
-  Key,
-  Sliders,
-  Keyboard,
-  Trash2,
-  Columns,
-  ArrowLeftRight,
-  CornerDownLeft,
-  GripVertical,
-  Search,
-  BookOpen,
-  ExternalLink,
-  Volume2,
-  VolumeX,
   FolderOpen,
-  Code2,
-  Layers,
-  Printer,
-  Save,
-  Sparkles,
-  Globe,
-  Bookmark,
-  Clock,
-  Command,
-  Play,
-  Pause,
-  Edit3,
-  Undo2,
-  Maximize2,
-  Image as ImageIcon,
-  ListChecks,
-  ChevronDown,
-  ChevronUp,
-  AlertCircle,
-  RefreshCw,
 } from 'lucide-react';
 
 export 
@@ -65,7 +13,7 @@ const DownloadsInternalPage = ({
   onRemoveDownload,
   onClearAll,
   onClosePage,
-}) => (
+}: any) => (
   <div className="relative h-full overflow-y-auto bg-[var(--bg-surface)] text-[var(--text-primary)] p-8 md:p-10 pb-24">
     <button
       onClick={onClosePage}
@@ -103,7 +51,7 @@ const DownloadsInternalPage = ({
         </div>
       ) : (
         <div className="space-y-2.5">
-          {downloads.map((dl) => (
+          {downloads.map((dl: any) => (
             <div
               key={dl.id}
               className="p-4 rounded-xl bg-[var(--bg-sidebar)] ring-1 ring-inset ring-[var(--ring-subtle)] space-y-2.5"

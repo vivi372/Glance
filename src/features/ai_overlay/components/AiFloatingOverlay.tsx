@@ -1,62 +1,29 @@
-// @ts-nocheck
-import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
-import type { Unit6PublishingBindings } from '../shared/types/publishingBindings';
 import {
-  ArrowLeft,
-  ArrowRight,
-  RotateCw,
   X,
-  MoreHorizontal,
-  Plus,
-  Pin,
-  Download,
   Settings,
-  Languages,
   Crop,
   Copy,
-  MessageSquare,
   AtSign,
   Check,
   Shield,
-  Sun,
-  Moon,
-  Key,
-  Sliders,
-  Keyboard,
-  Trash2,
-  Columns,
-  ArrowLeftRight,
-  CornerDownLeft,
-  GripVertical,
-  Search,
-  BookOpen,
-  ExternalLink,
-  Volume2,
-  VolumeX,
-  FolderOpen,
-  Code2,
-  Layers,
-  Printer,
-  Save,
   Sparkles,
-  Globe,
-  Bookmark,
-  Clock,
-  Command,
-  Play,
-  Pause,
-  Edit3,
-  Undo2,
-  Maximize2,
-  Image as ImageIcon,
-  ListChecks,
+  Search,
   ChevronDown,
   ChevronUp,
+  GripVertical,
   AlertCircle,
+  ListChecks,
   RefreshCw,
+  Globe,
+  CornerDownLeft,
+  Command,
+  Bookmark,
 } from 'lucide-react';
 
 export function AiFloatingOverlay({
+  allInterviewAnswered,
+  setInterviewAnswers,
+  executeResultFlow,
   INTERVIEW_QUESTIONS,
   activateAiMode,
   activeTab,
@@ -120,7 +87,7 @@ export function AiFloatingOverlay({
   statusChecklistOpen,
   statusStep,
   syncEditorState,
-}) {
+}: any) {
   return (
     <>
       {aiStage !== 'closed' && (
@@ -172,7 +139,7 @@ export function AiFloatingOverlay({
                 >
                   {isRunningPlan && (
                     <button
-                      onClick={() => setStatusChecklistOpen((v) => !v)}
+                      onClick={() => setStatusChecklistOpen((v: any) => !v)}
                       title="실행 계획 체크리스트"
                       className="h-6 px-1.5 rounded-full bg-white/10 hover:bg-white/20 text-[10.5px] inline-flex items-center gap-0.5"
                     >
@@ -196,8 +163,8 @@ export function AiFloatingOverlay({
               {isRunningPlan && statusChecklistOpen && (
                 <div className="px-3 pb-2.5 pt-1 border-t border-white/10 space-y-1.5 text-[11px]">
                   {planSteps
-                    .filter((s) => s.enabled)
-                    .map((step, idx) => (
+                    .filter((s: any) => s.enabled)
+                    .map((step: any, idx: any) => (
                       <div key={step.id} className="flex items-center gap-2">
                         <span
                           className={`w-3.5 h-3.5 rounded-full flex items-center justify-center text-[9px] font-semibold shrink-0 ${
@@ -294,7 +261,7 @@ export function AiFloatingOverlay({
 
                 {/* 이미 출력된 부분 응답 유지 */}
                 <div className="space-y-2">
-                  {resultContent.blocks.map((line, idx) => (
+                  {resultContent.blocks.map((line: any, idx: any) => (
                     <p
                       key={idx}
                       style={{ animationDelay: `${idx * 90}ms` }}
@@ -312,8 +279,8 @@ export function AiFloatingOverlay({
                       플랜 진행 상태
                     </div>
                     {planSteps
-                      .filter((s) => s.enabled)
-                      .map((step, idx) => (
+                      .filter((s: any) => s.enabled)
+                      .map((step: any, idx: any) => (
                         <div key={step.id} className="flex items-center justify-between gap-2">
                           <div className="flex items-center gap-2 min-w-0">
                             <span
@@ -486,12 +453,12 @@ export function AiFloatingOverlay({
                         }
                         if (e.key === 'ArrowDown') {
                           e.preventDefault();
-                          setCmdSelectedIdx((i) =>
+                          setCmdSelectedIdx((i: any) =>
                             Math.min(Math.max(0, commandSearchItems.length - 1), i + 1)
                           );
                         } else if (e.key === 'ArrowUp') {
                           e.preventDefault();
-                          setCmdSelectedIdx((i) => Math.max(0, i - 1));
+                          setCmdSelectedIdx((i: any) => Math.max(0, i - 1));
                         } else if (e.key === 'Enter' && commandSearchItems[cmdSelectedIdx]) {
                           e.preventDefault();
                           handleExecuteCommandItem(commandSearchItems[cmdSelectedIdx]);
@@ -555,12 +522,12 @@ export function AiFloatingOverlay({
                           if (mentionMenuOpen && mentionItems.length > 0) {
                             if (e.key === 'ArrowDown') {
                               e.preventDefault();
-                              setMentionSelectedIdx((i) => Math.min(mentionItems.length - 1, i + 1));
+                              setMentionSelectedIdx((i: any) => Math.min(mentionItems.length - 1, i + 1));
                               return;
                             }
                             if (e.key === 'ArrowUp') {
                               e.preventDefault();
-                              setMentionSelectedIdx((i) => Math.max(0, i - 1));
+                              setMentionSelectedIdx((i: any) => Math.max(0, i - 1));
                               return;
                             }
                             if (e.key === 'Enter' || e.key === 'Tab') {
@@ -594,7 +561,7 @@ export function AiFloatingOverlay({
                           onMouseDown={(e) => e.preventDefault()}
                           className="absolute left-3.5 top-full mt-1 z-50 w-72 p-1.5 rounded-xl bg-[var(--bg-surface)] ring-1 ring-inset ring-[var(--ring-subtle)] shadow-2xl space-y-0.5"
                         >
-                          {mentionItems.map((m, idx) => (
+                          {mentionItems.map((m: any, idx: any) => (
                             <button
                               key={m.id}
                               onMouseEnter={() => setMentionSelectedIdx(idx)}
@@ -704,7 +671,7 @@ export function AiFloatingOverlay({
                         <button
                           onClick={(e) => {
                             e.stopPropagation();
-                            setMentionMenuOpen((v) => !v);
+                            setMentionMenuOpen((v: any) => !v);
                             setMentionFilter('');
                             richEditorRef.current?.focus();
                           }}
@@ -761,12 +728,12 @@ export function AiFloatingOverlay({
                         <span>실행 계획 검토 — {planPrompt}</span>
                       </div>
                       <span className="text-[11px] text-[var(--text-muted)]">
-                        {planSteps.filter((s) => s.enabled).length}단계 선택됨
+                        {planSteps.filter((s: any) => s.enabled).length}단계 선택됨
                       </span>
                     </div>
 
                     <div className="space-y-1.5">
-                      {planSteps.map((step, idx) => (
+                      {planSteps.map((step: any, idx: any) => (
                         <label
                           key={step.id}
                           style={{ animationDelay: `${idx * 60}ms` }}
@@ -776,8 +743,8 @@ export function AiFloatingOverlay({
                             type="checkbox"
                             checked={step.enabled}
                             onChange={(e) =>
-                              setPlanSteps((prev) =>
-                                prev.map((s) =>
+                              setPlanSteps((prev: any) =>
+                                prev.map((s: any) =>
                                   s.id === step.id ? { ...s, enabled: e.target.checked } : s
                                 )
                               )
@@ -805,7 +772,7 @@ export function AiFloatingOverlay({
                         계획 수정
                       </button>
                       <button
-                        disabled={!planSteps.some((s) => s.enabled)}
+                        disabled={!planSteps.some((s: any) => s.enabled)}
                         onClick={() => {
                           clearRichEditor();
                           startCursorActionFlow(true);
@@ -826,18 +793,18 @@ export function AiFloatingOverlay({
                       "{interviewPrompt}" — 모든 항목을 선택하면 실행할 수 있습니다
                     </div>
 
-                    {INTERVIEW_QUESTIONS.map((q, qIdx) => (
+                    {INTERVIEW_QUESTIONS.map((q: any, qIdx: any) => (
                       <div key={q.id} className="space-y-1.5">
                         <div className="text-[11.5px] text-[var(--text-muted)]">{q.question}</div>
                         <div className="flex flex-wrap gap-1.5">
-                          {q.options.map((opt, oIdx) => {
+                          {q.options.map((opt: any, oIdx: any) => {
                             const selected = interviewAnswers[q.id] === opt;
                             return (
                               <button
                                 key={opt}
                                 style={{ animationDelay: `${(qIdx * 3 + oIdx) * 60}ms` }}
                                 onClick={() =>
-                                  setInterviewAnswers((prev) => ({ ...prev, [q.id]: opt }))
+                                  setInterviewAnswers((prev: any) => ({ ...prev, [q.id]: opt }))
                                 }
                                 className={`h-7 px-3 rounded-full text-[11.5px] font-medium transition-colors glance-chip-cascade ${
                                   selected
@@ -886,7 +853,7 @@ export function AiFloatingOverlay({
                         </button>
                       </div>
                     ) : (
-                      commandSearchItems.map((item, idx) => (
+                      commandSearchItems.map((item: any, idx: any) => (
                         <button
                           key={item.id}
                           onMouseEnter={() => setCmdSelectedIdx(idx)}

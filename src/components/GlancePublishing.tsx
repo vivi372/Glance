@@ -1,6 +1,7 @@
 // @ts-nocheck
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import type { Unit6PublishingBindings } from '../shared/types/publishingBindings';
+import { GlanceLogo } from '../shared/ui/GlanceLogo';
 import {
   INITIAL_GROUPS,
   INITIAL_TABS,
@@ -24,55 +25,27 @@ import {
   ArrowRight,
   RotateCw,
   X,
-  MoreHorizontal,
   Plus,
   Pin,
-  Download,
   Settings,
   Languages,
   Crop,
   Copy,
   MessageSquare,
-  AtSign,
-  Check,
   Shield,
-  Sun,
-  Moon,
-  Key,
-  Sliders,
-  Keyboard,
-  Trash2,
   Columns,
-  ArrowLeftRight,
-  CornerDownLeft,
-  GripVertical,
-  Search,
-  BookOpen,
-  ExternalLink,
   Volume2,
   VolumeX,
-  FolderOpen,
-  Code2,
-  Layers,
-  Printer,
-  Save,
-  Sparkles,
-  Globe,
-  Bookmark,
-  Clock,
-  Command,
+  BookOpen,
+  ExternalLink,
   Play,
   Pause,
-  Edit3,
-  Undo2,
+  Printer,
   Maximize2,
-  Image as ImageIcon,
-  ListChecks,
-  ChevronDown,
-  ChevronUp,
-  AlertCircle,
-  RefreshCw,
+  GripVertical,
+  ArrowLeftRight,
 } from 'lucide-react';
+
 
 // ============================================================================
 // 8. 메인 앱 컴포넌트 (Glance v8.5 — Inline-Chip Multiline AI + Plan + 2-Axis Stack)
@@ -2343,7 +2316,6 @@ export default function App({ bindings }: { bindings?: Unit6PublishingBindings }
 
             {tab.type === 'downloads' && (
               <DownloadsInternalPage
-                downloads={downloads}
                 onTriggerSampleDownload={triggerSampleDownload}
                 onCancelDownload={(id) => {
                   void bindings?.onCancelDownload?.(id);
@@ -3228,6 +3200,9 @@ export default function App({ bindings }: { bindings?: Unit6PublishingBindings }
       </div>
 
       <AiFloatingOverlay
+        allInterviewAnswered={allInterviewAnswered}
+        setInterviewAnswers={setInterviewAnswers}
+        executeResultFlow={executeResultFlow}
         INTERVIEW_QUESTIONS={INTERVIEW_QUESTIONS}
         activateAiMode={activateAiMode}
         activeTab={activeTab}

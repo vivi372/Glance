@@ -1,63 +1,6 @@
-// @ts-nocheck
 import { useState } from 'react';
-import type { Unit6PublishingBindings } from '../shared/types/publishingBindings';
-import {
-  ArrowLeft,
-  ArrowRight,
-  RotateCw,
-  X,
-  MoreHorizontal,
-  Plus,
-  Pin,
-  Download,
-  Settings,
-  Languages,
-  Crop,
-  Copy,
-  MessageSquare,
-  AtSign,
-  Check,
-  Shield,
-  Sun,
-  Moon,
-  Key,
-  Sliders,
-  Keyboard,
-  Trash2,
-  Columns,
-  ArrowLeftRight,
-  CornerDownLeft,
-  GripVertical,
-  Search,
-  BookOpen,
-  ExternalLink,
-  Volume2,
-  VolumeX,
-  FolderOpen,
-  Code2,
-  Layers,
-  Printer,
-  Save,
-  Sparkles,
-  Globe,
-  Bookmark,
-  Clock,
-  Command,
-  Play,
-  Pause,
-  Edit3,
-  Undo2,
-  Maximize2,
-  Image as ImageIcon,
-  ListChecks,
-  ChevronDown,
-  ChevronUp,
-  AlertCircle,
-  RefreshCw,
-} from 'lucide-react';
 
-export 
-const ReaderViewOverlay = ({ tab, remoteContent, onExit }) => {
+export const ReaderViewOverlay = ({ tab, remoteContent, onExit }: any) => {
   const [serif, setSerif] = useState(false);
   const [sepia, setSepia] = useState(false);
   const displayTitle = remoteContent?.title || tab.title;

@@ -1,5 +1,8 @@
-// @ts-nocheck
-import { Sun, Moon } from 'lucide-react';
+import {
+  Check,
+  Sun,
+  Moon,
+} from 'lucide-react';
 
 export function SettingsGeneralSection({
   isDefaultBrowser,
@@ -11,7 +14,7 @@ export function SettingsGeneralSection({
   pinned,
   setPinned,
   showToast,
-}) {
+}: any) {
   return (
             <div className="max-w-lg space-y-6">
               <h1 className="text-[16px] font-semibold tracking-[-0.02em]">일반</h1>

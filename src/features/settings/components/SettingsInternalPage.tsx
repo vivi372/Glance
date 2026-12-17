@@ -1,5 +1,12 @@
-// @ts-nocheck
-import { X, Sliders, Key, Shield, Code2, Keyboard } from 'lucide-react';
+import { useState } from 'react';
+import {
+  X,
+  Shield,
+  Key,
+  Sliders,
+  Keyboard,
+  Code2,
+} from 'lucide-react';
 import { GlanceLogo } from '../../../shared/ui/GlanceLogo';
 import { SettingsGeneralSection } from './SettingsGeneralSection';
 import { SettingsAiSection } from './SettingsAiSection';
@@ -41,7 +48,7 @@ const SettingsInternalPage = ({
   onUpsertSitePermission,
   onClosePage,
   showToast,
-}) => {
+}: any) => {
   const [section, setSection] = useState('general');
   const [exceptionInput, setExceptionInput] = useState('');
   const [blockedDomainInput, setBlockedDomainInput] = useState('');
@@ -52,7 +59,7 @@ const SettingsInternalPage = ({
   const [selectedBoostId, setSelectedBoostId] = useState(boosts[0]?.id || null);
   const [boostCodeTab, setBoostCodeTab] = useState('css');
 
-  const selectedBoost = boosts.find((b) => b.id === selectedBoostId) || boosts[0] || null;
+  const selectedBoost = boosts.find((b: any) => b.id === selectedBoostId) || boosts[0] || null;
 
   const navItems = [
     { id: 'general', label: '일반', icon: Sliders },
@@ -72,14 +79,14 @@ const SettingsInternalPage = ({
       customCss: `/* 사용자 지정 CSS */\n`,
       customJs: `// 사용자 지정 JS\n`,
     };
-    setBoosts((prev) => [newBoost, ...prev]);
+    setBoosts((prev: any) => [newBoost, ...prev]);
     setSelectedBoostId(id);
   };
 
-  const updateSelectedBoost = (patch) => {
+  const updateSelectedBoost = (patch: any) => {
     if (!selectedBoost) return;
     const updated = { ...selectedBoost, ...patch };
-    setBoosts((prev) => prev.map((b) => (b.id === selectedBoost.id ? updated : b)));
+    setBoosts((prev: any) => prev.map((b: any) => (b.id === selectedBoost.id ? updated : b)));
   };
 
   return (
@@ -173,7 +180,6 @@ const SettingsInternalPage = ({
             <SettingsBoostsSection
               boosts={boosts}
               setBoosts={setBoosts}
-              selectedBoostId={selectedBoostId}
               setSelectedBoostId={setSelectedBoostId}
               selectedBoost={selectedBoost}
               boostCodeTab={boostCodeTab}

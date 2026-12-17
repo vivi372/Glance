@@ -1,6 +1,3 @@
-// @ts-nocheck
-import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
-import type { Unit6PublishingBindings } from '../shared/types/publishingBindings';
 import {
   ArrowLeft,
   ArrowRight,
@@ -11,49 +8,15 @@ import {
   Pin,
   Download,
   Settings,
-  Languages,
-  Crop,
-  Copy,
-  MessageSquare,
-  AtSign,
   Check,
-  Shield,
-  Sun,
-  Moon,
-  Key,
-  Sliders,
-  Keyboard,
-  Trash2,
   Columns,
-  ArrowLeftRight,
-  CornerDownLeft,
-  GripVertical,
-  Search,
-  BookOpen,
   ExternalLink,
-  Volume2,
-  VolumeX,
-  FolderOpen,
-  Code2,
-  Layers,
-  Printer,
-  Save,
-  Sparkles,
+  Search,
+  Undo2,
   Globe,
+  Command,
   Bookmark,
   Clock,
-  Command,
-  Play,
-  Pause,
-  Edit3,
-  Undo2,
-  Maximize2,
-  Image as ImageIcon,
-  ListChecks,
-  ChevronDown,
-  ChevronUp,
-  AlertCircle,
-  RefreshCw,
 } from 'lucide-react';
 
 export function FloatingDock({
@@ -69,7 +32,6 @@ export function FloatingDock({
   dockMoreOpen,
   dockVisible,
   domainHovered,
-  downloads,
   findBarOpen,
   findQuery,
   handleNewTab,
@@ -100,7 +62,7 @@ export function FloatingDock({
   splitTabId,
   suggestionIdx,
   tabs,
-}) {
+}: any) {
   return (
         <div
           onMouseEnter={revealDockNow}
@@ -120,7 +82,7 @@ export function FloatingDock({
               onMouseDown={(e) => e.preventDefault()}
               className="mb-2 w-[360px] sm:w-[420px] p-1.5 rounded-2xl bg-[var(--bg-dock)] text-[var(--text-on-dock)] shadow-2xl space-y-0.5"
             >
-              {autocompleteData.list.map((item, idx) => (
+              {autocompleteData.list.map((item: any, idx: any) => (
                 <button
                   key={item.id}
                   onMouseEnter={() => setSuggestionIdx(idx)}
@@ -366,13 +328,13 @@ export function FloatingDock({
                     onKeyDown={(e) => {
                       if ((e.key === 'Tab' || e.key === 'ArrowRight') && autocompleteData.ghostSuffix) {
                         e.preventDefault();
-                        setAddressDraft((v) => v + autocompleteData.ghostSuffix);
+                        setAddressDraft((v: any) => v + autocompleteData.ghostSuffix);
                       } else if (e.key === 'ArrowDown') {
                         e.preventDefault();
-                        setSuggestionIdx((i) => Math.min(autocompleteData.list.length - 1, i + 1));
+                        setSuggestionIdx((i: any) => Math.min(autocompleteData.list.length - 1, i + 1));
                       } else if (e.key === 'ArrowUp') {
                         e.preventDefault();
-                        setSuggestionIdx((i) => Math.max(-1, i - 1));
+                        setSuggestionIdx((i: any) => Math.max(-1, i - 1));
                       }
                     }}
                     onBlur={() => setDockExpanded(false)}
@@ -431,7 +393,7 @@ export function FloatingDock({
 
             <button
               onClick={() => {
-                setAiStage((s) => (s === 'command' ? 'closed' : 'command'));
+                setAiStage((s: any) => (s === 'command' ? 'closed' : 'command'));
                 setCmdAiMode(false);
               }}
               title="커맨드 바 · AI (Ctrl+K)"
@@ -495,7 +457,7 @@ export function FloatingDock({
             )}
 
             <button
-              onClick={() => setDockMoreOpen((v) => !v)}
+              onClick={() => setDockMoreOpen((v: any) => !v)}
               title="더보기"
               className="w-7 h-7 rounded-full flex items-center justify-center opacity-75 hover:opacity-100 hover:bg-white/10"
             >

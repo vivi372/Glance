@@ -1,4 +1,3 @@
-// @ts-nocheck
 export function SettingsShortcutsSection() {
   return (
             <div className="max-w-lg space-y-6">

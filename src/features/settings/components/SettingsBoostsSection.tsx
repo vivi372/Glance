@@ -1,10 +1,11 @@
-// @ts-nocheck
-import { Plus, Trash2 } from 'lucide-react';
+import {
+  Plus,
+  Trash2,
+} from 'lucide-react';
 
 export function SettingsBoostsSection({
   boosts,
   setBoosts,
-  selectedBoostId,
   setSelectedBoostId,
   selectedBoost,
   boostCodeTab,
@@ -14,7 +15,7 @@ export function SettingsBoostsSection({
   onUpsertBoost,
   onDeleteBoost,
   showToast,
-}) {
+}: any) {
   return (
             <div className="space-y-5">
               <div className="flex items-center justify-between">
@@ -35,7 +36,7 @@ export function SettingsBoostsSection({
 
               <div className="grid grid-cols-1 md:grid-cols-12 gap-4">
                 <div className="md:col-span-5 space-y-1.5">
-                  {boosts.map((b) => (
+                  {boosts.map((b: any) => (
                     <div
                       key={b.id}
                       onClick={() => setSelectedBoostId(b.id)}
@@ -64,8 +65,8 @@ export function SettingsBoostsSection({
                             customJs: b.customJs,
                             isEnabled: nextEnabled,
                           });
-                          setBoosts((prev) =>
-                            prev.map((item) =>
+                          setBoosts((prev: any) =>
+                            prev.map((item: any) =>
                               item.id === b.id ? { ...item, isEnabled: nextEnabled } : item
                             )
                           );
@@ -101,7 +102,7 @@ export function SettingsBoostsSection({
                       <button
                         onClick={() => {
                           onDeleteBoost?.(selectedBoost.id);
-                          setBoosts((prev) => prev.filter((b) => b.id !== selectedBoost.id));
+                          setBoosts((prev: any) => prev.filter((b: any) => b.id !== selectedBoost.id));
                           setSelectedBoostId(null);
                         }}
                         title="Boost 삭제"

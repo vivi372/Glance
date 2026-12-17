@@ -1,5 +1,6 @@
-// @ts-nocheck
-import { X } from 'lucide-react';
+import {
+  X,
+} from 'lucide-react';
 
 export function SettingsPrivacySection({
   distractionFreeEnabled,
@@ -24,7 +25,7 @@ export function SettingsPrivacySection({
   clearOpts,
   setClearOpts,
   onClearBrowsingData,
-}) {
+}: any) {
   return (
             <div className="max-w-lg space-y-7">
               <h1 className="text-[16px] font-semibold tracking-[-0.02em]">프라이버시</h1>
@@ -48,7 +49,7 @@ export function SettingsPrivacySection({
                 <div className="space-y-2">
                   <p className="text-[12px] font-medium text-[var(--text-muted)]">예외 도메인</p>
                   <div className="flex flex-wrap gap-1.5">
-                    {distractionExceptions.map((d) => (
+                    {distractionExceptions.map((d: any) => (
                       <span
                         key={d}
                         className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[var(--bg-subtle)] text-[11.5px] font-mono"
@@ -56,7 +57,7 @@ export function SettingsPrivacySection({
                         {d}
                         <button
                           onClick={() =>
-                            setDistractionExceptions((prev) => prev.filter((item) => item !== d))
+                            setDistractionExceptions((prev: any) => prev.filter((item: any) => item !== d))
                           }
                           className="text-[var(--text-muted)] hover:text-[var(--status-danger)]"
                         >
@@ -76,7 +77,7 @@ export function SettingsPrivacySection({
                     <button
                       onClick={() => {
                         if (!exceptionInput.trim()) return;
-                        setDistractionExceptions((prev) => [...prev, exceptionInput.trim()]);
+                        setDistractionExceptions((prev: any) => [...prev, exceptionInput.trim()]);
                         setExceptionInput('');
                       }}
                       className="h-8 px-3.5 rounded-lg bg-[var(--bg-dock)] text-[var(--text-on-dock)] text-[12px] font-medium"
@@ -90,7 +91,7 @@ export function SettingsPrivacySection({
               <div className="pt-5 border-t border-[var(--ring-subtle)] space-y-3">
                 <p className="text-[13.5px] font-semibold">차단 도메인 (AI 수집·접근 거부)</p>
                 <div className="flex flex-wrap gap-1.5">
-                  {blockedDomains.map((bd) => (
+                  {blockedDomains.map((bd: any) => (
                     <span
                       key={bd.id}
                       className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[var(--bg-subtle)] text-[11.5px] font-mono"
@@ -129,7 +130,7 @@ export function SettingsPrivacySection({
               <div className="pt-5 border-t border-[var(--ring-subtle)] space-y-3">
                 <p className="text-[13.5px] font-semibold">OS 장치 권한 예외</p>
                 <div className="space-y-1.5">
-                  {sitePermissions.map((sp) => (
+                  {sitePermissions.map((sp: any) => (
                     <div
                       key={sp.id}
                       className="flex items-center justify-between px-3 py-1.5 rounded-lg bg-[var(--bg-subtle)] text-[11.5px]"
@@ -203,7 +204,7 @@ export function SettingsPrivacySection({
                         type="checkbox"
                         checked={clearOpts[key]}
                         onChange={(e) =>
-                          setClearOpts((prev) => ({ ...prev, [key]: e.target.checked }))
+                          setClearOpts((prev: any) => ({ ...prev, [key]: e.target.checked }))
                         }
                         className="w-4 h-4 accent-[var(--text-primary)]"
                       />
