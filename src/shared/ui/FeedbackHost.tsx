@@ -30,8 +30,8 @@ export function FeedbackHost({ onModalOpenChange }: FeedbackHostProps = {}) {
           className="pointer-events-auto fixed inset-0 flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm"
         >
           <div className="w-full max-w-md rounded-2xl border border-black/10 bg-white p-5 shadow-2xl dark:border-white/15 dark:bg-zinc-900">
-            <div className="text-xs font-mono uppercase tracking-wider text-red-600 dark:text-red-400">
-              {modalError.code}
+            <div className="text-xs font-semibold text-red-600 dark:text-red-400">
+              안내
             </div>
             <p className="mt-2 text-sm leading-relaxed text-zinc-800 dark:text-zinc-100">
               {modalError.message}

@@ -35,10 +35,13 @@ describe('downloads feature', () => {
     ).toBeCloseTo(0.5, 5);
   });
 
-  it('downloadsStore의 upsertDownload와 clearCompleted가 정상 동작한다', () => {
+  it('downloadsStore의 커서 페이지네이션 메타와 upsertDownload/clearCompleted가 동작한다', () => {
     const dl1 = makeDownload({ id: 'dl-1', receivedBytes: 100 });
     const dl2 = makeDownload({ id: 'dl-2', status: 'completed', receivedBytes: 1000 });
-    useDownloadsStore.getState().setDownloads([dl2]);
+    useDownloadsStore.getState().setDownloads([dl2], true, 'cursor-2');
+    expect(useDownloadsStore.getState().hasMore).toBe(true);
+    expect(useDownloadsStore.getState().nextCursor).toBe('cursor-2');
+
     useDownloadsStore.getState().upsertDownload(dl1);
     expect(useDownloadsStore.getState().items).toHaveLength(2);
 
@@ -52,7 +55,7 @@ describe('downloads feature', () => {
     expect(useDownloadsStore.getState().items[0].id).toBe('dl-1');
   });
 
-  it('downloadsApi가 올바른 IPC 커맨드를 호출한다', async () => {
+  it('downloadsApi가 단건/전체 이력 삭제 및 취소·열기 IPC 커맨드를 호출한다', async () => {
     const invoker = vi.fn().mockResolvedValue({ success: true });
     await downloadsApi.cancelDownload('dl-1', { invoker });
     expect(invoker).toHaveBeenCalledWith('browser_cancel_download', { downloadId: 'dl-1' });
@@ -62,5 +65,13 @@ describe('downloads feature', () => {
 
     await downloadsApi.openDownloadFolder('dl-1', { invoker });
     expect(invoker).toHaveBeenCalledWith('browser_open_download_folder', { downloadId: 'dl-1' });
+
+    await downloadsApi.clearDownloadHistory('dl-1', { invoker });
+    expect(invoker).toHaveBeenCalledWith('browser_clear_download_history', { downloadId: 'dl-1' });
+
+    await downloadsApi.clearDownloadHistory(undefined, { invoker });
+    expect(invoker).toHaveBeenCalledWith('browser_clear_download_history', {
+      downloadId: undefined,
+    });
   });
 });

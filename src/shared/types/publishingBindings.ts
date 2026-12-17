@@ -1,11 +1,19 @@
 import type { MutableRefObject } from 'react';
 import type {
   AppSettingsDto,
+  AutocompleteItemDto,
   DownloadDto,
   HistoryActionType,
+  ProviderType,
   ResolvedTheme,
   TabDto,
 } from './ipc';
+
+export interface ClearBrowsingDataOptions {
+  clearCookies: boolean;
+  clearCache: boolean;
+  clearHistory: boolean;
+}
 
 /**
  * `GlancePublishing` 퍼블리싱 UI를 `features/`(`browser`, `downloads`, `settings`)에
@@ -17,22 +25,41 @@ export interface Unit6PublishingBindings {
   onOverlayOpenChange?: (open: boolean) => void;
   onNavigate?: (tabId: string, rawInput: string) => Promise<void> | void;
   onActivateTab?: (tabId: string) => Promise<void> | void;
+  onCreateTab?: (url?: string, groupId?: string) => Promise<void> | void;
   onCloseTab?: (tabId: string) => Promise<void> | void;
   onReopenClosedTab?: () => Promise<void> | void;
   onTogglePinTab?: (tabId: string) => Promise<void> | void;
   onToggleMuteTab?: (tabId: string) => Promise<void> | void;
   onToggleTranslate?: (tabId: string) => Promise<void> | void;
   onHistoryAction?: (tabId: string, action: HistoryActionType) => Promise<void> | void;
+  onToggleSplitView?: (enabled: boolean, splitTabId?: string, splitRatio?: number) => Promise<void> | void;
   onToggleAlwaysOnTop?: (pinned: boolean) => Promise<void> | void;
+  onGetAutocomplete?: (
+    query: string,
+  ) => Promise<{ inlineSuggestion?: string; items: AutocompleteItemDto[] }> | void;
   onUpdateSettings?: (patch: Partial<AppSettingsDto>) => Promise<void> | void;
   onOpenDefaultBrowserSettings?: () => Promise<void> | void;
-  onClearBrowsingData?: (scope: 'history' | 'cookies' | 'cache' | 'all') => Promise<void> | void;
+  onClearBrowsingData?: (opts: ClearBrowsingDataOptions) => Promise<void> | void;
+  onTestProviderConnection?: (params: {
+    providerType: ProviderType;
+    baseUrl?: string;
+    model: string;
+    apiKey?: string;
+  }) => Promise<void> | void;
+  onSaveProvider?: (params: {
+    providerType: ProviderType;
+    baseUrl?: string;
+    model: string;
+    apiKey?: string;
+    setActive: boolean;
+  }) => Promise<void> | void;
   onCancelDownload?: (downloadId: string) => Promise<void> | void;
   onOpenDownload?: (downloadId: string) => Promise<void> | void;
   onOpenDownloadFolder?: (downloadId: string) => Promise<void> | void;
   onRemoveDownload?: (downloadId: string) => Promise<void> | void;
   dockDownloadProgress?: number | null;
   resolvedTheme?: ResolvedTheme;
+  errorByTab?: Record<string, string | undefined>;
   syncedTabs?: TabDto[];
   syncedDownloads?: DownloadDto[];
   syncedSettings?: AppSettingsDto;

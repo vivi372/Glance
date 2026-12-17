@@ -14,6 +14,7 @@ import type {
   BrowserToggleAlwaysOnTopResponse,
   BrowserToggleTranslateResponse,
   CursorPageResponse,
+  DownloadDto,
   HistoryActionType,
   HistoryDto,
   ReaderContentDto,
@@ -29,9 +30,18 @@ export interface BrowserGetTabsResponse {
   splitState: SplitStateDto;
 }
 
+export interface BrowserCreateTabRequest {
+  url?: string;
+  groupId?: string;
+  activate?: boolean;
+}
+
 export interface BrowserCloseTabResponse {
-  tabs: TabDto[];
-  activeTabId?: string;
+  nextActiveTabId: string | null;
+}
+
+export interface BrowserReopenClosedTabResponse {
+  tab: TabDto | null;
 }
 
 export interface BrowserUpsertTabGroupRequest {
@@ -42,12 +52,26 @@ export interface BrowserUpsertTabGroupRequest {
   orderIndex?: number;
 }
 
+export interface BrowserGetAutocompleteResponse {
+  inlineSuggestion?: string;
+  items: AutocompleteItemDto[];
+}
+
 export interface BrowserUpsertBoostRequest {
   id?: string;
   domainPattern: string;
   customCss: string;
   customJs: string;
   isEnabled: boolean;
+}
+
+export interface BrowserToggleBookmarkResponse {
+  isBookmarked: boolean;
+  bookmark?: BookmarkDto;
+}
+
+export interface BrowserClearHistoryResponse {
+  deletedCount: number;
 }
 
 /**
@@ -59,6 +83,14 @@ export const browserApi = {
     return invokeCommand<BrowserGetTabsResponse>('browser_get_tabs', undefined, options);
   },
 
+  createTab(req?: BrowserCreateTabRequest, options?: InvokeOptions<BrowserActivateTabResponse>) {
+    return invokeCommand<BrowserActivateTabResponse>(
+      'browser_create_tab',
+      req ? { ...req } : {},
+      options,
+    );
+  },
+
   activateTab(tabId: string, options?: InvokeOptions<BrowserActivateTabResponse>) {
     return invokeCommand<BrowserActivateTabResponse>('browser_activate_tab', { tabId }, options);
   },
@@ -67,8 +99,8 @@ export const browserApi = {
     return invokeCommand<BrowserCloseTabResponse>('browser_close_tab', { tabId }, options);
   },
 
-  reopenClosedTab(options?: InvokeOptions<BrowserActivateTabResponse>) {
-    return invokeCommand<BrowserActivateTabResponse>(
+  reopenClosedTab(options?: InvokeOptions<BrowserReopenClosedTabResponse>) {
+    return invokeCommand<BrowserReopenClosedTabResponse>(
       'browser_reopen_closed_tab',
       undefined,
       options,
@@ -187,8 +219,8 @@ export const browserApi = {
     );
   },
 
-  listTabGroups(options?: InvokeOptions<{ items: TabGroupDto[] }>) {
-    return invokeCommand<{ items: TabGroupDto[] }>('browser_list_tab_groups', undefined, options);
+  listTabGroups(options?: InvokeOptions<{ groups: TabGroupDto[] }>) {
+    return invokeCommand<{ groups: TabGroupDto[] }>('browser_list_tab_groups', undefined, options);
   },
 
   upsertTabGroup(
@@ -212,7 +244,7 @@ export const browserApi = {
 
   assignTabGroup(
     tabId: string,
-    groupId?: string,
+    groupId: string | null,
     options?: InvokeOptions<BrowserActivateTabResponse>,
   ) {
     return invokeCommand<BrowserActivateTabResponse>(
@@ -225,19 +257,23 @@ export const browserApi = {
   getAutocomplete(
     query: string,
     limit = 8,
-    options?: InvokeOptions<{ items: AutocompleteItemDto[] }>,
+    options?: InvokeOptions<BrowserGetAutocompleteResponse>,
   ) {
-    return invokeCommand<{ items: AutocompleteItemDto[] }>(
+    return invokeCommand<BrowserGetAutocompleteResponse>(
       'browser_get_autocomplete',
       { query, limit },
       options,
     );
   },
 
-  getReaderContent(tabId: string, options?: InvokeOptions<{ content: ReaderContentDto }>) {
-    return invokeCommand<{ content: ReaderContentDto }>(
-      'browser_get_reader_content',
-      { tabId },
+  getReaderContent(tabId: string, options?: InvokeOptions<ReaderContentDto>) {
+    return invokeCommand<ReaderContentDto>('browser_get_reader_content', { tabId }, options);
+  },
+
+  getTabThumbnails(options?: InvokeOptions<{ thumbnails: Record<string, string> }>) {
+    return invokeCommand<{ thumbnails: Record<string, string> }>(
+      'browser_get_tab_thumbnails',
+      undefined,
       options,
     );
   },
@@ -246,8 +282,8 @@ export const browserApi = {
     return invokeCommand<{ items: SiteBoostDto[] }>('browser_list_boosts', undefined, options);
   },
 
-  upsertBoost(req: BrowserUpsertBoostRequest, options?: InvokeOptions<{ boost: SiteBoostDto }>) {
-    return invokeCommand<{ boost: SiteBoostDto }>('browser_upsert_boost', { ...req }, options);
+  upsertBoost(req: BrowserUpsertBoostRequest, options?: InvokeOptions<{ item: SiteBoostDto }>) {
+    return invokeCommand<{ item: SiteBoostDto }>('browser_upsert_boost', { ...req }, options);
   },
 
   deleteBoost(id: string, options?: InvokeOptions<BrowserSuccessResponse>) {
@@ -271,24 +307,41 @@ export const browserApi = {
     return invokeCommand<BrowserSuccessResponse>('browser_print_page', { tabId }, options);
   },
 
-  savePage(tabId: string, options?: InvokeOptions<BrowserSuccessResponse>) {
-    return invokeCommand<BrowserSuccessResponse>('browser_save_page', { tabId }, options);
+  savePage(
+    tabId: string,
+    saveType: 'page' | 'image' = 'page',
+    targetUrl?: string,
+    options?: InvokeOptions<{ download: DownloadDto }>,
+  ) {
+    return invokeCommand<{ download: DownloadDto }>(
+      'browser_save_page',
+      { tabId, saveType, targetUrl },
+      options,
+    );
   },
 
   openExternal(url: string, options?: InvokeOptions<BrowserSuccessResponse>) {
     return invokeCommand<BrowserSuccessResponse>('browser_open_external', { url }, options);
   },
 
-  listBookmarks(options?: InvokeOptions<{ items: BookmarkDto[] }>) {
-    return invokeCommand<{ items: BookmarkDto[] }>('browser_list_bookmarks', undefined, options);
+  listBookmarks(
+    limit = 50,
+    cursor?: string,
+    options?: InvokeOptions<CursorPageResponse<BookmarkDto>>,
+  ) {
+    return invokeCommand<CursorPageResponse<BookmarkDto>>(
+      'browser_list_bookmarks',
+      { limit, cursor },
+      options,
+    );
   },
 
   toggleBookmark(
     url: string,
     title: string,
-    options?: InvokeOptions<{ bookmarked: boolean; item?: BookmarkDto }>,
+    options?: InvokeOptions<BrowserToggleBookmarkResponse>,
   ) {
-    return invokeCommand<{ bookmarked: boolean; item?: BookmarkDto }>(
+    return invokeCommand<BrowserToggleBookmarkResponse>(
       'browser_toggle_bookmark',
       { url, title },
       options,
@@ -298,16 +351,21 @@ export const browserApi = {
   listHistory(
     limit = 30,
     cursor?: string,
+    query?: string,
     options?: InvokeOptions<CursorPageResponse<HistoryDto>>,
   ) {
     return invokeCommand<CursorPageResponse<HistoryDto>>(
       'browser_list_history',
-      { limit, cursor },
+      { limit, cursor, query },
       options,
     );
   },
 
-  clearHistory(options?: InvokeOptions<BrowserSuccessResponse>) {
-    return invokeCommand<BrowserSuccessResponse>('browser_clear_history', undefined, options);
+  clearHistory(beforeIso?: string, options?: InvokeOptions<BrowserClearHistoryResponse>) {
+    return invokeCommand<BrowserClearHistoryResponse>(
+      'browser_clear_history',
+      { beforeIso },
+      options,
+    );
   },
 };

@@ -40,6 +40,20 @@ export function useTabSwitcher() {
     [activateTab, tabs],
   );
 
+  const createTab = useCallback(
+    async (url?: string, groupId?: string) => {
+      const res = await browserApi.createTab({ url, groupId, activate: true });
+      await refreshTabs();
+      return res.tab;
+    },
+    [refreshTabs],
+  );
+
+  const getTabThumbnails = useCallback(async () => {
+    const res = await browserApi.getTabThumbnails();
+    return res.thumbnails;
+  }, []);
+
   const closeTab = useCallback(
     async (tabId: string) => {
       const res = await browserApi.closeTab(tabId);
@@ -91,8 +105,8 @@ export function useTabSwitcher() {
   );
 
   const assignTabGroup = useCallback(
-    async (tabId: string, groupId?: string) => {
-      const res = await browserApi.assignTabGroup(tabId, groupId);
+    async (tabId: string, groupId: string | null = null) => {
+      const res = await browserApi.assignTabGroup(tabId, groupId ?? null);
       await refreshTabs();
       return res.tab;
     },
@@ -103,6 +117,8 @@ export function useTabSwitcher() {
     tabs,
     groups,
     refreshTabs,
+    createTab,
+    getTabThumbnails,
     activateTab,
     activateGroupRepresentative,
     closeTab,

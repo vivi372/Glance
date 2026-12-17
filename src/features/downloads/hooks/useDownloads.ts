@@ -42,10 +42,17 @@ export function useDownloads() {
     await downloadsApi.openDownloadFolder(downloadId);
   }, []);
 
-  const clearHistory = useCallback(async () => {
-    await downloadsApi.clearDownloadHistory();
-    clearCompletedState();
-  }, [clearCompletedState]);
+  const clearHistory = useCallback(
+    async (downloadId?: string) => {
+      await downloadsApi.clearDownloadHistory(downloadId);
+      if (downloadId) {
+        await refreshDownloads();
+      } else {
+        clearCompletedState();
+      }
+    },
+    [clearCompletedState, refreshDownloads],
+  );
 
   return {
     items,

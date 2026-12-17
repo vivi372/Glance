@@ -13,7 +13,7 @@ export interface UseViewportSyncOptions {
 
 /**
  * Framed Canvas 컨테이너의 DOM 사각형을 `ResizeObserver` + `rAF`로 측정해
- * 백엔드 `browser_set_viewport_bounds`에 동기화하고, 내부 페이지·모달·오버레이 상태에 따라
+ * 백엔드 `browser_set_viewport_bounds`에 동기화하고, 내부 페이지·모달·리더 모드·미니 프리뷰·오버레이 상태에 따라
  * 자식 WebView2 가시성(`browser_set_webview_visibility`)을 제어한다.
  */
 export function useViewportSync({
@@ -22,6 +22,8 @@ export function useViewportSync({
   isOverlayOpen = false,
 }: UseViewportSyncOptions): void {
   const isInternalModalOpen = useBrowserStore((s) => s.isInternalModalOpen);
+  const hasReaderOpen = useBrowserStore((s) => Boolean(s.readerContent));
+  const hasMiniPreviewOpen = useBrowserStore((s) => Boolean(s.miniPreview));
   const hasFeedbackModal = useFeedbackStore((s) => Boolean(s.modalError));
   const setViewportBounds = useBrowserStore((s) => s.setViewportBounds);
   const rafIdRef = useRef<number | null>(null);
@@ -76,7 +78,12 @@ export function useViewportSync({
 
   useEffect(() => {
     const shouldShowWebview =
-      !isInternalGlanceUrl(activeUrl) && !isInternalModalOpen && !hasFeedbackModal && !isOverlayOpen;
+      !isInternalGlanceUrl(activeUrl) &&
+      !isInternalModalOpen &&
+      !hasReaderOpen &&
+      !hasMiniPreviewOpen &&
+      !hasFeedbackModal &&
+      !isOverlayOpen;
 
     if (lastVisibleRef.current === shouldShowWebview) {
       return;
@@ -88,5 +95,12 @@ export function useViewportSync({
         .setWebviewVisibility(shouldShowWebview, { suppressAutoFeedback: true })
         .catch(() => {});
     }
-  }, [activeUrl, isInternalModalOpen, hasFeedbackModal, isOverlayOpen]);
+  }, [
+    activeUrl,
+    hasFeedbackModal,
+    hasMiniPreviewOpen,
+    hasReaderOpen,
+    isInternalModalOpen,
+    isOverlayOpen,
+  ]);
 }

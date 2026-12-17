@@ -12,8 +12,8 @@ describe('settings feature', () => {
 
   it('settingsStore는 설정과 해석된 테마를 관리하며 API 키 평문을 보관하지 않는다', () => {
     useSettingsStore.getState().hydrateSettings(
-      { ...DEFAULT_APP_SETTINGS, theme: 'dark', dockAutoHide: true },
-      'dark',
+      { ...DEFAULT_APP_SETTINGS, theme: 'system', dockAutoHide: true },
+      'light',
       [
         {
           providerType: 'openai_compat',
@@ -24,6 +24,7 @@ describe('settings feature', () => {
       ],
     );
 
+    useSettingsStore.getState().setResolvedTheme('dark');
     const state = useSettingsStore.getState();
     expect(state.resolvedTheme).toBe('dark');
     expect(state.settings.dockAutoHide).toBe(true);
@@ -31,7 +32,7 @@ describe('settings feature', () => {
     expect('apiKey' in state.providers[0]).toBe(false);
   });
 
-  it('settingsApi가 설정 업데이트 및 차단 도메인 IPC를 호출한다', async () => {
+  it('settingsApi가 설정 업데이트, 프로바이더 저장, 차단 도메인, 권한 예외 및 데이터 초기화 IPC를 호출한다', async () => {
     const invoker = vi.fn().mockResolvedValue({
       settings: { ...DEFAULT_APP_SETTINGS, adblockEnabled: false },
       resolvedTheme: 'light',
@@ -41,6 +42,33 @@ describe('settings feature', () => {
       patch: { adblockEnabled: false },
     });
     expect(res.settings.adblockEnabled).toBe(false);
+
+    const saveInvoker = vi.fn().mockResolvedValue({
+      saved: true,
+      storageBackend: 'credential_manager',
+    });
+    const saved = await settingsApi.saveProvider(
+      {
+        providerType: 'openai_compat',
+        baseUrl: 'https://api.openai.com/v1',
+        model: 'gpt-4o-mini',
+        apiKey: 'sk-test-1234',
+        setActive: true,
+      },
+      { invoker: saveInvoker },
+    );
+    expect(saved.saved).toBe(true);
+
+    const clearInvoker = vi.fn().mockResolvedValue({ success: true });
+    await settingsApi.clearBrowsingData(
+      { clearCookies: true, clearCache: false, clearHistory: true },
+      { invoker: clearInvoker },
+    );
+    expect(clearInvoker).toHaveBeenCalledWith('browser_clear_browsing_data', {
+      clearCookies: true,
+      clearCache: false,
+      clearHistory: true,
+    });
   });
 
   it('연결 테스트 실패 시 MODAL/TOAST 에러 분기가 동작한다', async () => {

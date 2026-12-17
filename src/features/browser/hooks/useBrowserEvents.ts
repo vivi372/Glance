@@ -12,15 +12,76 @@ import { browserApi } from '../api/browserApi';
 import { useBrowserStore } from '../store/browserStore';
 
 /**
+ * `browser:context_menu_action` 10종 액션을 해당 IPC·스토어 동작으로 라우팅한다.
+ */
+export async function dispatchContextMenuAction(
+  payload: BrowserContextMenuActionPayload,
+): Promise<void> {
+  const store = useBrowserStore.getState();
+
+  switch (payload.action) {
+    case 'new_tab': {
+      await browserApi.createTab({ url: payload.linkUrl, activate: true });
+      const tabsRes = await browserApi.getTabs({ suppressAutoFeedback: true });
+      store.hydrateTabs(tabsRes.tabs, tabsRes.groups, tabsRes.splitState);
+      return;
+    }
+    case 'preview': {
+      if (!payload.linkUrl) return;
+      const res = await browserApi.openPreview(payload.linkUrl);
+      store.setMiniPreview({ previewId: res.previewId, url: res.url });
+      return;
+    }
+    case 'reader_mode': {
+      const content = await browserApi.getReaderContent(payload.tabId);
+      store.setReaderView(payload.tabId, content);
+      return;
+    }
+    case 'split_view': {
+      const res = await browserApi.setSplitView({ enabled: true, splitTabId: payload.tabId });
+      store.setSplitState(res.splitState);
+      return;
+    }
+    case 'print': {
+      await browserApi.printPage(payload.tabId);
+      return;
+    }
+    case 'save_page': {
+      await browserApi.savePage(payload.tabId, 'page', payload.linkUrl);
+      return;
+    }
+    case 'save_image': {
+      await browserApi.savePage(payload.tabId, 'image', payload.imageUrl);
+      return;
+    }
+    case 'open_external': {
+      const targetUrl = payload.linkUrl ?? store.tabs.find((t) => t.id === payload.tabId)?.url;
+      if (targetUrl) {
+        await browserApi.openExternal(targetUrl);
+      }
+      return;
+    }
+    case 'open_settings': {
+      await browserApi.navigate(payload.tabId, 'glance://settings');
+      return;
+    }
+    case 'copy_link': {
+      const urlToCopy = payload.linkUrl ?? store.tabs.find((t) => t.id === payload.tabId)?.url;
+      if (urlToCopy && typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(urlToCopy);
+      }
+    }
+  }
+}
+
+/**
  * `browser:*` 실시간 Tauri 이벤트를 구독해 Zustand 스토어와 피드백 상태를 갱신한다.
  */
 export function useBrowserEvents(): void {
   const applyTabStateChanged = useBrowserStore((s) => s.applyTabStateChanged);
   const applyNavigationUpdated = useBrowserStore((s) => s.applyNavigationUpdated);
   const setFindResult = useBrowserStore((s) => s.setFindResult);
-  const setMiniPreview = useBrowserStore((s) => s.setMiniPreview);
-  const setReaderView = useBrowserStore((s) => s.setReaderView);
-  const showToast = useFeedbackStore((s) => s.showToast);
+  const showModal = useFeedbackStore((s) => s.showModal);
 
   useEffect(() => {
     let disposed = false;
@@ -41,27 +102,17 @@ export function useBrowserEvents(): void {
       );
       const u4 = await listenEvent<BrowserWebviewCrashedPayload>(
         'browser:webview_crashed',
-        (payload) => {
-          showToast({
-            code: 'BROWSER_TOAST_WEBVIEW_CRASHED',
-            message: `탭 렌더러가 예기치 않게 종료되었습니다 (${payload.reason}).`,
+        () => {
+          showModal({
+            code: 'BROWSER_MODAL_WEBVIEW_CRASH',
+            message: '웹 페이지가 예기치 않게 종료되었습니다. 탭을 새로고침하거나 다시 열어 주세요.',
           });
         },
       );
       const u5 = await listenEvent<BrowserContextMenuActionPayload>(
         'browser:context_menu_action',
         (payload) => {
-          if (payload.action === 'preview' && payload.linkUrl) {
-            void browserApi
-              .openPreview(payload.linkUrl)
-              .then((res) => setMiniPreview({ previewId: res.previewId, url: res.url }))
-              .catch(() => {});
-          } else if (payload.action === 'reader_mode') {
-            void browserApi
-              .getReaderContent(payload.tabId)
-              .then((res) => setReaderView(payload.tabId, res.content))
-              .catch(() => {});
-          }
+          void dispatchContextMenuAction(payload).catch(() => {});
         },
       );
 
@@ -84,5 +135,5 @@ export function useBrowserEvents(): void {
         unlisten();
       }
     };
-  }, [applyNavigationUpdated, applyTabStateChanged, setFindResult, setMiniPreview, setReaderView, showToast]);
+  }, [applyNavigationUpdated, applyTabStateChanged, setFindResult, showModal]);
 }

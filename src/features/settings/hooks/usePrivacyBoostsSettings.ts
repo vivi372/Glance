@@ -71,9 +71,12 @@ export function usePrivacyBoostsSettings() {
     [refreshSitePermissions],
   );
 
-  const clearBrowsingData = useCallback(async (scope: 'history' | 'cookies' | 'cache' | 'all') => {
-    return settingsApi.clearBrowsingData(scope);
-  }, []);
+  const clearBrowsingData = useCallback(
+    async (opts: { clearCookies: boolean; clearCache: boolean; clearHistory: boolean }) => {
+      return settingsApi.clearBrowsingData(opts);
+    },
+    [],
+  );
 
   return {
     settings,

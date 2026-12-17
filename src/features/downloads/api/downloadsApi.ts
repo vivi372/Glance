@@ -45,10 +45,13 @@ export const downloadsApi = {
     );
   },
 
-  clearDownloadHistory(options?: InvokeOptions<BrowserSuccessResponse>) {
+  clearDownloadHistory(
+    downloadId?: string,
+    options?: InvokeOptions<BrowserSuccessResponse>,
+  ) {
     return invokeCommand<BrowserSuccessResponse>(
       'browser_clear_download_history',
-      undefined,
+      { downloadId },
       options,
     );
   },

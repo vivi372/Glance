@@ -2005,12 +2005,6 @@ export default function App({ bindings }: { bindings?: Unit6PublishingBindings }
   }, [bindings, activeTab?.url]);
 
   useEffect(() => {
-    bindings?.onOverlayOpenChange?.(
-      tabSwitcherOpen || Boolean(miniPreview) || Boolean(readerTabId)
-    );
-  }, [bindings, tabSwitcherOpen, miniPreview, readerTabId]);
-
-  useEffect(() => {
     if (bindings?.resolvedTheme) {
       setDarkMode(bindings.resolvedTheme === 'dark');
     }
@@ -2022,6 +2016,32 @@ export default function App({ bindings }: { bindings?: Unit6PublishingBindings }
     setPinned(bindings.syncedSettings.alwaysOnTop);
     setDistractionFreeEnabled(bindings.syncedSettings.adblockEnabled);
   }, [bindings?.syncedSettings]);
+
+  useEffect(() => {
+    if (!bindings?.syncedDownloads || bindings.syncedDownloads.length === 0) return;
+    setDownloads(
+      bindings.syncedDownloads.map((d) => ({
+        id: d.id,
+        filename: d.fileName,
+        domain: (() => {
+          try {
+            return new URL(d.url).hostname.replace(/^www\./, '');
+          } catch {
+            return 'download';
+          }
+        })(),
+        size: d.totalBytes ? `${(d.totalBytes / (1024 * 1024)).toFixed(1)} MB` : '진행 중',
+        time: d.status === 'in_progress' ? '진행 중' : '완료',
+        status: d.status === 'in_progress' ? 'downloading' : d.status,
+        progress:
+          d.totalBytes && d.totalBytes > 0
+            ? Math.round((d.receivedBytes / d.totalBytes) * 100)
+            : d.status === 'completed'
+              ? 100
+              : 0,
+      }))
+    );
+  }, [bindings?.syncedDownloads]);
   const isProtectedActive = Boolean(activeTab?.isProtected) && !protectedOneTimeAllowed;
   const activeDownload = downloads.find((d) => d.status === 'downloading');
 
@@ -2405,6 +2425,26 @@ export default function App({ bindings }: { bindings?: Unit6PublishingBindings }
     return { list: list.slice(0, 5), ghostSuffix };
   }, [addressDraft, tabs]);
 
+  useEffect(() => {
+    bindings?.onOverlayOpenChange?.(
+      tabSwitcherOpen ||
+        Boolean(miniPreview) ||
+        Boolean(readerTabId) ||
+        (dockExpanded && autocompleteData.list.length > 0) ||
+        Boolean(dockMoreOpen) ||
+        Boolean(contextMenu)
+    );
+  }, [
+    bindings,
+    tabSwitcherOpen,
+    miniPreview,
+    readerTabId,
+    dockExpanded,
+    autocompleteData.list.length,
+    dockMoreOpen,
+    contextMenu,
+  ]);
+
   const commandSearchItems = useMemo(() => {
     if (cmdAiMode) return [];
     const q = cmdQuery.trim().toLowerCase();
@@ -2541,6 +2581,7 @@ export default function App({ bindings }: { bindings?: Unit6PublishingBindings }
   };
 
   const assignActivePaneTab = (tabId) => {
+    void bindings?.onActivateTab?.(tabId);
     setReaderTabId(null);
     if (splitTabId && focusedPane === 'right') {
       if (tabId === leftTabId) setFocusedPane('left');
@@ -2783,6 +2824,7 @@ export default function App({ bindings }: { bindings?: Unit6PublishingBindings }
   };
 
   const handleToggleTranslate = (tabId) => {
+    void bindings?.onToggleTranslate?.(tabId);
     setContextMenu(null);
     setTabs((prev) =>
       prev.map((t) => (t.id === tabId ? { ...t, translated: !t.translated } : t))
@@ -3750,15 +3792,11 @@ export default function App({ bindings }: { bindings?: Unit6PublishingBindings }
                 boosts={boosts}
                 setBoosts={setBoosts}
                 onClearBrowsingData={(opts) => {
-                  const scope =
-                    opts.cookies && opts.cache && opts.history
-                      ? 'all'
-                      : opts.cookies
-                        ? 'cookies'
-                        : opts.cache
-                          ? 'cache'
-                          : 'history';
-                  void bindings?.onClearBrowsingData?.(scope);
+                  void bindings?.onClearBrowsingData?.({
+                    clearCookies: Boolean(opts.cookies),
+                    clearCache: Boolean(opts.cache),
+                    clearHistory: Boolean(opts.history),
+                  });
                   const cleared = [
                     opts.cookies && '쿠키',
                     opts.cache && '캐시',

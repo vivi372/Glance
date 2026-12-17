@@ -1,7 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { useFeedbackStore } from '../../../shared/api/feedbackStore';
-import { IpcAppError } from '../../../shared/api/tauriClient';
+import { IpcAppError, listenEvent } from '../../../shared/api/tauriClient';
 import type { TabDto } from '../../../shared/types/ipc';
+import { isTauriRuntime } from '../../../shared/utils/runtime';
 import { browserApi } from '../api/browserApi';
 import {
   canEnableSplitView,
@@ -35,7 +36,6 @@ describe('browser feature: splitLayout & internal URLs', () => {
     expect(canEnableSplitView(640)).toBe(true);
     expect(canEnableSplitView(0)).toBe(false);
 
-    // 800px 컨테이너에서 최소 비율은 320/800 = 0.4, 최대 비율은 0.6
     expect(clampSplitRatio(0.1, 800)).toBeCloseTo(0.4, 5);
     expect(clampSplitRatio(0.95, 800)).toBeCloseTo(0.6, 5);
     expect(clampSplitRatio(0.5, 800)).toBeCloseTo(0.5, 5);
@@ -58,63 +58,111 @@ describe('browser feature: splitLayout & internal URLs', () => {
   });
 });
 
-describe('browser feature: browserApi & browserStore', () => {
+describe('browser feature: browserApi, browserStore & runtime fallback', () => {
   beforeEach(() => {
     useBrowserStore.getState().reset();
     useFeedbackStore.getState().reset();
   });
 
-  it('browserApi.navigate가 IPC 커맨드명과 인자를 전달하고 응답을 반환한다', async () => {
-    const invoker = vi.fn().mockResolvedValue({ resolvedUrl: 'https://glance.dev' });
-    const res = await browserApi.navigate('tab-1', 'glance.dev', { invoker });
-    expect(invoker).toHaveBeenCalledWith('browser_navigate', {
-      tabId: 'tab-1',
-      input: 'glance.dev',
+  it('비-Tauri 런타임에서는 listenEvent가 예외나 토스트 없이 no-op 해제를 반환한다', async () => {
+    expect(isTauriRuntime()).toBe(false);
+    const unlisten = await listenEvent('browser:tab_state_changed', () => {});
+    expect(() => unlisten()).not.toThrow();
+    expect(useFeedbackStore.getState().toasts).toHaveLength(0);
+  });
+
+  it('browserApi 요청/응답 계약이 스펙 4.1(listBookmarks limit, savePage saveType, getReaderContent 등)과 일치한다', async () => {
+    const invoker = vi.fn().mockResolvedValue({
+      items: [],
+      hasMore: false,
+      nextCursor: null,
     });
-    expect(res.resolvedUrl).toBe('https://glance.dev');
+    await browserApi.listBookmarks(50, undefined, { invoker });
+    expect(invoker).toHaveBeenCalledWith('browser_list_bookmarks', {
+      limit: 50,
+      cursor: undefined,
+    });
+
+    const saveInvoker = vi.fn().mockResolvedValue({
+      download: {
+        id: 'dl-1',
+        url: 'https://glance.dev',
+        fileName: 'page.html',
+        savePath: 'C:/Downloads/page.html',
+        receivedBytes: 100,
+        status: 'completed',
+        startedAt: '2026-12-17T00:00:00Z',
+      },
+    });
+    const saved = await browserApi.savePage('tab-1', 'page', undefined, { invoker: saveInvoker });
+    expect(saveInvoker).toHaveBeenCalledWith('browser_save_page', {
+      tabId: 'tab-1',
+      saveType: 'page',
+      targetUrl: undefined,
+    });
+    expect(saved.download.id).toBe('dl-1');
+
+    const readerInvoker = vi.fn().mockResolvedValue({
+      title: '리더 제목',
+      contentHtml: '<p>본문</p>',
+    });
+    const reader = await browserApi.getReaderContent('tab-1', { invoker: readerInvoker });
+    expect(reader.title).toBe('리더 제목');
+
+    const acInvoker = vi.fn().mockResolvedValue({
+      inlineSuggestion: 'glance.dev',
+      items: [{ kind: 'history', url: 'https://glance.dev', title: 'Glance' }],
+    });
+    const ac = await browserApi.getAutocomplete('glan', 8, { invoker: acInvoker });
+    expect(ac.inlineSuggestion).toBe('glance.dev');
+    expect(ac.items).toHaveLength(1);
   });
 
   it('IPC 실패 시 TOAST 에러 코드를 피드백 스토어로 라우팅한다', async () => {
     const invoker = vi.fn().mockRejectedValue({
-      code: 'BROWSER_TOAST_NAVIGATE_FAILED',
-      message: '페이지 이동에 실패했습니다.',
+      code: 'BROWSER_TOAST_INVALID_URL',
+      message: '올바른 주소가 아닙니다.',
     });
     await expect(browserApi.navigate('tab-1', 'bad://url', { invoker })).rejects.toBeInstanceOf(
       IpcAppError,
     );
     expect(useFeedbackStore.getState().toasts).toHaveLength(1);
-    expect(useFeedbackStore.getState().toasts[0].code).toBe('BROWSER_TOAST_NAVIGATE_FAILED');
+    expect(useFeedbackStore.getState().toasts[0].code).toBe('BROWSER_TOAST_INVALID_URL');
   });
 
-  it('browserStore가 탭 하이드레이션 및 실시간 이벤트 패치를 반영한다', () => {
+  it('browserStore가 탭 하이드레이션, errorMessage 로딩 오류 폴백, 리더/미니프리뷰 상태를 관리한다', () => {
     const t1 = makeTab({ id: 'tab-1', isActive: true, title: 'Tab 1' });
     const t2 = makeTab({ id: 'tab-2', isActive: false, isSleeping: true, title: 'Tab 2' });
     useBrowserStore.getState().hydrateTabs([t1, t2], []);
     expect(useBrowserStore.getState().activeTabId).toBe('tab-1');
 
-    useBrowserStore.getState().applyTabStateChanged({
-      tabId: 'tab-2',
-      isActive: true,
-      isSleeping: false,
-      isPinned: true,
-      isMuted: false,
-      isAudible: true,
+    useBrowserStore.getState().applyNavigationUpdated({
+      tabId: 'tab-1',
+      url: 'https://timeout.dev',
+      title: 'Timeout',
+      isLoading: false,
+      canGoBack: false,
+      canGoForward: false,
+      errorMessage: '페이지 응답 시간이 초과되었습니다.',
     });
-    const state = useBrowserStore.getState();
-    expect(state.activeTabId).toBe('tab-2');
-    expect(state.tabs.find((t) => t.id === 'tab-2')?.isPinned).toBe(true);
-    expect(state.audibleByTab['tab-2']).toBe(true);
+    expect(useBrowserStore.getState().errorByTab['tab-1']).toBe(
+      '페이지 응답 시간이 초과되었습니다.',
+    );
 
     useBrowserStore.getState().applyNavigationUpdated({
-      tabId: 'tab-2',
-      url: 'https://updated.dev',
-      title: 'Updated',
+      tabId: 'tab-1',
+      url: 'https://timeout.dev',
+      title: 'Recovered',
       isLoading: false,
-      canGoBack: true,
+      canGoBack: false,
       canGoForward: false,
-      isTranslated: true,
     });
-    expect(useBrowserStore.getState().translatedByTab['tab-2']).toBe(true);
-    expect(useBrowserStore.getState().canGoBackByTab['tab-2']).toBe(true);
+    expect(useBrowserStore.getState().errorByTab['tab-1']).toBeUndefined();
+
+    useBrowserStore.getState().setReaderView('tab-1', {
+      title: 'Article',
+      contentHtml: '<p>Body</p>',
+    });
+    expect(useBrowserStore.getState().readerContent?.title).toBe('Article');
   });
 });

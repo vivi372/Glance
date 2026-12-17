@@ -4,8 +4,11 @@ import { listenEvent } from '@shared/api/tauriClient';
 import type { AppErrorDto } from '@shared/types/ipc';
 import type { Unit6PublishingBindings } from '@shared/types/publishingBindings';
 import { FeedbackHost } from '@shared/ui/FeedbackHost';
+import { isTauriRuntime } from '@shared/utils/runtime';
 import GlancePublishing from './components/GlancePublishing';
+import { browserApi } from './features/browser/api/browserApi';
 import { useBrowserShellLifecycle } from './features/browser/containers/BrowserShellContainer';
+import { useBrowserShortcuts } from './features/browser/hooks/useBrowserShortcuts';
 import { useDockNavigation } from './features/browser/hooks/useDockNavigation';
 import { useTabSwitcher } from './features/browser/hooks/useTabSwitcher';
 import { useBrowserStore } from './features/browser/store/browserStore';
@@ -14,6 +17,17 @@ import { useDownloads } from './features/downloads/hooks/useDownloads';
 import { useSettingsLifecycle } from './features/settings/containers/SettingsContainer';
 import { useGeneralSettings } from './features/settings/hooks/useGeneralSettings';
 import { usePrivacyBoostsSettings } from './features/settings/hooks/usePrivacyBoostsSettings';
+import { useProviderSettings } from './features/settings/hooks/useProviderSettings';
+
+/**
+ * Tauri 런타임에서만 IPC 액션을 실행하고 브라우저 프리뷰에서는 안전하게 무시한다.
+ */
+function guardTauri(fn: () => Promise<unknown>): void {
+  if (!isTauriRuntime()) {
+    return;
+  }
+  void fn().catch(() => {});
+}
 
 /**
  * Glance 데스크톱 셸 루트 컴포넌트.
@@ -25,6 +39,8 @@ export function App() {
   const [isOverlayOpen, setIsOverlayOpen] = useState(false);
 
   const tabs = useBrowserStore((s) => s.tabs);
+  const activeTabId = useBrowserStore((s) => s.activeTabId);
+  const errorByTab = useBrowserStore((s) => s.errorByTab);
   const setInternalModalOpen = useBrowserStore((s) => s.setInternalModalOpen);
 
   useBrowserShellLifecycle({ viewportRef, activeUrl, isOverlayOpen });
@@ -35,7 +51,37 @@ export function App() {
   const tabSwitcher = useTabSwitcher();
   const downloads = useDownloads();
   const generalSettings = useGeneralSettings();
+  const providerSettings = useProviderSettings();
   const privacySettings = usePrivacyBoostsSettings();
+
+  useBrowserShortcuts(
+    {
+      onNewTab: () => guardTauri(() => tabSwitcher.createTab()),
+      onCloseTab: () => {
+        if (activeTabId) guardTauri(() => tabSwitcher.closeTab(activeTabId));
+      },
+      onReopenClosedTab: () => guardTauri(() => tabSwitcher.reopenClosedTab()),
+      onReload: () => {
+        if (activeTabId) guardTauri(() => dockNav.runHistoryAction('reload', activeTabId));
+      },
+      onHistoryBack: () => {
+        if (activeTabId) guardTauri(() => dockNav.runHistoryAction('back', activeTabId));
+      },
+      onHistoryForward: () => {
+        if (activeTabId) guardTauri(() => dockNav.runHistoryAction('forward', activeTabId));
+      },
+      onOpenDownloads: () => {
+        if (activeTabId) guardTauri(() => dockNav.navigate('glance://downloads', activeTabId));
+      },
+      onPrint: () => {
+        if (activeTabId) guardTauri(() => browserApi.printPage(activeTabId));
+      },
+      onSavePage: () => {
+        if (activeTabId) guardTauri(() => browserApi.savePage(activeTabId, 'page'));
+      },
+    },
+    isTauriRuntime(),
+  );
 
   useEffect(() => {
     let unlisten: (() => void) | undefined;
@@ -64,53 +110,38 @@ export function App() {
       viewportRef,
       onActiveUrlChange: setActiveUrl,
       onOverlayOpenChange: setIsOverlayOpen,
-      onNavigate: async (tabId, rawInput) => {
-        await dockNav.navigate(rawInput, tabId);
+      onNavigate: (tabId, rawInput) => guardTauri(() => dockNav.navigate(rawInput, tabId)),
+      onActivateTab: (tabId) => guardTauri(() => tabSwitcher.activateTab(tabId)),
+      onCreateTab: (url, groupId) => guardTauri(() => tabSwitcher.createTab(url, groupId)),
+      onCloseTab: (tabId) => guardTauri(() => tabSwitcher.closeTab(tabId)),
+      onReopenClosedTab: () => guardTauri(() => tabSwitcher.reopenClosedTab()),
+      onTogglePinTab: (tabId) => guardTauri(() => tabSwitcher.togglePinTab(tabId)),
+      onToggleMuteTab: (tabId) => guardTauri(() => tabSwitcher.toggleMuteTab(tabId)),
+      onToggleTranslate: (tabId) => guardTauri(() => dockNav.toggleTranslate(tabId)),
+      onHistoryAction: (tabId, action) => guardTauri(() => dockNav.runHistoryAction(action, tabId)),
+      onToggleSplitView: (enabled, splitTabId, splitRatio) =>
+        guardTauri(() => dockNav.toggleSplitView(enabled, splitTabId, undefined, splitRatio)),
+      onToggleAlwaysOnTop: (pinned) => guardTauri(() => dockNav.toggleAlwaysOnTop(pinned)),
+      onGetAutocomplete: async (query) => {
+        if (!isTauriRuntime()) {
+          return { items: [] };
+        }
+        return browserApi.getAutocomplete(query, 8, { suppressAutoFeedback: true });
       },
-      onActivateTab: async (tabId) => {
-        await tabSwitcher.activateTab(tabId);
-      },
-      onCloseTab: async (tabId) => {
-        await tabSwitcher.closeTab(tabId);
-      },
-      onReopenClosedTab: async () => {
-        await tabSwitcher.reopenClosedTab();
-      },
-      onTogglePinTab: async (tabId) => {
-        await tabSwitcher.togglePinTab(tabId);
-      },
-      onToggleMuteTab: async (tabId) => {
-        await tabSwitcher.toggleMuteTab(tabId);
-      },
-      onToggleTranslate: async (tabId) => {
-        await dockNav.toggleTranslate(tabId);
-      },
-      onHistoryAction: async (tabId, action) => {
-        await dockNav.runHistoryAction(action, tabId);
-      },
-      onToggleAlwaysOnTop: async (pinned) => {
-        await dockNav.toggleAlwaysOnTop(pinned);
-      },
-      onUpdateSettings: async (patch) => {
-        await generalSettings.updatePatch(patch);
-      },
-      onOpenDefaultBrowserSettings: async () => {
-        await generalSettings.openDefaultBrowserSettings();
-      },
-      onClearBrowsingData: async (scope) => {
-        await privacySettings.clearBrowsingData(scope);
-      },
-      onCancelDownload: async (downloadId) => {
-        await downloads.cancelDownload(downloadId);
-      },
-      onOpenDownload: async (downloadId) => {
-        await downloads.openFile(downloadId);
-      },
-      onOpenDownloadFolder: async (downloadId) => {
-        await downloads.openFolder(downloadId);
-      },
+      onUpdateSettings: (patch) => guardTauri(() => generalSettings.updatePatch(patch)),
+      onOpenDefaultBrowserSettings: () =>
+        guardTauri(() => generalSettings.openDefaultBrowserSettings()),
+      onClearBrowsingData: (opts) => guardTauri(() => privacySettings.clearBrowsingData(opts)),
+      onTestProviderConnection: (params) =>
+        guardTauri(() => providerSettings.testConnection(params)),
+      onSaveProvider: (params) => guardTauri(() => providerSettings.saveProvider(params)),
+      onCancelDownload: (downloadId) => guardTauri(() => downloads.cancelDownload(downloadId)),
+      onOpenDownload: (downloadId) => guardTauri(() => downloads.openFile(downloadId)),
+      onOpenDownloadFolder: (downloadId) => guardTauri(() => downloads.openFolder(downloadId)),
+      onRemoveDownload: (downloadId) => guardTauri(() => downloads.clearHistory(downloadId)),
       dockDownloadProgress: downloads.dockProgress,
       resolvedTheme: generalSettings.resolvedTheme,
+      errorByTab,
       syncedTabs: tabs,
       syncedDownloads: downloads.items,
       syncedSettings: generalSettings.settings,
@@ -118,8 +149,10 @@ export function App() {
     [
       dockNav,
       downloads,
+      errorByTab,
       generalSettings,
       privacySettings,
+      providerSettings,
       tabSwitcher,
       tabs,
     ],

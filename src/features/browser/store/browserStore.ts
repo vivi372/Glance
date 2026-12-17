@@ -29,6 +29,7 @@ export interface BrowserState {
   canGoForwardByTab: Record<string, boolean>;
   translatedByTab: Record<string, boolean>;
   audibleByTab: Record<string, boolean>;
+  errorByTab: Record<string, string | undefined>;
   zoomByTab: Record<string, number>;
   bookmarks: BookmarkDto[];
   historyItems: HistoryDto[];
@@ -77,6 +78,7 @@ export const useBrowserStore = create<BrowserState>((set) => ({
   canGoForwardByTab: {},
   translatedByTab: {},
   audibleByTab: {},
+  errorByTab: {},
   zoomByTab: {},
   bookmarks: [],
   historyItems: [],
@@ -156,6 +158,10 @@ export const useBrowserStore = create<BrowserState>((set) => ({
         typeof payload.isTranslated === 'boolean'
           ? { ...state.translatedByTab, [payload.tabId]: payload.isTranslated }
           : state.translatedByTab,
+      errorByTab: {
+        ...state.errorByTab,
+        [payload.tabId]: payload.errorMessage || undefined,
+      },
     })),
 
   setBookmarks: (bookmarks) => set({ bookmarks }),
@@ -183,6 +189,7 @@ export const useBrowserStore = create<BrowserState>((set) => ({
       canGoForwardByTab: {},
       translatedByTab: {},
       audibleByTab: {},
+      errorByTab: {},
       zoomByTab: {},
       bookmarks: [],
       historyItems: [],

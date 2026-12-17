@@ -17,10 +17,16 @@ export function useDownloadsLifecycle(): void {
     let unlisten: (() => void) | undefined;
 
     const setup = async () => {
-      unlisten = await listenEvent<DownloadsUpdatedPayload>('downloads:updated', (payload) => {
+      const fn = await listenEvent<DownloadsUpdatedPayload>('downloads:updated', (payload) => {
         upsertDownload(payload.download);
       });
-      if (isTauriRuntime() && !disposed) {
+      if (disposed) {
+        fn();
+        return;
+      }
+      unlisten = fn;
+
+      if (isTauriRuntime()) {
         try {
           const res = await downloadsApi.listDownloads(30, undefined, {
             suppressAutoFeedback: true,

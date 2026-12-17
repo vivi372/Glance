@@ -1,12 +1,15 @@
 import { useEffect } from 'react';
 
 export interface BrowserShortcutHandlers {
+  onNewTab?: () => void;
   onCloseTab?: () => void;
   onReopenClosedTab?: () => void;
+  onCycleTabs?: (reverse: boolean) => void;
   onReload?: () => void;
   onHistoryBack?: () => void;
   onHistoryForward?: () => void;
   onFocusAddressBar?: () => void;
+  onOpenDownloads?: () => void;
   onToggleFind?: () => void;
   onPrint?: () => void;
   onSavePage?: () => void;
@@ -14,10 +17,11 @@ export interface BrowserShortcutHandlers {
   onZoomIn?: () => void;
   onZoomOut?: () => void;
   onZoomReset?: () => void;
+  onEscape?: () => void;
 }
 
 /**
- * 브라우저 전역 단축키(`Ctrl+W`, `Ctrl+Shift+T`, `Ctrl+L`, `Ctrl+F`, `Ctrl+P`, `Ctrl+S`, `Ctrl+\`, `Alt+Left/Right` 등)를 바인딩한다.
+ * 브라우저 전역 단축키(`Ctrl+T`, `Ctrl+W`, `Ctrl+Shift+T`, `Ctrl+Tab`, `Ctrl+L`, `Ctrl+J`, `Ctrl+F`, `Ctrl+P`, `Ctrl+S`, `Ctrl+\`, `Alt+Left/Right`, `Esc` 등)를 바인딩한다.
  */
 export function useBrowserShortcuts(handlers: BrowserShortcutHandlers, enabled = true): void {
   useEffect(() => {
@@ -29,9 +33,13 @@ export function useBrowserShortcuts(handlers: BrowserShortcutHandlers, enabled =
       const mod = event.ctrlKey || event.metaKey;
       const key = event.key.toLowerCase();
 
-      if (mod && key === 'w') {
+      if (event.key === 'Escape') {
+        handlers.onEscape?.();
+        return;
+      }
+      if (mod && event.key === 'Tab') {
         event.preventDefault();
-        handlers.onCloseTab?.();
+        handlers.onCycleTabs?.(event.shiftKey);
         return;
       }
       if (mod && event.shiftKey && key === 't') {
@@ -39,9 +47,24 @@ export function useBrowserShortcuts(handlers: BrowserShortcutHandlers, enabled =
         handlers.onReopenClosedTab?.();
         return;
       }
+      if (mod && key === 't') {
+        event.preventDefault();
+        handlers.onNewTab?.();
+        return;
+      }
+      if (mod && key === 'w') {
+        event.preventDefault();
+        handlers.onCloseTab?.();
+        return;
+      }
       if (mod && key === 'l') {
         event.preventDefault();
         handlers.onFocusAddressBar?.();
+        return;
+      }
+      if (mod && key === 'j') {
+        event.preventDefault();
+        handlers.onOpenDownloads?.();
         return;
       }
       if (mod && key === 'f') {

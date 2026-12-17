@@ -129,12 +129,16 @@ export const settingsApi = {
   },
 
   clearBrowsingData(
-    scope: 'history' | 'cookies' | 'cache' | 'all',
+    opts: { clearCookies: boolean; clearCache: boolean; clearHistory: boolean },
     options?: InvokeOptions<BrowserSuccessResponse>,
   ) {
     return invokeCommand<BrowserSuccessResponse>(
       'browser_clear_browsing_data',
-      { scope },
+      {
+        clearCookies: opts.clearCookies,
+        clearCache: opts.clearCache,
+        clearHistory: opts.clearHistory,
+      },
       options,
     );
   },

@@ -12,7 +12,7 @@ export interface BrowserShellContainerProps {
 }
 
 /**
- * `browser` 피처의 초기 세션 복원, 실시간 이벤트 구독, 뷰포트 동기화를 조율하는 비-UI 컨테이너 훅/컴포넌트.
+ * `browser` 피처의 초기 세션 복원, 실시간 이벤트 구독, 뷰포트 동기화를 조율하는 비-UI 컨테이너 훅.
  */
 export function useBrowserShellLifecycle({
   viewportRef,
@@ -33,20 +33,22 @@ export function useBrowserShellLifecycle({
     let cancelled = false;
 
     const bootstrap = async () => {
-      try {
-        const [tabsRes, bookmarksRes, boostsRes] = await Promise.all([
-          browserApi.getTabs({ suppressAutoFeedback: true }),
-          browserApi.listBookmarks({ suppressAutoFeedback: true }),
-          browserApi.listBoosts({ suppressAutoFeedback: true }),
-        ]);
-        if (cancelled) {
-          return;
-        }
-        hydrateTabs(tabsRes.tabs, tabsRes.groups, tabsRes.splitState);
-        setBookmarks(bookmarksRes.items);
-        setBoosts(boostsRes.items);
-      } catch {
-        // 초기 부트스트랩 실패는 개별 IPC 재시도로 복구 가능하므로 무시
+      const [tabsRes, bookmarksRes, boostsRes] = await Promise.allSettled([
+        browserApi.getTabs({ suppressAutoFeedback: true }),
+        browserApi.listBookmarks(50, undefined, { suppressAutoFeedback: true }),
+        browserApi.listBoosts({ suppressAutoFeedback: true }),
+      ]);
+      if (cancelled) {
+        return;
+      }
+      if (tabsRes.status === 'fulfilled') {
+        hydrateTabs(tabsRes.value.tabs, tabsRes.value.groups, tabsRes.value.splitState);
+      }
+      if (bookmarksRes.status === 'fulfilled') {
+        setBookmarks(bookmarksRes.value.items);
+      }
+      if (boostsRes.status === 'fulfilled') {
+        setBoosts(boostsRes.value.items);
       }
     };
 
