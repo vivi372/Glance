@@ -574,7 +574,6 @@ impl WebviewController for TauriWebviewController {
 
         if mode == OverlayMode::Hidden {
             set_overlay_active(false);
-            let _ = overlay.set_always_on_top(false);
             overlay
                 .hide()
                 .map_err(|_| AppError::internal_toast("오버레이 창을 숨길 수 없습니다."))?;
@@ -590,6 +589,15 @@ impl WebviewController for TauriWebviewController {
 
         let click_through = opacity.is_some_and(|val| val <= 0.15);
         let _ = overlay.set_ignore_cursor_events(click_through);
+        #[cfg(windows)]
+        if let Some(main_wv) = self.app_handle.get_webview_window("main") {
+            use windows_sys::Win32::UI::WindowsAndMessaging::{SetWindowLongPtrW, GWLP_HWNDPARENT};
+            if let (Ok(main_hwnd), Ok(ov_hwnd)) = (main_wv.hwnd(), overlay.hwnd()) {
+                unsafe {
+                    SetWindowLongPtrW(ov_hwnd.0 as _, GWLP_HWNDPARENT, main_hwnd.0 as isize);
+                }
+            }
+        }
         if let Ok(main_win) = self.main_window() {
             if let (Ok(main_pos), Ok(main_size), Ok(ov_size), Ok(scale)) = (
                 main_win.inner_position(),
@@ -603,7 +611,7 @@ impl WebviewController for TauriWebviewController {
             }
         }
         set_overlay_active(true);
-        let _ = overlay.set_always_on_top(true);
+        let _ = overlay.set_always_on_top(false);
         overlay
             .show()
             .map_err(|_| AppError::internal_toast("오버레이 창을 표시할 수 없습니다."))?;

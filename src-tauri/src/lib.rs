@@ -400,35 +400,8 @@ pub fn run() {
                 if (label == "main" || label == "ai_overlay")
                     && matches!(event, tauri::WindowEvent::Focused(_))
                 {
-                    let app = window.app_handle().clone();
-                    if let tauri::WindowEvent::Focused(true) = event {
-                        if let (Some(main_win), Some(overlay)) = (
-                            app.get_webview_window("main"),
-                            app.get_webview_window("ai_overlay"),
-                        ) {
-                            let is_app_focused = main_win.is_focused().unwrap_or(false)
-                                || overlay.is_focused().unwrap_or(false);
-                            if is_app_focused && clients::webview::is_overlay_active() {
-                                let _ = overlay.set_always_on_top(true);
-                                let _ = overlay.show();
-                            }
-                        }
-                    } else {
-                        tauri::async_runtime::spawn(async move {
-                            tokio::time::sleep(Duration::from_millis(60)).await;
-                            if let (Some(main_win), Some(overlay)) = (
-                                app.get_webview_window("main"),
-                                app.get_webview_window("ai_overlay"),
-                            ) {
-                                let is_app_focused = main_win.is_focused().unwrap_or(false)
-                                    || overlay.is_focused().unwrap_or(false);
-                                if !is_app_focused {
-                                    let _ = overlay.set_always_on_top(false);
-                                    let _ = overlay.hide();
-                                }
-                            }
-                        });
-                    }
+                    // Win32 소유자 창(GWLP_HWNDPARENT)이 설정되어 있어 OS가 Z-Order를 네이티브로 관리합니다.
+                    let _ = window;
                 }
             }
         });

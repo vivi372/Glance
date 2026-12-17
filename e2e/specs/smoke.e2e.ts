@@ -221,15 +221,15 @@ describe('Glance Desktop E2E Smoke', () => {
                 );
                 foundOverlayUi = true;
 
-                // 외부 앱(notepad.exe) 포커스 전환 시 ai_overlay가 숨겨지는지 실창 Win32 가시성 검증
+                // 외부 앱(notepad.exe) 포커스 전환 시 Win32 Z-Order상 Notepad가 Glance Overlay 위에 위치하는지 검증
                 const notepad = spawn('notepad.exe', [], { detached: false });
-                await new Promise((r) => setTimeout(r, 700));
-                const visibleWhileOtherAppFocused = execFileSync(
+                await new Promise((r) => setTimeout(r, 800));
+                const zOrderResult = execFileSync(
                     'powershell',
                     [
                         '-NoProfile',
                         '-Command',
-                        `Add-Type -Namespace Win32 -Name Native -MemberDefinition '[DllImport("user32.dll")] public static extern IntPtr FindWindow(string cls, string title); [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hWnd);'; $h = [Win32.Native]::FindWindow($null, 'Glance Overlay'); if ($h -eq [IntPtr]::Zero) { 'false' } else { [Win32.Native]::IsWindowVisible($h).ToString().ToLower() }`,
+                        `Add-Type -Namespace Win32 -Name ZOrder -MemberDefinition '[DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr GetTopWindow(IntPtr hWnd); [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr GetWindow(IntPtr hWnd, uint uCmd); [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindow(string cls, string title); [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow(); [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowText(IntPtr hWnd, System.Text.StringBuilder sb, int maxCount);'; $ov = [Win32.ZOrder]::FindWindow($null, 'Glance Overlay'); $fg = [Win32.ZOrder]::GetForegroundWindow(); $cur = [Win32.ZOrder]::GetTopWindow([IntPtr]::Zero); $idx = 0; $ovIdx = -1; $fgIdx = -1; while ($cur -ne [IntPtr]::Zero -and $idx -lt 2000) { if ($ov -eq [IntPtr]::Zero) { $sb = New-Object System.Text.StringBuilder 256; [void][Win32.ZOrder]::GetWindowText($cur, $sb, 256); if ($sb.ToString() -eq 'Glance Overlay') { $ov = $cur } }; if ($cur -eq $ov) { $ovIdx = $idx }; if ($cur -eq $fg) { $fgIdx = $idx }; $cur = [Win32.ZOrder]::GetWindow($cur, 2); $idx++ }; "$ov,$fgIdx,$ovIdx"`,
                     ],
                     { encoding: 'utf8' },
                 ).trim();
@@ -238,7 +238,10 @@ describe('Glance Desktop E2E Smoke', () => {
                 } catch {
                     // 무시
                 }
-                expect(visibleWhileOtherAppFocused).toBe('false');
+                const [ovHandle, fgIdx, ovIdx] = zOrderResult.split(',').map((n) => Number(n));
+                expect(ovHandle).toBeGreaterThan(0);
+                expect(fgIdx).toBeGreaterThanOrEqual(0);
+                expect(ovIdx).toBeGreaterThan(fgIdx);
 
                 await browser.execute(() => {
                     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
