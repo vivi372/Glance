@@ -74,4 +74,17 @@ describe('downloads feature', () => {
       downloadId: undefined,
     });
   });
+
+  it('진행 중 다운로드가 완료 상태로 전환되면 독 진행률 링이 null로 해제된다', () => {
+    const inProgress = makeDownload({ id: 'dl-live', receivedBytes: 400, totalBytes: 1000 });
+    useDownloadsStore.getState().upsertDownload(inProgress);
+    expect(computeDockDownloadProgress(useDownloadsStore.getState().items)).toBeCloseTo(0.4, 5);
+
+    useDownloadsStore.getState().upsertDownload({
+      ...inProgress,
+      receivedBytes: 1000,
+      status: 'completed',
+    });
+    expect(computeDockDownloadProgress(useDownloadsStore.getState().items)).toBeNull();
+  });
 });

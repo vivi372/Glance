@@ -2044,6 +2044,31 @@ export default function App({ bindings }: { bindings?: Unit6PublishingBindings }
   }, [bindings?.isTauri, bindings?.syncedDownloads]);
 
   useEffect(() => {
+    if (!bindings?.isTauri || !bindings?.syncedGroups) return;
+    setGroups(
+      bindings.syncedGroups.map((g) => ({
+        id: g.id,
+        name: g.name,
+        color: g.color,
+        collapsed: g.isCollapsed,
+      }))
+    );
+  }, [bindings?.isTauri, bindings?.syncedGroups]);
+
+  useEffect(() => {
+    if (!bindings?.isTauri || !bindings?.syncedSplitState) return;
+    const s = bindings.syncedSplitState;
+    if (s.enabled && s.splitTabId) {
+      setSplitTabId(s.splitTabId);
+      setFocusedPane(s.focusedPane);
+      setSplitRatio(Math.round((s.splitRatio || 0.5) * 100));
+    } else if (!s.enabled) {
+      setSplitTabId(null);
+      setFocusedPane('left');
+    }
+  }, [bindings?.isTauri, bindings?.syncedSplitState]);
+
+  useEffect(() => {
     if (!bindings?.isTauri || !bindings?.syncedTabs || bindings.syncedTabs.length === 0) return;
     setTabs(
       bindings.syncedTabs.map((t) => ({
@@ -2060,9 +2085,9 @@ export default function App({ bindings }: { bindings?: Unit6PublishingBindings }
         })(),
         url: t.url,
         originalUrl: t.url,
-        translated: false,
+        translated: Boolean(bindings.translatedByTab?.[t.id]),
         pinned: t.isPinned,
-        audioPlaying: false,
+        audioPlaying: Boolean(bindings.audibleByTab?.[t.id]),
         muted: t.isMuted,
         groupId: t.groupId ?? null,
         isProtected: false,
@@ -2078,7 +2103,7 @@ export default function App({ bindings }: { bindings?: Unit6PublishingBindings }
     );
     const active = bindings.syncedTabs.find((t) => t.isActive) ?? bindings.syncedTabs[0];
     if (active) setLeftTabId(active.id);
-  }, [bindings?.isTauri, bindings?.syncedTabs]);
+  }, [bindings?.isTauri, bindings?.syncedTabs, bindings?.translatedByTab, bindings?.audibleByTab]);
   const isProtectedActive = Boolean(activeTab?.isProtected) && !protectedOneTimeAllowed;
   const activeDownload = downloads.find((d) => d.status === 'downloading');
 
@@ -2463,6 +2488,11 @@ export default function App({ bindings }: { bindings?: Unit6PublishingBindings }
   }, [addressDraft, tabs]);
 
   useEffect(() => {
+    if (!bindings?.isTauri || !dockExpanded || !addressDraft.trim()) return;
+    void bindings?.onGetAutocomplete?.(addressDraft.trim());
+  }, [bindings, dockExpanded, addressDraft]);
+
+  useEffect(() => {
     bindings?.onOverlayOpenChange?.(
       tabSwitcherOpen ||
         Boolean(miniPreview) ||
@@ -2593,8 +2623,15 @@ export default function App({ bindings }: { bindings?: Unit6PublishingBindings }
           if (!activeTab.pinned) handleCloseTab(activeTabId);
         } else if (key === 'j') {
           e.preventDefault();
-          void bindings?.onNavigate?.(activeTabId, 'glance://downloads');
-          openInternalTab('downloads');
+          if (bindings?.isTauri) {
+            void bindings?.onNavigate?.(activeTabId, 'glance://downloads');
+          } else {
+            openInternalTab('downloads');
+          }
+        } else if (key === 'f') {
+          e.preventDefault();
+          const query = window.prompt('페이지 내 찾기');
+          if (query) void bindings?.onFindInPage?.(activeTabId, query, true);
         } else if (key === 'r') {
           e.preventDefault();
           handleRefresh();
@@ -2609,10 +2646,12 @@ export default function App({ bindings }: { bindings?: Unit6PublishingBindings }
           handleToggleSplitMode();
         } else if (e.key === '=' || e.key === '+') {
           e.preventDefault();
-          void bindings?.onSetZoom?.(activeTabId, 1.1);
+          const currentZoom = bindings?.zoomByTab?.[activeTabId] ?? 1.0;
+          void bindings?.onSetZoom?.(activeTabId, Math.min(3, currentZoom + 0.1));
         } else if (e.key === '-') {
           e.preventDefault();
-          void bindings?.onSetZoom?.(activeTabId, 0.9);
+          const currentZoom = bindings?.zoomByTab?.[activeTabId] ?? 1.0;
+          void bindings?.onSetZoom?.(activeTabId, Math.max(0.25, currentZoom - 0.1));
         } else if (key === '0') {
           e.preventDefault();
           void bindings?.onSetZoom?.(activeTabId, 1.0);
@@ -2641,15 +2680,21 @@ export default function App({ bindings }: { bindings?: Unit6PublishingBindings }
   // 11. 브라우저 · 탭 · 분할 · 다운로드 핸들러
   // ============================================================================
 
-  const handleRefresh = () => {
-    void bindings?.onHistoryAction?.(activeTabId, 'reload');
+  const triggerLocalLoadingPulse = () => {
     setIsLoadingPage(true);
     const tid = setTimeout(() => setIsLoadingPage(false), 550);
     timersRef.current.push(tid);
   };
 
-  const assignActivePaneTab = (tabId) => {
-    void bindings?.onActivateTab?.(tabId);
+  const handleRefresh = () => {
+    void bindings?.onHistoryAction?.(activeTabId, 'reload');
+    triggerLocalLoadingPulse();
+  };
+
+  const assignActivePaneTab = (tabId, skipIpc = false) => {
+    if (!skipIpc) {
+      void bindings?.onActivateTab?.(tabId);
+    }
     setReaderTabId(null);
     if (splitTabId && focusedPane === 'right') {
       if (tabId === leftTabId) setFocusedPane('left');
@@ -2736,7 +2781,7 @@ export default function App({ bindings }: { bindings?: Unit6PublishingBindings }
           previewAccent: '#71716E',
         };
     setTabs((prev) => [...prev, nextTab]);
-    assignActivePaneTab(id);
+    assignActivePaneTab(id, Boolean(bindings?.isTauri));
     setTabSwitcherOpen(false);
     if (!preset) {
       revealDockNow();
@@ -2838,7 +2883,8 @@ export default function App({ bindings }: { bindings?: Unit6PublishingBindings }
         previewAccent: '#141413',
       },
     ]);
-    assignActivePaneTab(id);
+    void bindings?.onCreateTab?.(meta.url);
+    assignActivePaneTab(id, Boolean(bindings?.isTauri));
   };
 
   const navigateToUrl = (rawUrl) => {
@@ -2893,7 +2939,7 @@ export default function App({ bindings }: { bindings?: Unit6PublishingBindings }
       )
     );
     setDockExpanded(false);
-    handleRefresh();
+    triggerLocalLoadingPulse();
   };
 
   const handleToggleTranslate = (tabId) => {
@@ -3861,23 +3907,65 @@ export default function App({ bindings }: { bindings?: Unit6PublishingBindings }
             {tab.type === 'settings' && (
               <SettingsInternalPage
                 isDefaultBrowser={isDefaultBrowser}
-                setIsDefaultBrowser={setIsDefaultBrowser}
+                setIsDefaultBrowser={(val) => {
+                  if (val) void bindings?.onOpenDefaultBrowserSettings?.();
+                  setIsDefaultBrowser(val);
+                }}
                 darkMode={darkMode}
-                setDarkMode={setDarkMode}
+                setDarkMode={(val) => {
+                  void bindings?.onUpdateSettings?.({ theme: val ? 'dark' : 'light' });
+                  setDarkMode(val);
+                }}
                 dockAutoHide={dockAutoHide}
-                setDockAutoHide={setDockAutoHide}
+                setDockAutoHide={(val) => {
+                  void bindings?.onUpdateSettings?.({ dockAutoHide: val });
+                  setDockAutoHide(val);
+                }}
                 pinned={pinned}
-                setPinned={setPinned}
+                setPinned={(val) => {
+                  void bindings?.onToggleAlwaysOnTop?.(val);
+                  setPinned(val);
+                }}
                 primaryProvider={primaryProvider}
-                setPrimaryProvider={setPrimaryProvider}
+                setPrimaryProvider={(val) => {
+                  void bindings?.onSaveProvider?.({
+                    providerType: val.toLowerCase().includes('gemini')
+                      ? 'gemini'
+                      : val.toLowerCase().includes('ollama')
+                        ? 'ollama'
+                        : 'openai_compat',
+                    model: val,
+                    setActive: true,
+                  });
+                  setPrimaryProvider(val);
+                }}
                 apiConfigured={apiConfigured}
-                setApiConfigured={setApiConfigured}
+                setApiConfigured={(val) => {
+                  if (val) {
+                    void bindings?.onTestProviderConnection?.({
+                      providerType: 'openai_compat',
+                      model: primaryProvider,
+                    });
+                  }
+                  setApiConfigured(val);
+                }}
                 visionAutoSwitch={visionAutoSwitch}
-                setVisionAutoSwitch={setVisionAutoSwitch}
+                setVisionAutoSwitch={(val) => {
+                  void bindings?.onUpdateSettings?.({ autoSwitchVision: val });
+                  setVisionAutoSwitch(val);
+                }}
                 distractionFreeEnabled={distractionFreeEnabled}
-                setDistractionFreeEnabled={setDistractionFreeEnabled}
+                setDistractionFreeEnabled={(val) => {
+                  void bindings?.onUpdateSettings?.({ adblockEnabled: val });
+                  setDistractionFreeEnabled(val);
+                }}
                 distractionExceptions={distractionExceptions}
-                setDistractionExceptions={setDistractionExceptions}
+                setDistractionExceptions={(val) => {
+                  if (Array.isArray(val)) {
+                    void bindings?.onUpdateSettings?.({ adblockExceptions: val });
+                  }
+                  setDistractionExceptions(val);
+                }}
                 boosts={boosts}
                 setBoosts={setBoosts}
                 onClearBrowsingData={(opts) => {
@@ -3968,11 +4056,12 @@ export default function App({ bindings }: { bindings?: Unit6PublishingBindings }
                       )}
                     </button>
                     <button
-                      onClick={() =>
+                      onClick={() => {
+                        void bindings?.onToggleMuteTab?.(tab.id);
                         setTabs((prev) =>
                           prev.map((t) => (t.id === tab.id ? { ...t, muted: !t.muted } : t))
-                        )
-                      }
+                        );
+                      }}
                       className="h-9 px-3.5 rounded-full bg-[var(--bg-surface)] ring-1 ring-inset ring-[var(--ring-subtle)] text-[12px] font-medium inline-flex items-center gap-1.5"
                     >
                       {tab.muted ? (
@@ -4655,16 +4744,18 @@ export default function App({ bindings }: { bindings?: Unit6PublishingBindings }
             }}
             onOpenInSplit={(id) => handleToggleSplitMode(id)}
             onCloseTab={handleCloseTab}
-            onTogglePinTab={(id) =>
+            onTogglePinTab={(id) => {
+              void bindings?.onTogglePinTab?.(id);
               setTabs((prev) =>
                 prev.map((t) =>
                   t.id === id ? { ...t, pinned: !t.pinned, groupId: !t.pinned ? null : t.groupId } : t
                 )
-              )
-            }
-            onToggleMuteTab={(id) =>
-              setTabs((prev) => prev.map((t) => (t.id === id ? { ...t, muted: !t.muted } : t)))
-            }
+              );
+            }}
+            onToggleMuteTab={(id) => {
+              void bindings?.onToggleMuteTab?.(id);
+              setTabs((prev) => prev.map((t) => (t.id === id ? { ...t, muted: !t.muted } : t)));
+            }}
             onAssignTabGroup={(tabId, groupId) =>
               setTabs((prev) => prev.map((t) => (t.id === tabId ? { ...t, groupId } : t)))
             }
@@ -5005,10 +5096,14 @@ export default function App({ bindings }: { bindings?: Unit6PublishingBindings }
               </span>
             </button>
 
-            {activeDownload && (
+            {(activeDownload || typeof bindings?.dockDownloadProgress === 'number') && (
               <button
                 onClick={() => openInternalTab('downloads')}
-                title={`다운로드 중 ${activeDownload.progress}%`}
+                title={`다운로드 중 ${
+                  typeof bindings?.dockDownloadProgress === 'number'
+                    ? Math.round(bindings.dockDownloadProgress * 100)
+                    : activeDownload?.progress ?? 0
+                }%`}
                 className="w-7 h-7 rounded-full flex items-center justify-center"
               >
                 <svg className="w-4 h-4 -rotate-90" viewBox="0 0 20 20">
@@ -5029,7 +5124,13 @@ export default function App({ bindings }: { bindings?: Unit6PublishingBindings }
                     stroke="currentColor"
                     strokeWidth="2"
                     strokeDasharray={44}
-                    strokeDashoffset={44 - (44 * activeDownload.progress) / 100}
+                    strokeDashoffset={
+                      44 -
+                      44 *
+                        (typeof bindings?.dockDownloadProgress === 'number'
+                          ? bindings.dockDownloadProgress
+                          : (activeDownload?.progress ?? 0) / 100)
+                    }
                   />
                 </svg>
               </button>

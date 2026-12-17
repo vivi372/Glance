@@ -6,7 +6,9 @@ import type {
   HistoryActionType,
   ProviderType,
   ResolvedTheme,
+  SplitStateDto,
   TabDto,
+  TabGroupDto,
 } from './ipc';
 
 export interface ClearBrowsingDataOptions {
@@ -67,7 +69,12 @@ export interface Unit6PublishingBindings {
   dockDownloadProgress?: number | null;
   resolvedTheme?: ResolvedTheme;
   errorByTab?: Record<string, string | undefined>;
+  translatedByTab?: Record<string, boolean>;
+  audibleByTab?: Record<string, boolean>;
+  zoomByTab?: Record<string, number>;
   syncedTabs?: TabDto[];
+  syncedGroups?: TabGroupDto[];
+  syncedSplitState?: SplitStateDto;
   syncedDownloads?: DownloadDto[];
   syncedSettings?: AppSettingsDto;
 }

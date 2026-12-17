@@ -12,6 +12,7 @@ import {
   selectRepresentativeTab,
 } from '../helpers/splitLayout';
 import { dispatchContextMenuAction } from '../hooks/useBrowserEvents';
+import { computeShouldShowWebview } from '../hooks/useViewportSync';
 import { useBrowserStore } from '../store/browserStore';
 
 function makeTab(overrides: Partial<TabDto>): TabDto {
@@ -259,5 +260,26 @@ describe('browser feature: browserApi, browserStore & runtime fallback', () => {
     const thumbInvoker = vi.fn().mockResolvedValue({ thumbnails: { 'tab-1': 'data:image/jpeg;base64,AAA' } });
     const thumbs = await browserApi.getTabThumbnails({ invoker: thumbInvoker });
     expect(thumbs.thumbnails['tab-1']).toContain('data:image/jpeg');
+  });
+
+  it('computeShouldShowWebview가 겹침 가시성(내부 페이지·모달·리더·미니프리뷰·오류·오버레이)을 모두 반영한다', () => {
+    const base = {
+      activeUrl: 'https://glance.dev',
+      isInternalModalOpen: false,
+      hasReaderOpen: false,
+      hasMiniPreviewOpen: false,
+      hasFeedbackModal: false,
+      hasTabError: false,
+      isOverlayOpen: false,
+    };
+    expect(computeShouldShowWebview(base)).toBe(true);
+    expect(computeShouldShowWebview({ ...base, activeUrl: 'glance://settings' })).toBe(false);
+    expect(computeShouldShowWebview({ ...base, activeUrl: 'glance://downloads' })).toBe(false);
+    expect(computeShouldShowWebview({ ...base, isInternalModalOpen: true })).toBe(false);
+    expect(computeShouldShowWebview({ ...base, hasReaderOpen: true })).toBe(false);
+    expect(computeShouldShowWebview({ ...base, hasMiniPreviewOpen: true })).toBe(false);
+    expect(computeShouldShowWebview({ ...base, hasFeedbackModal: true })).toBe(false);
+    expect(computeShouldShowWebview({ ...base, hasTabError: true })).toBe(false);
+    expect(computeShouldShowWebview({ ...base, isOverlayOpen: true })).toBe(false);
   });
 });

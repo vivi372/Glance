@@ -38,7 +38,12 @@ export function App() {
   const [isOverlayOpen, setIsOverlayOpen] = useState(false);
 
   const tabs = useBrowserStore((s) => s.tabs);
+  const groups = useBrowserStore((s) => s.groups);
+  const splitState = useBrowserStore((s) => s.splitState);
   const errorByTab = useBrowserStore((s) => s.errorByTab);
+  const translatedByTab = useBrowserStore((s) => s.translatedByTab);
+  const audibleByTab = useBrowserStore((s) => s.audibleByTab);
+  const zoomByTab = useBrowserStore((s) => s.zoomByTab);
   const setInternalModalOpen = useBrowserStore((s) => s.setInternalModalOpen);
 
   useBrowserShellLifecycle({ viewportRef, activeUrl, isOverlayOpen });
@@ -119,19 +124,29 @@ export function App() {
       dockDownloadProgress: downloads.dockProgress,
       resolvedTheme: generalSettings.resolvedTheme,
       errorByTab,
+      translatedByTab,
+      audibleByTab,
+      zoomByTab,
       syncedTabs: tabs,
+      syncedGroups: groups,
+      syncedSplitState: splitState,
       syncedDownloads: downloads.items,
       syncedSettings: generalSettings.settings,
     }),
     [
+      audibleByTab,
       dockNav,
       downloads,
       errorByTab,
       generalSettings,
+      groups,
       privacySettings,
       providerSettings,
+      splitState,
       tabSwitcher,
       tabs,
+      translatedByTab,
+      zoomByTab,
     ],
   );
 
