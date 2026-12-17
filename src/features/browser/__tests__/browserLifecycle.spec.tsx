@@ -237,39 +237,87 @@ describe('browser lifecycle & GlancePublishing DOM integration', () => {
     expect(findBar).not.toBeNull();
     expect(findBar?.textContent).toContain('2/5');
 
-    // Ctrl+Tab 으로 비주얼 탭 스위처 오픈 후 Esc로 닫기
-    await act(async () => {
-      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', ctrlKey: true, bubbles: true }));
-    });
-    expect(container.textContent).toContain('가로 이동');
-
-    // Esc로 findBar 먼저 닫힘 확인
+    // Esc로 findBar 닫힘 확인
     await act(async () => {
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     });
     expect(container.querySelector('[data-testid="find-in-page-bar"]')).toBeNull();
-
-    // 가로 이동(ArrowRight) 후 Ctrl+ArrowDown 및 백드롭 5px 미만 클릭 취소 확인
-    await act(async () => {
-      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
-      window.dispatchEvent(
-        new KeyboardEvent('keydown', { key: 'ArrowDown', ctrlKey: true, bubbles: true }),
-      );
-    });
-    const backdrop = container.querySelector('.backdrop-blur-md');
-    if (backdrop) {
-      await act(async () => {
-        backdrop.dispatchEvent(
-          new MouseEvent('mousedown', { clientX: 10, clientY: 10, bubbles: true }),
-        );
-        backdrop.dispatchEvent(
-          new MouseEvent('mouseup', { clientX: 12, clientY: 12, bubbles: true }),
-        );
-      });
-    }
   });
 
-  it('번역 활성 시 하단 독 [원문] 버튼이 노출되고 onGetAutocomplete가 동작한다', async () => {
+  it('비주얼 탭 스위처 썸네일 렌더링, 2축 탐색, 5px 미만 취소 및 80px 위 스와이프 닫기를 검증한다', async () => {
+    const onCloseTab = vi.fn();
+    const onActivateTab = vi.fn();
+    const onGetTabThumbnails = vi.fn().mockResolvedValue({
+      'tab-dashboard': 'data:image/jpeg;base64,AAA',
+    });
+
+    const bindings: Unit6PublishingBindings = {
+      isTauri: true,
+      onCloseTab,
+      onActivateTab,
+      onGetTabThumbnails,
+    };
+
+    await act(async () => {
+      root.render(<GlancePublishing bindings={bindings} />);
+    });
+
+    // Ctrl+Tab 으로 스위처 오픈 -> 썸네일 조회 및 렌더링 확인
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', ctrlKey: true, bubbles: true }));
+      await Promise.resolve();
+    });
+    expect(container.textContent).toContain('가로 이동');
+    expect(onGetTabThumbnails).toHaveBeenCalledTimes(1);
+    const thumbImg = container.querySelector('img[src="data:image/jpeg;base64,AAA"]');
+    expect(thumbImg).not.toBeNull();
+
+    // 백드롭 5px 미만 클릭 시 닫기(취소) 및 onCloseTab 미호출 확인
+    const backdrop = container.querySelector('.backdrop-blur-md');
+    expect(backdrop).not.toBeNull();
+    await act(async () => {
+      backdrop?.dispatchEvent(
+        new MouseEvent('mousedown', { clientX: 10, clientY: 10, bubbles: true }),
+      );
+      backdrop?.dispatchEvent(
+        new MouseEvent('mouseup', { clientX: 12, clientY: 12, bubbles: true }),
+      );
+    });
+    expect(container.textContent).not.toContain('가로 이동');
+    expect(onCloseTab).not.toHaveBeenCalled();
+
+    // 다시 Ctrl+Tab 오픈 -> 80px 이상 위 스와이프 시 onCloseTab 호출 확인
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', ctrlKey: true, bubbles: true }));
+    });
+    const card = container.querySelector('[data-testid="switcher-card-tab-dashboard"]');
+    expect(card).not.toBeNull();
+    await act(async () => {
+      card?.dispatchEvent(
+        new MouseEvent('mousedown', { button: 0, clientX: 100, clientY: 200, bubbles: true }),
+      );
+      card?.dispatchEvent(
+        new MouseEvent('mousemove', { clientX: 100, clientY: 100, bubbles: true }),
+      );
+      card?.dispatchEvent(
+        new MouseEvent('mouseup', { clientX: 100, clientY: 100, bubbles: true }),
+      );
+    });
+    expect(onCloseTab).toHaveBeenCalledWith('tab-dashboard');
+
+    // Ctrl+Tab -> ArrowRight -> Ctrl 릴리즈 시 대표 탭 진입(onActivateTab) 확인
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', ctrlKey: true, bubbles: true }));
+    });
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+      window.dispatchEvent(new KeyboardEvent('keyup', { key: 'Control', bubbles: true }));
+    });
+    expect(onActivateTab).toHaveBeenCalled();
+  });
+
+  it('번역 활성 시 하단 독 [원문] 버튼 클릭이 onToggleTranslate를 호출하고 onGetAutocomplete가 추천 목록을 렌더링한다', async () => {
+    const onToggleTranslate = vi.fn();
     const onGetAutocomplete = vi.fn().mockResolvedValue({
       inlineSuggestion: 'glance.dev/docs',
       items: [{ kind: 'history', url: 'https://glance.dev/docs', title: 'Glance Docs' }],
@@ -292,6 +340,7 @@ describe('browser lifecycle & GlancePublishing DOM integration', () => {
           updatedAt: '2026-12-17T00:00:00Z',
         },
       ],
+      onToggleTranslate,
       onGetAutocomplete,
     };
 
@@ -299,6 +348,30 @@ describe('browser lifecycle & GlancePublishing DOM integration', () => {
       root.render(<GlancePublishing bindings={bindings} />);
     });
 
-    expect(container.textContent).toContain('원문');
+    const originalBtn = Array.from(container.querySelectorAll('button')).find(
+      (btn) => btn.textContent?.trim() === '원문',
+    );
+    expect(originalBtn).toBeDefined();
+    await act(async () => {
+      originalBtn?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    expect(onToggleTranslate).toHaveBeenCalledWith('tab-1');
+
+    // Ctrl+L 로 독 확장 후 입력 시 onGetAutocomplete 호출 및 'Glance Docs' 렌더링 확인
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'l', ctrlKey: true, bubbles: true }));
+    });
+    const addrInput = container.querySelector('input[type="text"]') as HTMLInputElement | null;
+    expect(addrInput).not.toBeNull();
+    await act(async () => {
+      if (addrInput) {
+        const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+        setter?.call(addrInput, 'glance');
+        addrInput.dispatchEvent(new Event('input', { bubbles: true }));
+        addrInput.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+    });
+    expect(onGetAutocomplete).toHaveBeenCalledWith('glance');
+    expect(container.textContent).toContain('Glance Docs');
   });
 });

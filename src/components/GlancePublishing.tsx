@@ -312,6 +312,7 @@ const TabSwitcherOverlay = ({
   closedTabs,
   activeTabId,
   splitTabId,
+  thumbnails = {},
   openedViaCtrlTab,
   onSelectTab,
   onOpenInSplit,
@@ -565,13 +566,22 @@ const TabSwitcherOverlay = ({
     if (e.button !== 0) return;
     e.stopPropagation();
     setGroupMenuTabId(null);
-    pointerStartRef.current = { x: e.clientX, item, index, moved: false };
+    pointerStartRef.current = {
+      x: e.clientX,
+      y: e.clientY,
+      dy: 0,
+      item,
+      index,
+      moved: false,
+    };
   };
 
   const handleMouseMove = (e) => {
     const start = pointerStartRef.current;
     if (!start) return;
     const dx = e.clientX - start.x;
+    const dy = e.clientY - start.y;
+    start.dy = dy;
     if (Math.abs(dx) > 6) start.moved = true;
     if (start.moved) setDragOffsetX(dx);
   };
@@ -579,6 +589,13 @@ const TabSwitcherOverlay = ({
   const finalizeDeckDrag = () => {
     const start = pointerStartRef.current;
     if (!start) return;
+
+    if (start.dy <= -80 && start.item.kind === 'tab' && !start.item.tab.pinned) {
+      onCloseTab(start.item.tab.id);
+      pointerStartRef.current = null;
+      setDragOffsetX(0);
+      return;
+    }
 
     if (start.moved) {
       if (dragOffsetX < -60) moveHorizontal(1);
@@ -903,6 +920,7 @@ const TabSwitcherOverlay = ({
           return (
             <div
               key={tab.id}
+              data-testid={`switcher-card-${tab.id}`}
               onMouseDown={(e) => handleCardMouseDown(e, item, idx)}
               style={{
                 transform: `translate3d(${translateX}px, 0, 0) scale(${scale})`,
@@ -1073,12 +1091,22 @@ const TabSwitcherOverlay = ({
                       </span>
                     )}
                   </div>
-                  <div className="pt-2 space-y-2">
-                    <div className="h-3 w-3/4 rounded bg-[var(--text-primary)]/15" />
-                    <div className="h-2 w-full rounded bg-[var(--bg-subtle)]" />
-                    <div className="h-2 w-5/6 rounded bg-[var(--bg-subtle)]" />
-                    <div className="h-10 w-full rounded-lg bg-[var(--bg-subtle)] mt-2" />
-                  </div>
+                  {thumbnails[tab.id] ? (
+                    <div className="pt-2">
+                      <img
+                        src={thumbnails[tab.id]}
+                        alt={tab.title}
+                        className="h-24 w-full rounded-lg object-cover ring-1 ring-inset ring-[var(--ring-subtle)]"
+                      />
+                    </div>
+                  ) : (
+                    <div className="pt-2 space-y-2">
+                      <div className="h-3 w-3/4 rounded bg-[var(--text-primary)]/15" />
+                      <div className="h-2 w-full rounded bg-[var(--bg-subtle)]" />
+                      <div className="h-2 w-5/6 rounded bg-[var(--bg-subtle)]" />
+                      <div className="h-10 w-full rounded-lg bg-[var(--bg-subtle)] mt-2" />
+                    </div>
+                  )}
                 </div>
                 <div className="flex items-center justify-between text-[10.5px] text-[var(--text-muted)]">
                   <span>
@@ -1305,11 +1333,21 @@ const SettingsInternalPage = ({
   onTestConnection,
   onUpsertBoost,
   onDeleteBoost,
+  syncedProviders = [],
+  blockedDomains = [],
+  onUpsertBlockedDomain,
+  onDeleteBlockedDomain,
+  sitePermissions = [],
+  onUpsertSitePermission,
   onClosePage,
   showToast,
 }) => {
   const [section, setSection] = useState('general');
   const [exceptionInput, setExceptionInput] = useState('');
+  const [blockedDomainInput, setBlockedDomainInput] = useState('');
+  const [permDomainInput, setPermDomainInput] = useState('');
+  const [permTypeInput, setPermTypeInput] = useState('camera');
+  const [permDecisionInput, setPermDecisionInput] = useState('allow');
   const [clearOpts, setClearOpts] = useState({ cookies: true, cache: true, history: false });
   const [selectedBoostId, setSelectedBoostId] = useState(boosts[0]?.id || null);
   const [boostCodeTab, setBoostCodeTab] = useState('css');
@@ -1334,7 +1372,6 @@ const SettingsInternalPage = ({
       customCss: `/* 사용자 지정 CSS */\n`,
       customJs: `// 사용자 지정 JS\n`,
     };
-    onUpsertBoost?.(newBoost);
     setBoosts((prev) => [newBoost, ...prev]);
     setSelectedBoostId(id);
   };
@@ -1342,7 +1379,6 @@ const SettingsInternalPage = ({
   const updateSelectedBoost = (patch) => {
     if (!selectedBoost) return;
     const updated = { ...selectedBoost, ...patch };
-    onUpsertBoost?.(updated);
     setBoosts((prev) => prev.map((b) => (b.id === selectedBoost.id ? updated : b)));
   };
 
@@ -1486,9 +1522,19 @@ const SettingsInternalPage = ({
                     onChange={(e) => setPrimaryProvider(e.target.value)}
                     className="h-8 px-3 rounded-lg bg-[var(--bg-subtle)] text-[12.5px] ring-1 ring-inset ring-[var(--ring-subtle)] focus:outline-none"
                   >
-                    <option value="K-EXAONE 2.5">K-EXAONE 2.5</option>
-                    <option value="Claude 3.7 Sonnet">Claude 3.7 Sonnet</option>
-                    <option value="Ollama (Local)">Ollama (Local)</option>
+                    {Array.from(
+                      new Set([
+                        primaryProvider,
+                        ...syncedProviders.map((p) => p.model),
+                        'K-EXAONE 2.5',
+                        'Claude 3.7 Sonnet',
+                        'Ollama (Local)',
+                      ].filter(Boolean))
+                    ).map((modelName) => (
+                      <option key={modelName} value={modelName}>
+                        {modelName}
+                      </option>
+                    ))}
                   </select>
                 </div>
 
@@ -1596,6 +1642,103 @@ const SettingsInternalPage = ({
                       추가
                     </button>
                   </div>
+                </div>
+              </div>
+
+              <div className="pt-5 border-t border-[var(--ring-subtle)] space-y-3">
+                <p className="text-[13.5px] font-semibold">차단 도메인 (AI 수집·접근 거부)</p>
+                <div className="flex flex-wrap gap-1.5">
+                  {blockedDomains.map((bd) => (
+                    <span
+                      key={bd.id}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[var(--bg-subtle)] text-[11.5px] font-mono"
+                    >
+                      {bd.domainPattern}
+                      <button
+                        onClick={() => onDeleteBlockedDomain?.(bd.id)}
+                        className="text-[var(--text-muted)] hover:text-[var(--status-danger)]"
+                      >
+                        <X className="w-3 h-3" strokeWidth={1.5} />
+                      </button>
+                    </span>
+                  ))}
+                </div>
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    value={blockedDomainInput}
+                    onChange={(e) => setBlockedDomainInput(e.target.value)}
+                    placeholder="차단 도메인 (예: bank.example.com)"
+                    className="flex-1 h-8 px-3 rounded-lg bg-[var(--bg-subtle)] text-[12px] focus:outline-none ring-1 ring-inset ring-[var(--ring-subtle)] select-text"
+                  />
+                  <button
+                    onClick={() => {
+                      if (!blockedDomainInput.trim()) return;
+                      onUpsertBlockedDomain?.(blockedDomainInput.trim(), true);
+                      setBlockedDomainInput('');
+                    }}
+                    className="h-8 px-3.5 rounded-lg bg-[var(--bg-dock)] text-[var(--text-on-dock)] text-[12px] font-medium"
+                  >
+                    차단 추가
+                  </button>
+                </div>
+              </div>
+
+              <div className="pt-5 border-t border-[var(--ring-subtle)] space-y-3">
+                <p className="text-[13.5px] font-semibold">OS 장치 권한 예외</p>
+                <div className="space-y-1.5">
+                  {sitePermissions.map((sp) => (
+                    <div
+                      key={sp.id}
+                      className="flex items-center justify-between px-3 py-1.5 rounded-lg bg-[var(--bg-subtle)] text-[11.5px]"
+                    >
+                      <span className="font-mono">{sp.domain}</span>
+                      <span className="text-[var(--text-muted)]">
+                        {sp.permissionType} · {sp.decision === 'allow' ? '허용' : '거부'}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    value={permDomainInput}
+                    onChange={(e) => setPermDomainInput(e.target.value)}
+                    placeholder="도메인 (예: meet.example.com)"
+                    className="flex-1 h-8 px-3 rounded-lg bg-[var(--bg-subtle)] text-[12px] focus:outline-none ring-1 ring-inset ring-[var(--ring-subtle)] select-text"
+                  />
+                  <select
+                    value={permTypeInput}
+                    onChange={(e) => setPermTypeInput(e.target.value)}
+                    className="h-8 px-2 rounded-lg bg-[var(--bg-subtle)] text-[12px] ring-1 ring-inset ring-[var(--ring-subtle)]"
+                  >
+                    <option value="camera">카메라</option>
+                    <option value="microphone">마이크</option>
+                    <option value="geolocation">위치</option>
+                    <option value="notifications">알림</option>
+                  </select>
+                  <select
+                    value={permDecisionInput}
+                    onChange={(e) => setPermDecisionInput(e.target.value)}
+                    className="h-8 px-2 rounded-lg bg-[var(--bg-subtle)] text-[12px] ring-1 ring-inset ring-[var(--ring-subtle)]"
+                  >
+                    <option value="allow">허용</option>
+                    <option value="deny">거부</option>
+                  </select>
+                  <button
+                    onClick={() => {
+                      if (!permDomainInput.trim()) return;
+                      onUpsertSitePermission?.(
+                        permDomainInput.trim(),
+                        permTypeInput,
+                        permDecisionInput
+                      );
+                      setPermDomainInput('');
+                    }}
+                    className="h-8 px-3 rounded-lg bg-[var(--bg-dock)] text-[var(--text-on-dock)] text-[12px] font-medium"
+                  >
+                    저장
+                  </button>
                 </div>
               </div>
 
@@ -1712,6 +1855,15 @@ const SettingsInternalPage = ({
                         placeholder="도메인 패턴 (예: techblog.dev)"
                         className="flex-1 h-8 px-2.5 rounded-lg bg-[var(--bg-surface)] ring-1 ring-inset ring-[var(--ring-subtle)] font-mono text-[12px] focus:outline-none select-text"
                       />
+                      <button
+                        onClick={() => {
+                          onUpsertBoost?.(selectedBoost);
+                          showToast(`${selectedBoost.domainPattern} Boost를 저장했습니다.`);
+                        }}
+                        className="h-8 px-3 rounded-lg bg-[var(--bg-dock)] text-[var(--text-on-dock)] text-[12px] font-medium shrink-0"
+                      >
+                        저장
+                      </button>
                       <button
                         onClick={() => {
                           onDeleteBoost?.(selectedBoost.id);
@@ -2100,7 +2252,8 @@ export default function App({ bindings }: { bindings?: Unit6PublishingBindings }
         id: g.id,
         name: g.name,
         color: g.color,
-        collapsed: g.isCollapsed,
+        isCollapsed: g.isCollapsed,
+        lastActiveTabId: null,
       }))
     );
   }, [bindings?.isTauri, bindings?.syncedGroups]);
@@ -2163,16 +2316,18 @@ export default function App({ bindings }: { bindings?: Unit6PublishingBindings }
     }
   }, [bindings?.isTauri, bindings?.syncedProviders]);
 
+  const isTauriMode = Boolean(bindings?.isTauri);
+  const getTabThumbnails = bindings?.onGetTabThumbnails;
   useEffect(() => {
-    if (!bindings?.isTauri || !tabSwitcherOpen) return;
+    if (!isTauriMode || !tabSwitcherOpen || !getTabThumbnails) return;
     let cancelled = false;
-    void Promise.resolve(bindings?.onGetTabThumbnails?.()).then((thumbs) => {
+    void Promise.resolve(getTabThumbnails()).then((thumbs) => {
       if (!cancelled && thumbs) setTabThumbnails(thumbs);
     });
     return () => {
       cancelled = true;
     };
-  }, [bindings, tabSwitcherOpen]);
+  }, [isTauriMode, tabSwitcherOpen, getTabThumbnails]);
 
   useEffect(() => {
     if (!bindings?.isTauri || !bindings?.syncedTabs || bindings.syncedTabs.length === 0) return;
@@ -4159,6 +4314,16 @@ export default function App({ bindings }: { bindings?: Unit6PublishingBindings }
                 }}
                 onUpsertBoost={(boost) => void bindings?.onUpsertBoost?.(boost)}
                 onDeleteBoost={(id) => void bindings?.onDeleteBoost?.(id)}
+                syncedProviders={bindings?.syncedProviders}
+                blockedDomains={bindings?.syncedBlockedDomains}
+                onUpsertBlockedDomain={(domainPattern, isEnabled) =>
+                  void bindings?.onUpsertBlockedDomain?.(domainPattern, isEnabled)
+                }
+                onDeleteBlockedDomain={(id) => void bindings?.onDeleteBlockedDomain?.(id)}
+                sitePermissions={bindings?.syncedSitePermissions}
+                onUpsertSitePermission={(domain, permissionType, decision) =>
+                  void bindings?.onUpsertSitePermission?.(domain, permissionType, decision)
+                }
                 onClosePage={() => handleCloseTab(tab.id)}
                 showToast={showToast}
               />

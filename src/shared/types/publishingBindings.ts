@@ -2,6 +2,7 @@ import type { MutableRefObject } from 'react';
 import type {
   AppSettingsDto,
   AutocompleteItemDto,
+  BlockedDomainDto,
   BrowserFindResultPayload,
   DownloadDto,
   FocusedPane,
@@ -11,6 +12,9 @@ import type {
   ReaderContentDto,
   ResolvedTheme,
   SiteBoostDto,
+  SitePermissionDecision,
+  SitePermissionDto,
+  SitePermissionType,
   SplitStateDto,
   TabDto,
   TabGroupDto,
@@ -83,6 +87,13 @@ export interface Unit6PublishingBindings {
   ) => Promise<{ inlineSuggestion?: string; items: AutocompleteItemDto[] }> | void;
   onUpdateSettings?: (patch: Partial<AppSettingsDto>) => Promise<void> | void;
   onOpenDefaultBrowserSettings?: () => Promise<void> | void;
+  onUpsertBlockedDomain?: (domainPattern: string, isEnabled?: boolean) => Promise<void> | void;
+  onDeleteBlockedDomain?: (id: string) => Promise<void> | void;
+  onUpsertSitePermission?: (
+    domain: string,
+    permissionType: SitePermissionType,
+    decision: SitePermissionDecision,
+  ) => Promise<void> | void;
   onClearBrowsingData?: (opts: ClearBrowsingDataOptions) => Promise<void> | void;
   onTestProviderConnection?: (params: {
     providerType: ProviderType;
@@ -112,6 +123,8 @@ export interface Unit6PublishingBindings {
   syncedGroups?: TabGroupDto[];
   syncedSplitState?: SplitStateDto;
   syncedProviders?: ProviderConfigDto[];
+  syncedBlockedDomains?: BlockedDomainDto[];
+  syncedSitePermissions?: SitePermissionDto[];
   syncedDownloads?: DownloadDto[];
   syncedSettings?: AppSettingsDto;
 }

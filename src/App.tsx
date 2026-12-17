@@ -50,6 +50,8 @@ export function App() {
   const zoomByTab = useBrowserStore((s) => s.zoomByTab);
   const findResult = useBrowserStore((s) => s.findResult);
   const providers = useSettingsStore((s) => s.providers);
+  const blockedDomains = useSettingsStore((s) => s.blockedDomains);
+  const sitePermissions = useSettingsStore((s) => s.sitePermissions);
   const setInternalModalOpen = useBrowserStore((s) => s.setInternalModalOpen);
 
   useBrowserShellLifecycle({ viewportRef, activeUrl, isOverlayOpen });
@@ -142,8 +144,23 @@ export function App() {
       onDeleteGroup: (groupId) => guardTauri(() => tabSwitcher.deleteGroup(groupId)),
       onAssignTabGroup: (tabId, groupId) =>
         guardTauri(() => tabSwitcher.assignTabGroup(tabId, groupId)),
-      onUpsertBoost: (req) => guardTauri(() => browserApi.upsertBoost(req)),
-      onDeleteBoost: (id) => guardTauri(() => browserApi.deleteBoost(id)),
+      onUpsertBoost: (req) =>
+        guardTauri(async () => {
+          await browserApi.upsertBoost(req);
+          const list = await browserApi.listBoosts({ suppressAutoFeedback: true });
+          useBrowserStore.getState().setBoosts(list.items);
+        }),
+      onDeleteBoost: (id) =>
+        guardTauri(async () => {
+          await browserApi.deleteBoost(id);
+          const list = await browserApi.listBoosts({ suppressAutoFeedback: true });
+          useBrowserStore.getState().setBoosts(list.items);
+        }),
+      onUpsertBlockedDomain: (domainPattern, isEnabled = true) =>
+        guardTauri(() => privacySettings.upsertBlockedDomain(domainPattern, isEnabled)),
+      onDeleteBlockedDomain: (id) => guardTauri(() => privacySettings.deleteBlockedDomain(id)),
+      onUpsertSitePermission: (domain, permissionType, decision) =>
+        guardTauri(() => privacySettings.upsertSitePermission(domain, permissionType, decision)),
       onGetAutocomplete: async (query) => {
         if (!isTauriRuntime()) {
           return { items: [] };
@@ -176,11 +193,14 @@ export function App() {
       syncedSplitState: splitState,
       syncedBoosts: boosts,
       syncedProviders: providers,
+      syncedBlockedDomains: blockedDomains,
+      syncedSitePermissions: sitePermissions,
       syncedDownloads: downloads.items,
       syncedSettings: generalSettings.settings,
     }),
     [
       audibleByTab,
+      blockedDomains,
       boosts,
       dockNav,
       downloads,
@@ -193,6 +213,7 @@ export function App() {
       providerSettings,
       providers,
       readerContent,
+      sitePermissions,
       splitState,
       tabSwitcher,
       tabs,
