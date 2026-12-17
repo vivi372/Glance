@@ -1,4 +1,5 @@
 import { useEffect } from 'react';
+import { listenEvent } from '../api/tauriClient';
 import type { Unit6PublishingBindings } from '../types/publishingBindings';
 
 interface UseGlobalShellShortcutsOptions {
@@ -97,7 +98,9 @@ export function useGlobalShellShortcuts(opts: UseGlobalShellShortcutsOptions): v
           setFindBarOpen(false);
         } else if (inlineApproval) handleAbortAi('AI 작업을 중단했습니다.');
         else if (mentionMenuOpen) setMentionMenuOpen(false);
-        else if (aiStage === 'command' || aiStage === 'interview' || aiStage === 'plan') {
+        else if (bindings?.isTauri && bindings?.aiOverlay && bindings.aiOverlay.overlayState !== 'Idle') {
+          bindings.aiOverlay.onSetOverlayState('Idle');
+        } else if (aiStage === 'command' || aiStage === 'interview' || aiStage === 'plan') {
           setAiStage('closed');
           if (bindings?.isTauri && bindings?.aiOverlay) {
             bindings.aiOverlay.onSetOverlayState('Idle');
@@ -123,18 +126,18 @@ export function useGlobalShellShortcuts(opts: UseGlobalShellShortcutsOptions): v
         const key = e.key.toLowerCase();
         if (key === 'k') {
           e.preventDefault();
+          if (bindings?.isTauri && bindings?.aiOverlay) {
+            const nextState =
+              bindings.aiOverlay.overlayState === 'Idle' ? 'Launcher' : 'Idle';
+            bindings.aiOverlay.onSetOverlayState(nextState);
+            return;
+          }
           if (aiStage === 'command') {
             setAiStage('closed');
-            if (bindings?.isTauri && bindings?.aiOverlay) {
-              bindings.aiOverlay.onSetOverlayState('Idle');
-            }
           } else {
             setAiStage('command');
             setCmdAiMode(false);
             setCmdQuery('');
-            if (bindings?.isTauri && bindings?.aiOverlay) {
-              bindings.aiOverlay.onSetOverlayState('Launcher');
-            }
           }
         } else if (key === 'l') {
           e.preventDefault();
@@ -200,6 +203,32 @@ export function useGlobalShellShortcuts(opts: UseGlobalShellShortcutsOptions): v
       }
     };
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    let unlistenShortcut: (() => void) | undefined;
+    let cancelled = false;
+    if (bindings?.isTauri) {
+      void listenEvent<{ key: string; ctrlKey: boolean; shiftKey: boolean }>(
+        'browser:shortcut_forwarded',
+        (payload) => {
+          if (cancelled || !payload?.key) return;
+          window.focus();
+          window.dispatchEvent(
+            new KeyboardEvent('keydown', {
+              key: payload.key,
+              ctrlKey: Boolean(payload.ctrlKey),
+              shiftKey: Boolean(payload.shiftKey),
+              bubbles: true,
+            }),
+          );
+        },
+      ).then((fn) => {
+        if (cancelled) fn();
+        else unlistenShortcut = fn;
+      });
+    }
+    return () => {
+      cancelled = true;
+      unlistenShortcut?.();
+      window.removeEventListener('keydown', onKeyDown);
+    };
   });
 }

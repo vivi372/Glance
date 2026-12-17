@@ -31,10 +31,13 @@ export function computeShouldShowWebview(input: WebviewVisibilityInput): boolean
   );
 }
 
+export const DOCK_RESERVED_HEIGHT = 64;
+
 export interface UseViewportSyncOptions {
   containerRef: RefObject<HTMLElement | null>;
   activeUrl?: string;
   isOverlayOpen?: boolean;
+  dockAutoHide?: boolean;
 }
 
 /**
@@ -46,6 +49,7 @@ export function useViewportSync({
   containerRef,
   activeUrl,
   isOverlayOpen = false,
+  dockAutoHide = true,
 }: UseViewportSyncOptions): void {
   const isInternalModalOpen = useBrowserStore((s) => s.isInternalModalOpen);
   const hasReaderOpen = useBrowserStore((s) => Boolean(s.readerContent));
@@ -72,11 +76,12 @@ export function useViewportSync({
       const el = containerRef.current;
       if (!el) return;
       const rect = el.getBoundingClientRect();
+      const reservedBottom = dockAutoHide ? 0 : DOCK_RESERVED_HEIGHT;
       const bounds = {
         x: Math.round(rect.left),
         y: Math.round(rect.top),
         width: Math.max(0, Math.round(rect.width)),
-        height: Math.max(0, Math.round(rect.height)),
+        height: Math.max(0, Math.round(rect.height) - reservedBottom),
       };
       const prev = lastBoundsRef.current;
       if (
@@ -138,7 +143,7 @@ export function useViewportSync({
         rafIdRef.current = null;
       }
     };
-  }, [containerRef, setViewportBounds]);
+  }, [containerRef, dockAutoHide, setViewportBounds]);
 
   useEffect(() => {
     const shouldShowWebview = computeShouldShowWebview({

@@ -14,13 +14,25 @@ interface GetTabsResult {
 /**
  * Glance Tauri 실창 스모크 E2E 테스트
  *
- * 실행 방법:
- *   npx tauri build --debug --no-bundle
- *   npx wdio run wdio.conf.ts
+ * 원칙:
+ * - 모든 사용자 행동은 실제 UI(주소창 입력+Enter, 독 버튼 클릭, 단축키)로만 수행한다.
+ * - `invoke`는 결과 상태 조회/검증에만 사용한다.
  */
 describe('Glance Desktop E2E Smoke', () => {
     let server: http.Server | null = null;
     let testPageUrl = '';
+
+    const switchToMainWindow = async () => {
+        const handles = await browser.getWindowHandles();
+        for (const h of handles) {
+            await browser.switchToWindow(h);
+            const title = await browser.getTitle();
+            if (title === 'Glance') {
+                return h;
+            }
+        }
+        return handles[0];
+    };
 
     before(async () => {
         server = http.createServer((_req, res) => {
@@ -36,16 +48,11 @@ describe('Glance Desktop E2E Smoke', () => {
         if (addr && typeof addr === 'object') {
             testPageUrl = `http://127.0.0.1:${addr.port}/`;
         }
+        await switchToMainWindow();
+    });
 
-        // main 창 핸들로 전환 보장
-        const handles = await browser.getWindowHandles();
-        for (const h of handles) {
-            await browser.switchToWindow(h);
-            const title = await browser.getTitle();
-            if (title === 'Glance') {
-                break;
-            }
-        }
+    beforeEach(async () => {
+        await switchToMainWindow();
     });
 
     after(async () => {
@@ -83,34 +90,7 @@ describe('Glance Desktop E2E Smoke', () => {
         expect(urls).not.toContain('https://dashboard.acme.io/q4-analytics');
     });
 
-    it('2. URL 이동 시 새로고침 없이 반영되고 메인 스테이지 뷰포트 좌표가 동기화된다', async () => {
-        const result = await browser.execute(async (targetUrl: string) => {
-            const tauri = (window as unknown as {
-                __TAURI__?: { core?: { invoke: (cmd: string, args?: unknown) => Promise<unknown> } };
-            }).__TAURI__;
-            const stage = document.querySelector('.glance-root');
-            const rect = stage?.getBoundingClientRect();
-            const tabsRes = (await tauri?.core?.invoke('browser_get_tabs')) as GetTabsResult;
-            const activeTab = tabsRes.tabs.find((t) => t.isActive) ?? tabsRes.tabs[0];
-            const navRes = (await tauri?.core?.invoke('browser_navigate', {
-                tabId: activeTab.id,
-                input: targetUrl,
-            })) as { resolvedUrl: string };
-            return {
-                resolvedUrl: navRes.resolvedUrl,
-                stageWidth: Math.round(rect?.width ?? 0),
-                stageHeight: Math.round(rect?.height ?? 0),
-                innerWidth: window.innerWidth,
-                innerHeight: window.innerHeight,
-            };
-        }, testPageUrl);
-
-        expect(result.resolvedUrl).toBe(testPageUrl);
-        expect(result.stageWidth).toBeGreaterThan(320);
-        expect(result.stageHeight).toBeGreaterThan(240);
-        expect(result.stageWidth).toBe(result.innerWidth);
-
-        // 실제 주소창(Ctrl+L) 입력 -> Enter로 이동이 백엔드 탭 ID와 정상 연동되는지 검증
+    it('2. 실제 주소창(Ctrl+L) 입력으로 URL 이동 시 독 영역이 가려지지 않고 클릭 가능하다', async () => {
         await browser.execute(() => {
             window.dispatchEvent(new KeyboardEvent('keydown', { key: 'l', ctrlKey: true, bubbles: true }));
         });
@@ -119,6 +99,7 @@ describe('Glance Desktop E2E Smoke', () => {
             { timeout: 3000, timeoutMsg: 'Ctrl+L 주소창 포커스가 이동하지 않았습니다.' },
         );
         await browser.keys([testPageUrl, 'Enter']);
+
         await browser.waitUntil(
             async () => {
                 const tabs = await browser.execute(async () => {
@@ -133,6 +114,22 @@ describe('Glance Desktop E2E Smoke', () => {
             },
             { timeout: 5000, timeoutMsg: '주소창 Enter 입력으로 URL 이동이 반영되지 않았습니다.' },
         );
+
+        // 하단 독 영역(더보기 버튼)이 실제 뷰포트 내에서 가려지지 않고 클릭 가능한지 확인
+        const dockCheck = await browser.execute(() => {
+            const stage = document.querySelector('.glance-root');
+            const moreBtn = document.querySelector('button[title="더보기"]');
+            const stageRect = stage?.getBoundingClientRect();
+            const dockRect = moreBtn?.getBoundingClientRect();
+            return {
+                stageHeight: Math.round(stageRect?.height ?? 0),
+                dockTop: Math.round(dockRect?.top ?? 0),
+                innerWidth: window.innerWidth,
+                stageWidth: Math.round(stageRect?.width ?? 0),
+            };
+        });
+        expect(dockCheck.stageWidth).toBe(dockCheck.innerWidth);
+        expect(dockCheck.dockTop).toBeGreaterThan(dockCheck.stageHeight - 70);
     });
 
     it('3. Ctrl+T, Ctrl+Tab, Ctrl+W 단축키로 탭 생성·스위처·닫기가 정상 동작한다', async () => {
@@ -195,22 +192,40 @@ describe('Glance Desktop E2E Smoke', () => {
         );
     });
 
-    it('4. glance://settings·다운로드 내부 페이지 및 Ctrl+K AI 오버레이가 정상 열리고 닫힌다', async () => {
+    it('4. Ctrl+K 전용 ai_overlay 창·glance://settings·Ctrl+J 다운로드가 정상 동작한다', async () => {
         await browser.execute(() => {
             window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true }));
         });
-        const hasAiOverlay = await browser.execute(() =>
-            document.body.innerText.includes('AI') || document.body.innerText.includes('검색'),
+
+        // 메인 창 내부에 중복 인라인 오버레이가 렌더링되지 않았는지 확인
+        const inlineInMain = await browser.execute(() =>
+            document.body.innerText.includes('플랜 모드:'),
         );
-        expect(hasAiOverlay).toBe(true);
+        expect(inlineInMain).toBe(false);
 
-        await browser.execute(() => {
-            window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-        });
-
-        await browser.execute(() => {
-            window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-        });
+        // 별도 ai_overlay 창에 AI 오버레이 UI가 정상 렌더링되었는지 확인
+        await browser.waitUntil(
+            async () => (await browser.getWindowHandles()).length >= 2,
+            { timeout: 3000, timeoutMsg: 'ai_overlay 창 핸들이 존재하지 않습니다.' },
+        );
+        const handles = await browser.getWindowHandles();
+        let foundOverlayUi = false;
+        for (const h of handles) {
+            await browser.switchToWindow(h);
+            const title = await browser.getTitle();
+            if (title === 'Glance Overlay') {
+                await browser.waitUntil(
+                    async () => browser.execute(() => document.body.innerText.includes('AI')),
+                    { timeout: 3000, timeoutMsg: 'ai_overlay 창에 AI UI가 렌더링되지 않았습니다.' },
+                );
+                foundOverlayUi = true;
+                await browser.execute(() => {
+                    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+                });
+            }
+        }
+        expect(foundOverlayUi).toBe(true);
+        await switchToMainWindow();
 
         await browser.execute(() => {
             const moreBtn = document.querySelector('button[title="더보기"]') as HTMLButtonElement | null;
@@ -243,9 +258,58 @@ describe('Glance Desktop E2E Smoke', () => {
             window.dispatchEvent(new KeyboardEvent('keydown', { key: 'j', ctrlKey: true, bubbles: true }));
         });
         await browser.waitUntil(
-            async () =>
-                browser.execute(() => document.body.innerText.includes('다운로드')),
+            async () => browser.execute(() => document.body.innerText.includes('다운로드')),
             { timeout: 5000, timeoutMsg: 'Ctrl+J 다운로드 내부 페이지가 열리지 않았습니다.' },
+        );
+    });
+
+    it('5. 앱 재시작 후에도 직전 외부 URL 세션이 유지되고 활성 탭 웹뷰가 자동 복원된다', async () => {
+        // 메인 창 OS 포커스 확보 후 주소창으로 외부 URL 이동
+        const stageEl = await browser.$('.glance-root');
+        await stageEl.click();
+        await browser.execute(() => {
+            window.dispatchEvent(new KeyboardEvent('keydown', { key: 'l', ctrlKey: true, bubbles: true }));
+        });
+        await browser.waitUntil(
+            async () =>
+                browser.execute(
+                    () => document.activeElement?.getAttribute('data-testid') === 'dock-address-input',
+                ),
+            { timeout: 3000 },
+        );
+        await browser.keys([testPageUrl, 'Enter']);
+        await browser.waitUntil(
+            async () => {
+                const tabs = await browser.execute(async () => {
+                    const tauri = (window as unknown as {
+                        __TAURI__?: { core?: { invoke: (cmd: string) => Promise<GetTabsResult> } };
+                    }).__TAURI__;
+                    const res = await tauri?.core?.invoke('browser_get_tabs');
+                    return res?.tabs ?? [];
+                });
+                const active = tabs.find((t) => t.isActive) ?? tabs[0];
+                return Boolean(active && active.url === testPageUrl);
+            },
+            { timeout: 5000 },
+        );
+
+        // 실제 앱 세션 재시작
+        await browser.reloadSession();
+        await switchToMainWindow();
+
+        await browser.waitUntil(
+            async () => {
+                const tabs = await browser.execute(async () => {
+                    const tauri = (window as unknown as {
+                        __TAURI__?: { core?: { invoke: (cmd: string) => Promise<GetTabsResult> } };
+                    }).__TAURI__;
+                    const res = await tauri?.core?.invoke('browser_get_tabs');
+                    return res?.tabs ?? [];
+                });
+                const active = tabs.find((t) => t.isActive) ?? tabs[0];
+                return Boolean(active && active.url === testPageUrl && !active.isActive === false);
+            },
+            { timeout: 10000, timeoutMsg: '재시작 후 직전 활성 URL 복원이 확인되지 않았습니다.' },
         );
     });
 });

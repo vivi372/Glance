@@ -9,6 +9,7 @@ export interface BrowserShellContainerProps {
   viewportRef: RefObject<HTMLElement | null>;
   activeUrl?: string;
   isOverlayOpen?: boolean;
+  dockAutoHide?: boolean;
 }
 
 /**
@@ -18,13 +19,14 @@ export function useBrowserShellLifecycle({
   viewportRef,
   activeUrl,
   isOverlayOpen = false,
+  dockAutoHide = true,
 }: BrowserShellContainerProps): void {
   const hydrateTabs = useBrowserStore((s) => s.hydrateTabs);
   const setBookmarks = useBrowserStore((s) => s.setBookmarks);
   const setBoosts = useBrowserStore((s) => s.setBoosts);
 
   useBrowserEvents();
-  useViewportSync({ containerRef: viewportRef, activeUrl, isOverlayOpen });
+  useViewportSync({ containerRef: viewportRef, activeUrl, isOverlayOpen, dockAutoHide });
 
   useEffect(() => {
     if (!isTauriRuntime()) {
@@ -44,6 +46,10 @@ export function useBrowserShellLifecycle({
       if (tabsRes.status === 'fulfilled') {
         if (tabsRes.value.tabs.length > 0) {
           hydrateTabs(tabsRes.value.tabs, tabsRes.value.groups, tabsRes.value.splitState);
+          const active = tabsRes.value.tabs.find((t) => t.isActive) ?? tabsRes.value.tabs[0];
+          if (active) {
+            void browserApi.activateTab(active.id, { suppressAutoFeedback: true }).catch(() => {});
+          }
         } else {
           try {
             const created = await browserApi.createTab(

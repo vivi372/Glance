@@ -318,6 +318,7 @@ export function FloatingDock({
                     <span className="opacity-40">{autocompleteData.ghostSuffix}</span>
                   </div>
                   <input
+                    data-testid="dock-address-input"
                     ref={addressInputRef}
                     type="text"
                     value={addressDraft}
@@ -393,6 +394,12 @@ export function FloatingDock({
 
             <button
               onClick={() => {
+                if (bindings?.isTauri && bindings?.aiOverlay) {
+                  const next =
+                    bindings.aiOverlay.overlayState === 'Idle' ? 'Launcher' : 'Idle';
+                  bindings.aiOverlay.onSetOverlayState(next);
+                  return;
+                }
                 setAiStage((s: any) => (s === 'command' ? 'closed' : 'command'));
                 setCmdAiMode(false);
               }}

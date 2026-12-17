@@ -102,10 +102,11 @@ impl WebviewController for TauriWebviewController {
         let ctx_token = Uuid::new_v4().to_string();
         let boost_script = build_boost_injection_script(&self.boosts);
         let init_script = format!(
-            "{}\n{}\n{}\n{}",
+            "{}\n{}\n{}\n{}\n{}",
             CONTEXT_MENU_SCRIPT_TEMPLATE.replace("__GLANCE_CTX_TOKEN__", &ctx_token),
             CONTEXT_COLLECT_SCRIPT_TEMPLATE.replace("__GLANCE_CTX_TOKEN__", &ctx_token),
             AGENT_CURSOR_HITL_SCRIPT_TEMPLATE.replace("__GLANCE_CTX_TOKEN__", &ctx_token),
+            SHORTCUT_FORWARD_SCRIPT_TEMPLATE.replace("__GLANCE_CTX_TOKEN__", &ctx_token),
             boost_script
         );
 
@@ -294,6 +295,32 @@ impl WebviewController for TauriWebviewController {
                                         }
                                     }
                                 }
+                            }
+                        }
+                    } else if nav_url.host_str() == Some("shortcut") {
+                        let mut token: Option<String> = None;
+                        let mut key: Option<String> = None;
+                        let mut ctrl_key = false;
+                        let mut shift_key = false;
+                        for (k, v) in nav_url.query_pairs() {
+                            match k.as_ref() {
+                                "token" => token = Some(v.into_owned()),
+                                "key" => key = Some(v.into_owned()),
+                                "ctrl" => ctrl_key = v == "true",
+                                "shift" => shift_key = v == "true",
+                                _ => {}
+                            }
+                        }
+                        if token.as_deref() == Some(ctx_token.as_str()) {
+                            if let Some(k) = key {
+                                let _ = app_for_nav.emit(
+                                    "browser:shortcut_forwarded",
+                                    serde_json::json!({
+                                        "key": k,
+                                        "ctrlKey": ctrl_key,
+                                        "shiftKey": shift_key,
+                                    }),
+                                );
                             }
                         }
                     } else if nav_url.host_str() == Some("hitl-resolve") {
@@ -541,9 +568,24 @@ impl WebviewController for TauriWebviewController {
 
         let click_through = opacity.is_some_and(|val| val <= 0.15);
         let _ = overlay.set_ignore_cursor_events(click_through);
+        if let Ok(main_win) = self.main_window() {
+            if let (Ok(main_pos), Ok(main_size), Ok(ov_size), Ok(scale)) = (
+                main_win.outer_position(),
+                main_win.outer_size(),
+                overlay.outer_size(),
+                main_win.scale_factor(),
+            ) {
+                let x = main_pos.x + ((main_size.width as i32 - ov_size.width as i32) / 2);
+                let y = main_pos.y + (72.0 * scale) as i32;
+                let _ = overlay.set_position(tauri::PhysicalPosition::new(x, y));
+            }
+        }
         overlay
             .show()
             .map_err(|_| AppError::internal_toast("오버레이 창을 표시할 수 없습니다."))?;
+        if !click_through {
+            let _ = overlay.set_focus();
+        }
         let _ = overlay.emit(
             "ai:overlay_mode_changed",
             serde_json::json!({
@@ -820,6 +862,28 @@ impl WebviewController for TauriWebviewController {
         Ok(())
     }
 }
+
+const SHORTCUT_FORWARD_SCRIPT_TEMPLATE: &str = r#"(() => {
+  if (window.__GLANCE_SHORTCUT_FORWARD_INSTALLED__) return;
+  window.__GLANCE_SHORTCUT_FORWARD_INSTALLED__ = true;
+  const TOKEN = "__GLANCE_CTX_TOKEN__";
+  const FORWARDED_CTRL_KEYS = new Set(["k", "l", "t", "w", "j", "f", "r", "p", "s", "\\", "=", "+", "-", "0", "tab"]);
+  window.addEventListener("keydown", (e) => {
+    const key = (e.key || "").toLowerCase();
+    const isCtrlShortcut = (e.ctrlKey || e.metaKey) && FORWARDED_CTRL_KEYS.has(key);
+    const isSingleShortcut = !e.ctrlKey && !e.metaKey && !e.altKey && (e.key === "F5" || e.key === "Escape");
+    if (!isCtrlShortcut && !isSingleShortcut) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const q = new URLSearchParams({
+      token: TOKEN,
+      key: e.key,
+      ctrl: String(Boolean(e.ctrlKey || e.metaKey)),
+      shift: String(Boolean(e.shiftKey)),
+    });
+    window.location.href = "glance-cmd://shortcut?" + q.toString();
+  }, true);
+})();"#;
 
 fn build_boost_injection_script(boosts: &Arc<RwLock<Vec<BoostScriptEntry>>>) -> String {
     let entries = boosts

@@ -67,20 +67,21 @@ export function App() {
   const effectiveActiveUrl =
     tabs.find((t) => t.id === activeTabId)?.url ?? activeUrl;
 
+  const dockNav = useDockNavigation();
+  const tabSwitcher = useTabSwitcher();
+  const downloads = useDownloads();
+  const generalSettings = useGeneralSettings();
+
   useBrowserShellLifecycle({
     viewportRef,
     activeUrl: effectiveActiveUrl,
     isOverlayOpen,
+    dockAutoHide: generalSettings.settings.dockAutoHide,
   });
   useDownloadsLifecycle();
   useSettingsLifecycle();
   useAiOverlayLifecycle();
   useHitlLifecycle();
-
-  const dockNav = useDockNavigation();
-  const tabSwitcher = useTabSwitcher();
-  const downloads = useDownloads();
-  const generalSettings = useGeneralSettings();
   const providerSettings = useProviderSettings();
   const privacySettings = usePrivacyBoostsSettings();
   const aiCommandBar = useAiCommandBar();
