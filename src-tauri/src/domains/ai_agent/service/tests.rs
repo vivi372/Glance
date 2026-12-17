@@ -1,0 +1,1535 @@
+use super::{
+    AiAgentService, AiPlanStepDto, MockAiEventEmitter, PlanExecutionOutcome, SendMessageInput,
+    ToolLoopExecutor,
+};
+use crate::AdblockConfigStore;
+use crate::clients::download::MockDownloadClient;
+use crate::clients::keyring::{InMemoryKeyringClient, KeyringClient, StorageBackend};
+use crate::clients::llm::MockLlmClient;
+use crate::clients::os::{MockOsClient, OsTheme};
+use crate::clients::webview::{MockWebviewController, RawDomContext, WebviewController};
+use crate::domains::ai_agent::repository::AiAgentRepository;
+use crate::domains::browser::repository::BrowserRepository;
+use crate::domains::browser::service::{BrowserService, MockBrowserEventEmitter};
+use crate::domains::context::service::{ContextReaderService, ContextService};
+use crate::domains::security::repository::SecurityRepository;
+use crate::domains::security::service::SecurityService;
+use crate::domains::settings::repository::SettingsRepository;
+use crate::domains::settings::service::SettingsService;
+use crate::shared::db::init_in_memory_pool;
+use crate::shared::error::{AppError, AppResult};
+use async_trait::async_trait;
+use std::collections::HashMap;
+use std::sync::Arc;
+use tokio::sync::watch;
+use tokio::time::{sleep, Duration};
+
+struct TestAiHarness {
+    service: AiAgentService,
+    repo: Arc<AiAgentRepository>,
+    browser_repo: BrowserRepository,
+    security: Arc<SecurityService>,
+    llm: Arc<MockLlmClient>,
+    emitter: Arc<MockAiEventEmitter>,
+    webview: Arc<MockWebviewController>,
+}
+
+async fn setup_ai_harness(delay_ms: u64) -> Option<TestAiHarness> {
+    let pool = init_in_memory_pool().await.ok()?;
+    let repo = Arc::new(AiAgentRepository::new(pool.clone()));
+    let browser_repo = BrowserRepository::new(pool.clone());
+    let webview = Arc::new(MockWebviewController::default());
+    let browser = Arc::new(BrowserService::new_with_deps(
+        BrowserRepository::new(pool.clone()),
+        Arc::clone(&webview) as Arc<dyn WebviewController>,
+        Arc::new(MockBrowserEventEmitter::default()),
+        Arc::new(MockDownloadClient::new(std::env::temp_dir().join("glance-test-dl"))),
+        Arc::new(ContextReaderService::new()),
+        AdblockConfigStore::new(true, Vec::new()),
+    ));
+    let context = Arc::new(ContextService::new(
+        Arc::clone(&webview) as Arc<dyn WebviewController>,
+    ));
+    let security = Arc::new(SecurityService::new(SecurityRepository::new(pool.clone())));
+    let keyring = Arc::new(InMemoryKeyringClient::new(StorageBackend::CredentialManager));
+    let _ = keyring
+        .save_secret("provider:openai_compat", "sk-openai-test", "t")
+        .await;
+    let _ = keyring
+        .save_secret("provider:gemini", "AIzaGeminiTestKey", "t")
+        .await;
+
+    let mut llm_raw = MockLlmClient::new(true, 10);
+    llm_raw.delay_per_chunk_ms = delay_ms;
+    let llm = Arc::new(llm_raw);
+    let settings = Arc::new(SettingsService::new(
+        SettingsRepository::new(pool),
+        Arc::clone(&keyring) as Arc<dyn KeyringClient>,
+        Arc::new(MockOsClient::new(OsTheme::Light, true)),
+        Arc::clone(&llm) as Arc<dyn crate::clients::llm::LlmClient>,
+    ));
+    let emitter = Arc::new(MockAiEventEmitter::default());
+
+    let service = AiAgentService::new_with_deps(
+        Arc::clone(&repo),
+        browser,
+        settings,
+        context,
+        Arc::clone(&security),
+        keyring,
+        Arc::clone(&llm) as Arc<dyn crate::clients::llm::LlmClient>,
+        Arc::clone(&webview) as Arc<dyn WebviewController>,
+        Arc::clone(&emitter) as Arc<dyn super::AiEventEmitter>,
+    );
+
+    Some(TestAiHarness {
+        service,
+        repo,
+        browser_repo,
+        security,
+        llm,
+        emitter,
+        webview,
+    })
+}
+
+#[tokio::test]
+async fn 단일세션_자동보호_일회허용_스트리밍_및_비전라우팅_복귀를_검증한다() {
+    let Some(h) = setup_ai_harness(0).await else {
+        panic!("하네스 생성 실패");
+    };
+
+    let Ok((session, configured, autonomous)) = h.service.get_active_session().await else {
+        panic!("세션 조회 실패");
+    };
+    assert!(configured);
+    assert!(!autonomous);
+    assert_eq!(h.service.set_autonomous_mode(true).await, Ok(true));
+
+    let Ok(pay_tab) = h
+        .browser_repo
+        .create_tab("https://pay.example.com/checkout", "결제", true)
+        .await
+    else {
+        panic!("탭 생성 실패");
+    };
+
+    // 1) 민감 페이지 Auto-Pause -> Protected 상태, LLM 호출 0회
+    assert!(h
+        .service
+        .send_message(SendMessageInput {
+            session_id: session.id.clone(),
+            tab_id: pay_tab.id.clone(),
+            text: "이 페이지 요약해 줘".to_string(),
+            skip_interview: Some(true),
+            ..Default::default()
+        })
+        .await
+        .is_ok());
+    sleep(Duration::from_millis(80)).await;
+    assert!(h
+        .emitter
+        .statuses
+        .lock()
+        .map(|v| v.iter().any(|s| s.overlay_state == "Protected"))
+        .unwrap_or(false));
+    assert_eq!(h.llm.recorded_inputs.lock().map(|v| v.len()).unwrap_or(99), 0);
+
+    // 2) [1회 허용] + 시각 키워드 -> 일회성 Gemini 비전 전환, 다음 턴 기본 복귀
+    assert_eq!(h.service.grant_sensitive_override(&pay_tab.id).await, Ok(true));
+    if let Ok(mut dom_map) = h.webview.mock_dom_by_tab.lock() {
+        dom_map.insert(
+            pay_tab.id.clone(),
+            RawDomContext {
+                url: "https://pay.example.com/checkout".to_string(),
+                title: "결제".to_string(),
+                body_text: "충분한 본문 내용입니다. ".repeat(15),
+                ..Default::default()
+            },
+        );
+    }
+    assert!(h
+        .service
+        .send_message(SendMessageInput {
+            session_id: session.id.clone(),
+            tab_id: pay_tab.id.clone(),
+            text: "이 화면 스크린샷 설명해 줘".to_string(),
+            skip_interview: Some(true),
+            ..Default::default()
+        })
+        .await
+        .is_ok());
+    sleep(Duration::from_millis(120)).await;
+    assert!(h
+        .emitter
+        .statuses
+        .lock()
+        .map(|v| v.iter().any(|s| s.switched_model.is_some()))
+        .unwrap_or(false));
+
+    // 3) 일반 탭에서 일반 질문 시 기본 모델로 복귀
+    let Ok(normal_tab) = h
+        .browser_repo
+        .create_tab("https://docs.example.com", "문서", true)
+        .await
+    else {
+        panic!("일반 탭 생성 실패");
+    };
+    if let Ok(mut dom_map) = h.webview.mock_dom_by_tab.lock() {
+        dom_map.insert(
+            normal_tab.id.clone(),
+            RawDomContext {
+                url: "https://docs.example.com".to_string(),
+                title: "문서".to_string(),
+                body_text: "일반 텍스트 본문입니다. ".repeat(20),
+                ..Default::default()
+            },
+        );
+    }
+    assert!(h
+        .service
+        .send_message(SendMessageInput {
+            session_id: session.id.clone(),
+            tab_id: normal_tab.id.clone(),
+            text: "핵심 내용 알려줘".to_string(),
+            skip_interview: Some(true),
+            ..Default::default()
+        })
+        .await
+        .is_ok());
+    sleep(Duration::from_millis(120)).await;
+    let last_provider = h
+        .llm
+        .recorded_inputs
+        .lock()
+        .ok()
+        .and_then(|v| v.last().map(|i| i.provider_type));
+    assert_eq!(last_provider, Some(crate::clients::llm::ProviderType::OpenaiCompat));
+}
+
+#[tokio::test]
+async fn 인터뷰_플랜모드_중단상태보존_및_압축재시도를_검증한다() {
+    let Some(h) = setup_ai_harness(0).await else {
+        panic!("하네스 생성 실패");
+    };
+    let Ok((session, _, _)) = h.service.get_active_session().await else {
+        panic!("세션 조회 실패");
+    };
+    let Ok(tab) = h
+        .browser_repo
+        .create_tab("https://work.example.com", "작업", true)
+        .await
+    else {
+        panic!("탭 생성 실패");
+    };
+
+    // 1) 선택적 인터뷰 + @plan 플랜 모드(수정 -> 부분 단계 실행)
+    let Ok((task_id, _)) = h
+        .service
+        .send_message(SendMessageInput {
+            session_id: session.id.clone(),
+            tab_id: tab.id.clone(),
+            text: "@plan 정리해줘".to_string(),
+            skip_interview: Some(false),
+            plan_mode: Some(true),
+            ..Default::default()
+        })
+        .await
+    else {
+        panic!("메시지 전송 실패");
+    };
+
+    sleep(Duration::from_millis(50)).await;
+    let mut answers = HashMap::new();
+    answers.insert("scope".to_string(), "summary".to_string());
+    assert_eq!(h.service.submit_interview(&task_id, answers).await, Ok(true));
+
+    sleep(Duration::from_millis(50)).await;
+    assert_eq!(
+        h.service
+            .resolve_plan(&task_id, "revise", None, Some("표로 요약".to_string()))
+            .await,
+        Ok(true)
+    );
+    sleep(Duration::from_millis(50)).await;
+    assert_eq!(
+        h.service
+            .resolve_plan(&task_id, "execute", Some(vec!["step-1".to_string()]), None)
+            .await,
+        Ok(true)
+    );
+    sleep(Duration::from_millis(120)).await;
+
+    assert!(h
+        .emitter
+        .plan_steps
+        .lock()
+        .map(|v| v.iter().any(|s| s.step_id == "step-2" && s.status == "skipped"))
+        .unwrap_or(false));
+
+    // 2) 컨텍스트 초과 시 1회 압축 재시도 성공
+    h.llm.push_next_error(AppError::ai_inline_context_exceeded());
+    assert!(h
+        .service
+        .send_message(SendMessageInput {
+            session_id: session.id.clone(),
+            tab_id: tab.id.clone(),
+            text: "다시 요약해 줘".to_string(),
+            skip_interview: Some(true),
+            plan_mode: Some(false),
+            ..Default::default()
+        })
+        .await
+        .is_ok());
+    sleep(Duration::from_millis(120)).await;
+    assert!(h
+        .emitter
+        .finished
+        .lock()
+        .map(|v| v.last().is_some_and(|f| f.outcome == "completed"))
+        .unwrap_or(false));
+
+    // 3) 401 인증 오류 시 open_settings 인라인 에러 반환
+    h.llm.push_next_error(AppError::ai_inline_unauthorized());
+    assert!(h
+        .service
+        .send_message(SendMessageInput {
+            session_id: session.id.clone(),
+            tab_id: tab.id.clone(),
+            text: "인증 테스트".to_string(),
+            skip_interview: Some(true),
+            plan_mode: Some(false),
+            ..Default::default()
+        })
+        .await
+        .is_ok());
+    sleep(Duration::from_millis(100)).await;
+    assert!(h
+        .emitter
+        .finished
+        .lock()
+        .map(|v| v.last().is_some_and(|f| {
+            f.inline_error
+                .as_ref()
+                .is_some_and(|e| e.code == "AI_INLINE_UNAUTHORIZED" && e.action_type.as_deref() == Some("open_settings"))
+        }))
+        .unwrap_or(false));
+}
+
+#[tokio::test]
+async fn 단일_취소토큰_중단시_부분응답이_db에_보존된다() {
+    let Some(h) = setup_ai_harness(40).await else {
+        panic!("하네스 생성 실패");
+    };
+    h.llm.set_stream_chunks(vec![
+        "첫번째 ".to_string(),
+        "두번째 ".to_string(),
+        "세번째 ".to_string(),
+        "네번째".to_string(),
+    ]);
+
+    let Ok((session, _, _)) = h.service.get_active_session().await else {
+        panic!("세션 조회 실패");
+    };
+    let Ok(tab) = h
+        .browser_repo
+        .create_tab("https://abort.example.com", "중단", true)
+        .await
+    else {
+        panic!("탭 생성 실패");
+    };
+
+    let Ok((task_id, _)) = h
+        .service
+        .send_message(SendMessageInput {
+            session_id: session.id.clone(),
+            tab_id: tab.id.clone(),
+            text: "길게 설명해 줘".to_string(),
+            skip_interview: Some(true),
+            plan_mode: Some(false),
+            ..Default::default()
+        })
+        .await
+    else {
+        panic!("메시지 전송 실패");
+    };
+
+    sleep(Duration::from_millis(65)).await;
+    assert_eq!(h.service.abort_task(&task_id).await, Ok(true));
+    sleep(Duration::from_millis(60)).await;
+
+    let msgs = h.repo.list_messages(&session.id).await.unwrap_or_default();
+    assert!(msgs.iter().any(|m| m.role == "assistant" && m.is_aborted));
+    assert!(h
+        .emitter
+        .finished
+        .lock()
+        .map(|v| v.last().is_some_and(|f| f.outcome == "aborted"))
+        .unwrap_or(false));
+}
+
+#[tokio::test]
+async fn 본문_200자미만_비전전환_및_단일세션_이력전달을_검증한다() {
+    let Some(h) = setup_ai_harness(0).await else {
+        panic!("하네스 생성 실패");
+    };
+    let Ok((session, _, _)) = h.service.get_active_session().await else {
+        panic!("세션 조회 실패");
+    };
+    let Ok(tab) = h
+        .browser_repo
+        .create_tab("https://chart.example.com", "차트", true)
+        .await
+    else {
+        panic!("탭 생성 실패");
+    };
+    if let Ok(mut dom_map) = h.webview.mock_dom_by_tab.lock() {
+        dom_map.insert(
+            tab.id.clone(),
+            RawDomContext {
+                url: "https://chart.example.com".to_string(),
+                title: "차트".to_string(),
+                body_text: "짧은 본문".to_string(),
+                is_visual_limit: true,
+                ..Default::default()
+            },
+        );
+    }
+
+    // 1턴: dom_limit 기반 비전 전환
+    assert!(h
+        .service
+        .send_message(SendMessageInput {
+            session_id: session.id.clone(),
+            tab_id: tab.id.clone(),
+            text: "설명해 줘".to_string(),
+            skip_interview: Some(true),
+            ..Default::default()
+        })
+        .await
+        .is_ok());
+    sleep(Duration::from_millis(120)).await;
+    assert!(h
+        .emitter
+        .statuses
+        .lock()
+        .map(|v| v.iter().any(|s| {
+            s.overlay_state == "StreamingOverlay"
+                && s.switched_model
+                    .as_ref()
+                    .is_some_and(|m| m.reason == "dom_limit")
+        }))
+        .unwrap_or(false));
+
+    // 2턴: 동일 세션의 이전 대화 이력이 LLM messages에 포함됨
+    assert!(h
+        .service
+        .send_message(SendMessageInput {
+            session_id: session.id.clone(),
+            tab_id: tab.id.clone(),
+            text: "이어서 질문".to_string(),
+            skip_interview: Some(true),
+            ..Default::default()
+        })
+        .await
+        .is_ok());
+    sleep(Duration::from_millis(120)).await;
+    let last_msg_count = h
+        .llm
+        .recorded_inputs
+        .lock()
+        .ok()
+        .and_then(|v| v.last().map(|i| i.messages.len()))
+        .unwrap_or(0);
+    assert!(last_msg_count >= 3);
+}
+
+#[tokio::test]
+async fn 속도제한_타임아웃_및_컨텍스트_2차초과_중단을_검증한다() {
+    let Some(h) = setup_ai_harness(0).await else {
+        panic!("하네스 생성 실패");
+    };
+    let Ok((session, _, _)) = h.service.get_active_session().await else {
+        panic!("세션 조회 실패");
+    };
+    let Ok(tab) = h
+        .browser_repo
+        .create_tab("https://docs.example.com", "문서", true)
+        .await
+    else {
+        panic!("탭 생성 실패");
+    };
+
+    // 1) 429 Rate Limited -> retry
+    h.llm.push_next_error(AppError::ai_inline_rate_limited());
+    assert!(h
+        .service
+        .send_message(SendMessageInput {
+            session_id: session.id.clone(),
+            tab_id: tab.id.clone(),
+            text: "429 테스트".to_string(),
+            skip_interview: Some(true),
+            ..Default::default()
+        })
+        .await
+        .is_ok());
+    sleep(Duration::from_millis(100)).await;
+    assert!(h
+        .emitter
+        .finished
+        .lock()
+        .map(|v| v.last().is_some_and(|f| f.inline_error.as_ref().is_some_and(|e| {
+            e.code == "AI_INLINE_RATE_LIMITED" && e.action_type.as_deref() == Some("retry")
+        })))
+        .unwrap_or(false));
+
+    // 2) 30초 Timeout -> retry
+    h.llm.push_next_error(AppError::ai_inline_timeout());
+    assert!(h
+        .service
+        .send_message(SendMessageInput {
+            session_id: session.id.clone(),
+            tab_id: tab.id.clone(),
+            text: "타임아웃 테스트".to_string(),
+            skip_interview: Some(true),
+            ..Default::default()
+        })
+        .await
+        .is_ok());
+    sleep(Duration::from_millis(100)).await;
+    assert!(h
+        .emitter
+        .finished
+        .lock()
+        .map(|v| v.last().is_some_and(|f| f.inline_error.as_ref().is_some_and(|e| {
+            e.code == "AI_INLINE_TIMEOUT" && e.action_type.as_deref() == Some("retry")
+        })))
+        .unwrap_or(false));
+
+    // 3) 컨텍스트 초과 2회 연속 -> ErrorOrAborted + AI_INLINE_CONTEXT_EXCEEDED
+    h.llm.push_next_error(AppError::ai_inline_context_exceeded());
+    h.llm.push_next_error(AppError::ai_inline_context_exceeded());
+    assert!(h
+        .service
+        .send_message(SendMessageInput {
+            session_id: session.id.clone(),
+            tab_id: tab.id.clone(),
+            text: "2차 초과 테스트".to_string(),
+            skip_interview: Some(true),
+            ..Default::default()
+        })
+        .await
+        .is_ok());
+    sleep(Duration::from_millis(120)).await;
+    assert!(h
+        .emitter
+        .statuses
+        .lock()
+        .map(|v| v.last().is_some_and(|s| s.overlay_state == "ErrorOrAborted"))
+        .unwrap_or(false));
+    assert!(h
+        .emitter
+        .finished
+        .lock()
+        .map(|v| v.last().is_some_and(|f| f.inline_error.as_ref().is_some_and(|e| {
+            e.code == "AI_INLINE_CONTEXT_EXCEEDED"
+        })))
+        .unwrap_or(false));
+}
+
+#[tokio::test]
+async fn 일회허용_타탭_비재사용_및_멘션탭_차단도메인_거부를_검증한다() {
+    let Some(h) = setup_ai_harness(0).await else {
+        panic!("하네스 생성 실패");
+    };
+    let Ok((session, _, _)) = h.service.get_active_session().await else {
+        panic!("세션 조회 실패");
+    };
+    let Ok(tab_a) = h
+        .browser_repo
+        .create_tab("https://pay.example.com/a", "결제A", true)
+        .await
+    else {
+        panic!("탭A 생성 실패");
+    };
+    let Ok(tab_b) = h
+        .browser_repo
+        .create_tab("https://pay.example.com/b", "결제B", false)
+        .await
+    else {
+        panic!("탭B 생성 실패");
+    };
+
+    assert_eq!(h.service.grant_sensitive_override(&tab_a.id).await, Ok(true));
+    // tab_a 토큰은 tab_b에서 재사용 불가
+    assert!(h
+        .service
+        .send_message(SendMessageInput {
+            session_id: session.id.clone(),
+            tab_id: tab_b.id.clone(),
+            text: "결제B 요약".to_string(),
+            skip_interview: Some(true),
+            ..Default::default()
+        })
+        .await
+        .is_ok());
+    sleep(Duration::from_millis(80)).await;
+    assert!(h
+        .emitter
+        .statuses
+        .lock()
+        .map(|v| v.iter().any(|s| s.tab_id == tab_b.id && s.overlay_state == "Protected"))
+        .unwrap_or(false));
+
+    // 멘션 탭이 차단 도메인에 속하면 SECURITY_TOAST_BLOCKED_DOMAIN으로 거부
+    assert!(h
+        .security
+        .upsert_blocked_domain("secret.example.com", true)
+        .await
+        .is_ok());
+    let Ok(normal_tab) = h
+        .browser_repo
+        .create_tab("https://normal.example.com", "일반", true)
+        .await
+    else {
+        panic!("일반 탭 생성 실패");
+    };
+    let Ok(blocked_tab) = h
+        .browser_repo
+        .create_tab("https://secret.example.com/page", "차단", false)
+        .await
+    else {
+        panic!("차단 탭 생성 실패");
+    };
+    assert!(h
+        .service
+        .send_message(SendMessageInput {
+            session_id: session.id.clone(),
+            tab_id: normal_tab.id.clone(),
+            text: "@탭 비교해 줘".to_string(),
+            mentioned_tab_ids: Some(vec![blocked_tab.id.clone()]),
+            skip_interview: Some(true),
+            ..Default::default()
+        })
+        .await
+        .is_ok());
+    sleep(Duration::from_millis(80)).await;
+    assert!(h
+        .emitter
+        .finished
+        .lock()
+        .map(|v| v.last().is_some_and(|f| f.inline_error.as_ref().is_some_and(|e| {
+            e.code == "SECURITY_TOAST_BLOCKED_DOMAIN"
+        })))
+        .unwrap_or(false));
+}
+
+struct AbortAtStep2Executor;
+
+#[async_trait]
+impl ToolLoopExecutor for AbortAtStep2Executor {
+    async fn execute_plan_steps(
+        &self,
+        _task_id: &str,
+        _steps: &[AiPlanStepDto],
+        _cancel_rx: watch::Receiver<bool>,
+        _emitter: Arc<dyn super::AiEventEmitter>,
+    ) -> AppResult<PlanExecutionOutcome> {
+        Ok(PlanExecutionOutcome {
+            completed: false,
+            stopped_step_id: Some("step-2".to_string()),
+            blocker_prompt: None,
+        })
+    }
+}
+
+#[tokio::test]
+async fn 플랜_취소_및_중단시_stopped_step_id_보존을_검증한다() {
+    let Some(h) = setup_ai_harness(0).await else {
+        panic!("하네스 생성 실패");
+    };
+    let Ok((session, _, _)) = h.service.get_active_session().await else {
+        panic!("세션 조회 실패");
+    };
+    let Ok(tab) = h
+        .browser_repo
+        .create_tab("https://work.example.com", "작업", true)
+        .await
+    else {
+        panic!("탭 생성 실패");
+    };
+
+    // 1) 플랜 cancel 분기
+    let Ok((cancel_tid, _)) = h
+        .service
+        .send_message(SendMessageInput {
+            session_id: session.id.clone(),
+            tab_id: tab.id.clone(),
+            text: "@plan 취소 테스트".to_string(),
+            skip_interview: Some(true),
+            plan_mode: Some(true),
+            ..Default::default()
+        })
+        .await
+    else {
+        panic!("전송 실패");
+    };
+    sleep(Duration::from_millis(50)).await;
+    assert_eq!(
+        h.service.resolve_plan(&cancel_tid, "cancel", None, None).await,
+        Ok(true)
+    );
+    sleep(Duration::from_millis(60)).await;
+    assert!(h
+        .emitter
+        .finished
+        .lock()
+        .map(|v| v.last().is_some_and(|f| f.outcome == "aborted" && f.stopped_step_id.is_none()))
+        .unwrap_or(false));
+
+    // 2) 플랜 실행 중 중단 시 stoppedStepId 보존
+    let service_with_abort = AiAgentService {
+        tool_executor: Arc::new(AbortAtStep2Executor),
+        ..h.service
+    };
+    let Ok((abort_tid, _)) = service_with_abort
+        .send_message(SendMessageInput {
+            session_id: session.id.clone(),
+            tab_id: tab.id.clone(),
+            text: "@plan 중단 지점 테스트".to_string(),
+            skip_interview: Some(true),
+            plan_mode: Some(true),
+            ..Default::default()
+        })
+        .await
+    else {
+        panic!("전송 실패");
+    };
+    sleep(Duration::from_millis(50)).await;
+    assert_eq!(
+        service_with_abort
+            .resolve_plan(&abort_tid, "execute", None, None)
+            .await,
+        Ok(true)
+    );
+    sleep(Duration::from_millis(80)).await;
+    assert!(h
+        .emitter
+        .finished
+        .lock()
+        .map(|v| v.last().is_some_and(|f| {
+            f.outcome == "aborted" && f.stopped_step_id.as_deref() == Some("step-2")
+        }))
+        .unwrap_or(false));
+}
+
+#[tokio::test]
+async fn 금지_도구_범위외_탭전환_차단_및_hitl_강제승인과_외부개입_정리를_검증한다() {
+    let Some(h) = setup_ai_harness(0).await else {
+        panic!("하네스 생성 실패");
+    };
+    let Ok((session, _, _)) = h.service.get_active_session().await else {
+        panic!("세션 조회 실패");
+    };
+    let Ok(tab) = h
+        .browser_repo
+        .create_tab("https://shop.example.com", "쇼핑", true)
+        .await
+    else {
+        panic!("탭 생성 실패");
+    };
+    let Ok(other_tab) = h
+        .browser_repo
+        .create_tab("https://other.example.com", "다른탭", false)
+        .await
+    else {
+        panic!("다른 탭 생성 실패");
+    };
+
+    // 1) 금지 도구(eval) -> SECURITY_TOAST_FORBIDDEN_TOOL
+    h.llm.set_stream_chunks(vec![
+        r#"{"tool":"eval","args":{"code":"alert(1)"}}"#.to_string(),
+    ]);
+    assert!(h
+        .service
+        .send_message(SendMessageInput {
+            session_id: session.id.clone(),
+            tab_id: tab.id.clone(),
+            text: "스크립트 실행".to_string(),
+            skip_interview: Some(true),
+            ..Default::default()
+        })
+        .await
+        .is_ok());
+    sleep(Duration::from_millis(200)).await;
+    assert!(h
+        .emitter
+        .finished
+        .lock()
+        .map(|v| v.last().is_some_and(|f| {
+            f.inline_error
+                .as_ref()
+                .is_some_and(|e| e.code == "SECURITY_TOAST_FORBIDDEN_TOOL")
+        }))
+        .unwrap_or(false));
+
+    // 2) @탭 범위 외 switch_tab -> SECURITY_TOAST_FORBIDDEN_TOOL
+    h.llm.set_stream_chunks(vec![format!(
+        r#"{{"tool":"switch_tab","args":{{"tabId":"{}"}}}}"#,
+        other_tab.id
+    )]);
+    assert!(h
+        .service
+        .send_message(SendMessageInput {
+            session_id: session.id.clone(),
+            tab_id: tab.id.clone(),
+            text: "다른 탭으로 이동".to_string(),
+            skip_interview: Some(true),
+            ..Default::default()
+        })
+        .await
+        .is_ok());
+    sleep(Duration::from_millis(200)).await;
+    assert!(h
+        .emitter
+        .finished
+        .lock()
+        .map(|v| v.last().is_some_and(|f| {
+            f.inline_error
+                .as_ref()
+                .is_some_and(|e| e.code == "SECURITY_TOAST_FORBIDDEN_TOOL")
+        }))
+        .unwrap_or(false));
+
+    // 3) 4단계 금전/불가역(결제하기) -> 자율 실행 모드에서도 강제 HITL + 외부 개입 시 일괄 정리
+    assert_eq!(h.service.set_autonomous_mode(true).await, Ok(true));
+    h.llm.set_stream_chunks(vec![
+        r#"{"tool":"click_element","args":{"aiId":"ai-1","label":"결제하기","x":120,"y":240}}"#
+            .to_string(),
+    ]);
+    let Ok((hitl_tid, _)) = h
+        .service
+        .send_message(SendMessageInput {
+            session_id: session.id.clone(),
+            tab_id: tab.id.clone(),
+            text: "결제 진행해 줘".to_string(),
+            skip_interview: Some(true),
+            ..Default::default()
+        })
+        .await
+    else {
+        panic!("전송 실패");
+    };
+    sleep(Duration::from_millis(80)).await;
+    assert!(h
+        .emitter
+        .hitl_approvals
+        .lock()
+        .map(|v| v.last().is_some_and(|a| a.forced_by_security))
+        .unwrap_or(false));
+
+    // 승인 카드 바깥 웹뷰 직접 입력 -> hitl:aborted_by_user + 오버레이 정리
+    h.service
+        .notify_hitl_aborted_by_user(&tab.id, &hitl_tid, "webview_input")
+        .await;
+    sleep(Duration::from_millis(60)).await;
+    assert!(h
+        .emitter
+        .hitl_aborts
+        .lock()
+        .map(|v| v.last().is_some_and(|a| a.trigger == "webview_input"))
+        .unwrap_or(false));
+    assert!(h
+        .webview
+        .cleared_overlay_tabs
+        .lock()
+        .map(|v| v.contains(&tab.id))
+        .unwrap_or(false));
+}
+
+#[tokio::test]
+async fn dom_2회_재탐색_비전_1회_폴백_실패시_tool_failed를_반환한다() {
+    let Some(h) = setup_ai_harness(0).await else {
+        panic!("하네스 생성 실패");
+    };
+    let Ok((session, _, _)) = h.service.get_active_session().await else {
+        panic!("세션 조회 실패");
+    };
+    let Ok(tab) = h
+        .browser_repo
+        .create_tab("https://app.example.com", "앱", true)
+        .await
+    else {
+        panic!("탭 생성 실패");
+    };
+    assert_eq!(h.service.set_autonomous_mode(true).await, Ok(true));
+
+    // 초기 시도 + DOM 재탐색 2회 + 비전 좌표 폴백 1회 = 총 4회 실패 -> AI_INLINE_TOOL_FAILED
+    if let Ok(mut queue) = h.webview.mock_action_results.lock() {
+        for _ in 0..4 {
+            queue.push(crate::clients::webview::DomActionResult {
+                ok: false,
+                error: Some("요소 미발견".to_string()),
+                ..Default::default()
+            });
+        }
+    }
+    h.llm.set_stream_chunks(vec![
+        r#"{"tool":"click_element","args":{"aiId":"ai-99","label":"다음"}}"#.to_string(),
+    ]);
+
+    let Ok((fb_tid, _)) = h
+        .service
+        .send_message(SendMessageInput {
+            session_id: session.id.clone(),
+            tab_id: tab.id.clone(),
+            text: "다음 버튼 클릭해 줘".to_string(),
+            skip_interview: Some(true),
+            ..Default::default()
+        })
+        .await
+    else {
+        panic!("전송 실패");
+    };
+    sleep(Duration::from_millis(80)).await;
+    let aid = h
+        .emitter
+        .hitl_approvals
+        .lock()
+        .ok()
+        .and_then(|v| v.last().map(|a| a.action_id.clone()))
+        .unwrap_or_default();
+    assert!(!aid.is_empty());
+    assert_eq!(
+        h.service
+            .resolve_hitl_action(&fb_tid, &aid, "approve", None, None)
+            .await,
+        Ok(true)
+    );
+    sleep(Duration::from_millis(100)).await;
+
+    assert_eq!(
+        h.webview.recorded_actions.lock().map(|v| v.len()).unwrap_or(0),
+        4
+    );
+    assert!(h
+        .emitter
+        .finished
+        .lock()
+        .map(|v| v.last().is_some_and(|f| {
+            f.inline_error
+                .as_ref()
+                .is_some_and(|e| e.code == "AI_INLINE_TOOL_FAILED")
+        }))
+        .unwrap_or(false));
+}
+
+#[tokio::test]
+async fn 일반_10스텝상한_외부도메인_강제승인_및_비민감_type_text_검증을_확인한다() {
+    let Some(h) = setup_ai_harness(0).await else {
+        panic!("하네스 생성 실패");
+    };
+    let Ok((session, _, _)) = h.service.get_active_session().await else {
+        panic!("세션 조회 실패");
+    };
+    let Ok(tab) = h
+        .browser_repo
+        .create_tab("https://docs.example.com", "문서", true)
+        .await
+    else {
+        panic!("탭 생성 실패");
+    };
+
+    // 1) 비민감 type_text HITL 수정 입력 + actionId 불일치 거부 + DOM Diff 첨부
+    if let Ok(mut dom_map) = h.webview.mock_dom_by_tab.lock() {
+        dom_map.insert(
+            tab.id.clone(),
+            crate::clients::webview::RawDomContext {
+                url: "https://docs.example.com".to_string(),
+                title: "문서".to_string(),
+                body_text: "검색 페이지".to_string(),
+                elements: vec![crate::clients::webview::RawDomElement {
+                    ai_id: "ai-search".to_string(),
+                    tag: "input".to_string(),
+                    role: Some("searchbox".to_string()),
+                    input_type: Some("text".to_string()),
+                    label: Some("검색어".to_string()),
+                }],
+                ..Default::default()
+            },
+        );
+    }
+    h.llm.push_next_response(vec![
+        r#"{"tool":"type_text","args":{"aiId":"ai-search","text":"초기값"}}"#.to_string(),
+    ]);
+    h.llm.push_next_response(vec!["입력 완료했습니다.".to_string()]);
+
+    let Ok((tid1, _)) = h
+        .service
+        .send_message(SendMessageInput {
+            session_id: session.id.clone(),
+            tab_id: tab.id.clone(),
+            text: "검색해 줘".to_string(),
+            skip_interview: Some(true),
+            ..Default::default()
+        })
+        .await
+    else {
+        panic!("전송 실패");
+    };
+    sleep(Duration::from_millis(80)).await;
+    let aid1 = h
+        .emitter
+        .hitl_approvals
+        .lock()
+        .ok()
+        .and_then(|v| v.last().map(|a| a.action_id.clone()))
+        .unwrap_or_default();
+    // 잘못된 actionId 거부
+    assert_eq!(
+        h.service
+            .resolve_hitl_action(&tid1, "wrong-id", "approve", None, None)
+            .await,
+        Ok(false)
+    );
+    // 수정된 텍스트로 승인
+    assert_eq!(
+        h.service
+            .resolve_hitl_action(&tid1, &aid1, "approve", Some("수정검색어".to_string()), None)
+            .await,
+        Ok(true)
+    );
+    sleep(Duration::from_millis(500)).await;
+
+    let last_inputs = h.llm.recorded_inputs.lock().ok().and_then(|v| v.last().cloned());
+    assert!(last_inputs.is_some_and(|i| i
+        .messages
+        .iter()
+        .any(|m| m.content.contains("입력 글자 수: 5"))));
+
+    // 2) 무단 외부 도메인 이동 -> 자율 실행에서도 강제 HITL -> 거절 사유 반환
+    assert_eq!(h.service.set_autonomous_mode(true).await, Ok(true));
+    h.llm.push_next_response(vec![
+        r#"{"tool":"navigate","args":{"url":"https://evil.example.org/phish"}}"#.to_string(),
+    ]);
+    h.llm.push_next_response(vec!["거절되어 중단했습니다.".to_string()]);
+    let Ok((tid2, _)) = h
+        .service
+        .send_message(SendMessageInput {
+            session_id: session.id.clone(),
+            tab_id: tab.id.clone(),
+            text: "외부로 이동".to_string(),
+            skip_interview: Some(true),
+            ..Default::default()
+        })
+        .await
+    else {
+        panic!("전송 실패");
+    };
+    sleep(Duration::from_millis(80)).await;
+    let aid2 = h
+        .emitter
+        .hitl_approvals
+        .lock()
+        .ok()
+        .and_then(|v| v.last().filter(|a| a.forced_by_security).map(|a| a.action_id.clone()))
+        .unwrap_or_default();
+    assert!(!aid2.is_empty());
+    assert_eq!(
+        h.service
+            .resolve_hitl_action(
+                &tid2,
+                &aid2,
+                "reject",
+                None,
+                Some("신뢰할 수 없는 도메인".to_string())
+            )
+            .await,
+        Ok(true)
+    );
+    sleep(Duration::from_millis(80)).await;
+    assert!(h
+        .llm
+        .recorded_inputs
+        .lock()
+        .ok()
+        .and_then(|v| v.last().cloned())
+        .is_some_and(|i| i
+            .messages
+            .iter()
+            .any(|m| m.content.contains("신뢰할 수 없는 도메인"))));
+
+    // 3) 일반 10스텝 상한 도달 -> AI_INLINE_MAX_STEPS_REACHED
+    for _ in 0..11 {
+        h.llm.push_next_response(vec![
+            r#"{"tool":"scroll","args":{"deltaY":200}}"#.to_string(),
+        ]);
+    }
+    assert!(h
+        .service
+        .send_message(SendMessageInput {
+            session_id: session.id.clone(),
+            tab_id: tab.id.clone(),
+            text: "계속 스크롤".to_string(),
+            skip_interview: Some(true),
+            ..Default::default()
+        })
+        .await
+        .is_ok());
+    sleep(Duration::from_millis(700)).await;
+    assert!(h
+        .emitter
+        .finished
+        .lock()
+        .map(|v| v.last().is_some_and(|f| {
+            f.inline_error
+                .as_ref()
+                .is_some_and(|e| e.code == "AI_INLINE_MAX_STEPS_REACHED")
+        }))
+        .unwrap_or(false));
+}
+
+#[tokio::test]
+async fn wait_for_중단_플랜_돌발상황_인터뷰복구_및_탭전환_보안을_검증한다() {
+    let Some(h) = setup_ai_harness(0).await else {
+        panic!("하네스 생성 실패");
+    };
+    let Ok((session, _, _)) = h.service.get_active_session().await else {
+        panic!("세션 조회 실패");
+    };
+    let Ok(tab) = h
+        .browser_repo
+        .create_tab("https://shop.example.com", "쇼핑", true)
+        .await
+    else {
+        panic!("탭 생성 실패");
+    };
+    let Ok(pay_tab) = h
+        .browser_repo
+        .create_tab("https://pay.example.com/checkout", "결제", false)
+        .await
+    else {
+        panic!("결제 탭 생성 실패");
+    };
+
+    // 1) wait_for 대기 중 ai_abort_task 즉시 중단
+    if let Ok(mut d) = h.webview.mock_action_delay_ms.lock() {
+        *d = 400;
+    }
+    h.llm.push_next_response(vec![
+        r#"{"tool":"wait_for","args":{"text":"완료","timeoutMs":5000}}"#.to_string(),
+    ]);
+    let Ok((wait_tid, _)) = h
+        .service
+        .send_message(SendMessageInput {
+            session_id: session.id.clone(),
+            tab_id: tab.id.clone(),
+            text: "로딩 대기".to_string(),
+            skip_interview: Some(true),
+            ..Default::default()
+        })
+        .await
+    else {
+        panic!("전송 실패");
+    };
+    sleep(Duration::from_millis(60)).await;
+    assert_eq!(h.service.abort_task(&wait_tid).await, Ok(true));
+    sleep(Duration::from_millis(60)).await;
+    assert!(h
+        .emitter
+        .finished
+        .lock()
+        .map(|v| v.last().is_some_and(|f| f.outcome == "aborted"))
+        .unwrap_or(false));
+    if let Ok(mut d) = h.webview.mock_action_delay_ms.lock() {
+        *d = 0;
+    }
+
+    // 2) switch_tab으로 민감 탭 이동 시 Protected 상태 유지 (ErrorOrAborted 덮어쓰기 금지)
+    h.llm.push_next_response(vec![format!(
+        r#"{{"tool":"switch_tab","args":{{"tabId":"{}"}}}}"#,
+        pay_tab.id
+    )]);
+    assert!(h
+        .service
+        .send_message(SendMessageInput {
+            session_id: session.id.clone(),
+            tab_id: tab.id.clone(),
+            text: "@결제 탭으로 이동".to_string(),
+            mentioned_tab_ids: Some(vec![pay_tab.id.clone()]),
+            skip_interview: Some(true),
+            ..Default::default()
+        })
+        .await
+        .is_ok());
+    sleep(Duration::from_millis(80)).await;
+    assert!(h
+        .emitter
+        .statuses
+        .lock()
+        .map(|v| v.last().is_some_and(|s| s.overlay_state == "Protected"))
+        .unwrap_or(false));
+
+    // 3) @plan 실행 중 돌발 차단 화면(품절) -> unexpected_blocker 인터뷰 복구 후 완료
+    assert_eq!(h.service.set_autonomous_mode(true).await, Ok(true));
+    if let Ok(mut ov) = h.webview.mock_dom_diff_override.lock() {
+        *ov = Some(crate::clients::webview::DomDiffSummary {
+            url_changed: false,
+            new_alerts: vec!["품절된 상품입니다.".to_string()],
+            focus_changed: false,
+            summary: "알림 출현(품절)".to_string(),
+        });
+    }
+    h.llm.push_next_response(vec![
+        r#"{"tool":"click_element","args":{"aiId":"ai-buy","label":"담기"}}"#.to_string(),
+    ]);
+    h.llm.push_next_response(vec!["대안 상품으로 안내해 드렸습니다.".to_string()]);
+    let Ok((plan_tid, _)) = h
+        .service
+        .send_message(SendMessageInput {
+            session_id: session.id.clone(),
+            tab_id: tab.id.clone(),
+            text: "@plan 상품 담아줘".to_string(),
+            skip_interview: Some(true),
+            plan_mode: Some(true),
+            ..Default::default()
+        })
+        .await
+    else {
+        panic!("전송 실패");
+    };
+    sleep(Duration::from_millis(50)).await;
+    assert_eq!(
+        h.service.resolve_plan(&plan_tid, "execute", None, None).await,
+        Ok(true)
+    );
+    sleep(Duration::from_millis(500)).await;
+    assert!(h
+        .emitter
+        .interviews
+        .lock()
+        .map(|v| v
+            .last()
+            .is_some_and(|i| i.reason.as_deref() == Some("unexpected_blocker")))
+        .unwrap_or(false));
+    let mut ans = HashMap::new();
+    ans.insert("recovery".to_string(), "continue".to_string());
+    assert_eq!(h.service.submit_interview(&plan_tid, ans).await, Ok(true));
+    sleep(Duration::from_millis(120)).await;
+    assert!(h
+        .emitter
+        .finished
+        .lock()
+        .map(|v| v.last().is_some_and(|f| f.outcome == "completed"))
+        .unwrap_or(false));
+}
+
+#[tokio::test]
+async fn select_option_수정_도구모음_dom_diff_첨부_및_플랜_20스텝_중단_stopped_step_id를_검증한다() {
+    let Some(h) = setup_ai_harness(0).await else {
+        panic!("하네스 생성 실패");
+    };
+    let Ok((session, _, _)) = h.service.get_active_session().await else {
+        panic!("세션 조회 실패");
+    };
+    let Ok(tab) = h
+        .browser_repo
+        .create_tab("https://form.example.com", "폼", true)
+        .await
+    else {
+        panic!("탭 생성 실패");
+    };
+    if let Ok(mut dom_map) = h.webview.mock_dom_by_tab.lock() {
+        dom_map.insert(
+            tab.id.clone(),
+            RawDomContext {
+                url: "https://form.example.com".to_string(),
+                title: "폼".to_string(),
+                body_text: "폼 본문입니다".to_string(),
+                elements: vec![crate::clients::webview::RawDomElement {
+                    ai_id: "ai-sel".to_string(),
+                    tag: "select".to_string(),
+                    role: None,
+                    input_type: None,
+                    label: Some("배송 옵션".to_string()),
+                }],
+                ..Default::default()
+            },
+        );
+    }
+
+    // 1) select_option HITL 수정값 + read_page_text + press_key + wait_for(disappear) + open_new_tab + DOM Diff 첨부
+    if let Ok(mut ov) = h.webview.mock_dom_diff_override.lock() {
+        *ov = Some(crate::clients::webview::DomDiffSummary {
+            url_changed: true,
+            new_alerts: vec!["옵션이 적용되었습니다".to_string()],
+            focus_changed: true,
+            summary: "URL 변경, 포커스 이동".to_string(),
+        });
+    }
+    h.llm.push_next_response(vec![
+        r#"{"tool":"select_option","args":{"aiId":"ai-sel","value":"standard"}}"#.to_string(),
+    ]);
+    h.llm.push_next_response(vec![
+        r#"{"tool":"press_key","args":{"aiId":"ai-sel","key":"Enter"}}"#.to_string(),
+    ]);
+    h.llm.push_next_response(vec![
+        r#"{"tool":"wait_for","args":{"text":"로딩중","disappear":true,"timeoutMs":1000}}"#
+            .to_string(),
+    ]);
+    h.llm.push_next_response(vec![
+        r#"{"tool":"read_page_text","args":{}}"#.to_string(),
+    ]);
+    h.llm.push_next_response(vec![
+        r#"{"tool":"open_new_tab","args":{"url":"https://form.example.com/done"}}"#
+            .to_string(),
+    ]);
+    h.llm.push_next_response(vec!["모든 도구 실행 완료".to_string()]);
+
+    let Ok((tid, _)) = h
+        .service
+        .send_message(SendMessageInput {
+            session_id: session.id.clone(),
+            tab_id: tab.id.clone(),
+            text: "옵션 변경해 줘".to_string(),
+            skip_interview: Some(true),
+            ..Default::default()
+        })
+        .await
+    else {
+        panic!("전송 실패");
+    };
+
+    // select_option HITL 승인 (modifiedText -> express)
+    sleep(Duration::from_millis(80)).await;
+    let aid_sel = h
+        .emitter
+        .hitl_approvals
+        .lock()
+        .ok()
+        .and_then(|v| v.last().map(|a| a.action_id.clone()))
+        .unwrap_or_default();
+    assert_eq!(
+        h.service
+            .resolve_hitl_action(&tid, &aid_sel, "approve", Some("express".to_string()), None)
+            .await,
+        Ok(true)
+    );
+    // press_key HITL 승인
+    sleep(Duration::from_millis(520)).await;
+    let aid_key = h
+        .emitter
+        .hitl_approvals
+        .lock()
+        .ok()
+        .and_then(|v| v.last().map(|a| a.action_id.clone()))
+        .unwrap_or_default();
+    assert_eq!(
+        h.service
+            .resolve_hitl_action(&tid, &aid_key, "approve", None, None)
+            .await,
+        Ok(true)
+    );
+    sleep(Duration::from_millis(600)).await;
+
+    assert!(h
+        .webview
+        .recorded_actions
+        .lock()
+        .map(|v| {
+            v.iter().any(|(_, a)| {
+                a.tool_name == "select_option" && a.value.as_deref() == Some("express")
+            }) && v
+                .iter()
+                .any(|(_, a)| a.tool_name == "wait_for" && a.disappear == Some(true))
+        })
+        .unwrap_or(false));
+    assert!(h
+        .llm
+        .recorded_inputs
+        .lock()
+        .ok()
+        .and_then(|v| v.last().cloned())
+        .is_some_and(|i| i
+            .messages
+            .iter()
+            .any(|m| m.content.contains("URL 변경, 포커스 이동"))));
+
+    // 2) @plan 실행 중 2단계에서 중단 시 stoppedStepId == "step-2" 보존
+    assert_eq!(h.service.set_autonomous_mode(true).await, Ok(true));
+    if let Ok(mut d) = h.webview.mock_action_delay_ms.lock() {
+        *d = 250;
+    }
+    h.llm.push_next_response(vec![
+        r#"{"tool":"scroll","args":{"deltaY":100}}"#.to_string(),
+    ]);
+    h.llm.push_next_response(vec![
+        r#"{"tool":"scroll","args":{"deltaY":100}}"#.to_string(),
+    ]);
+    let Ok((plan_abort_tid, _)) = h
+        .service
+        .send_message(SendMessageInput {
+            session_id: session.id.clone(),
+            tab_id: tab.id.clone(),
+            text: "@plan 두 단계 실행".to_string(),
+            skip_interview: Some(true),
+            plan_mode: Some(true),
+            ..Default::default()
+        })
+        .await
+    else {
+        panic!("전송 실패");
+    };
+    sleep(Duration::from_millis(50)).await;
+    assert_eq!(
+        h.service
+            .resolve_plan(&plan_abort_tid, "execute", None, None)
+            .await,
+        Ok(true)
+    );
+    sleep(Duration::from_millis(330)).await;
+    assert_eq!(h.service.abort_task(&plan_abort_tid).await, Ok(true));
+    sleep(Duration::from_millis(120)).await;
+    assert!(h
+        .emitter
+        .finished
+        .lock()
+        .map(|v| v.last().is_some_and(|f| {
+            f.outcome == "aborted" && f.stopped_step_id.as_deref() == Some("step-2")
+        }))
+        .unwrap_or(false));
+    assert!(h
+        .emitter
+        .plan_steps
+        .lock()
+        .map(|v| v.iter().any(|p| p.step_id == "step-2" && p.status == "aborted"))
+        .unwrap_or(false));
+
+    // 3) @plan 20스텝 초과 -> AI_INLINE_MAX_STEPS_REACHED
+    if let Ok(mut d) = h.webview.mock_action_delay_ms.lock() {
+        *d = 0;
+    }
+    for _ in 0..21 {
+        h.llm.push_next_response(vec![
+            r#"{"tool":"scroll","args":{"deltaY":50}}"#.to_string(),
+        ]);
+    }
+    let Ok((plan_max_tid, _)) = h
+        .service
+        .send_message(SendMessageInput {
+            session_id: session.id.clone(),
+            tab_id: tab.id.clone(),
+            text: "@plan 21스텝 테스트".to_string(),
+            skip_interview: Some(true),
+            plan_mode: Some(true),
+            ..Default::default()
+        })
+        .await
+    else {
+        panic!("전송 실패");
+    };
+    sleep(Duration::from_millis(50)).await;
+    assert_eq!(
+        h.service
+            .resolve_plan(&plan_max_tid, "execute", None, None)
+            .await,
+        Ok(true)
+    );
+    sleep(Duration::from_millis(900)).await;
+    assert!(h
+        .emitter
+        .finished
+        .lock()
+        .map(|v| v.last().is_some_and(|f| {
+            f.inline_error
+                .as_ref()
+                .is_some_and(|e| e.code == "AI_INLINE_MAX_STEPS_REACHED")
+        }))
+        .unwrap_or(false));
+}
+
+#[tokio::test]
+async fn 단일액션_및_wait_for_타임아웃과_read_page_text_보안을_검증한다() {
+    let Some(h) = setup_ai_harness(0).await else {
+        panic!("하네스 생성 실패");
+    };
+    let Ok((session, _, _)) = h.service.get_active_session().await else {
+        panic!("세션 조회 실패");
+    };
+    let Ok(tab) = h
+        .browser_repo
+        .create_tab("https://slow.example.com", "느린페이지", true)
+        .await
+    else {
+        panic!("탭 생성 실패");
+    };
+    assert_eq!(h.service.set_autonomous_mode(true).await, Ok(true));
+
+    // 1) wait_for 타임아웃 만료 -> AI_INLINE_TIMEOUT
+    if let Ok(mut d) = h.webview.mock_action_delay_ms.lock() {
+        *d = 400;
+    }
+    h.llm.push_next_response(vec![
+        r#"{"tool":"wait_for","args":{"text":"완료","timeoutMs":80}}"#.to_string(),
+    ]);
+    assert!(h
+        .service
+        .send_message(SendMessageInput {
+            session_id: session.id.clone(),
+            tab_id: tab.id.clone(),
+            text: "대기".to_string(),
+            skip_interview: Some(true),
+            ..Default::default()
+        })
+        .await
+        .is_ok());
+    sleep(Duration::from_millis(300)).await;
+    assert!(h
+        .emitter
+        .finished
+        .lock()
+        .map(|v| v.last().is_some_and(|f| {
+            f.inline_error
+                .as_ref()
+                .is_some_and(|e| e.code == "AI_INLINE_TIMEOUT")
+        }))
+        .unwrap_or(false));
+
+    // 2) read_page_text 중 민감 입력 필드 감지 시 Protected Auto-Pause
+    if let Ok(mut d) = h.webview.mock_action_delay_ms.lock() {
+        *d = 0;
+    }
+    if let Ok(mut dom_map) = h.webview.mock_dom_by_tab.lock() {
+        dom_map.insert(
+            tab.id.clone(),
+            RawDomContext {
+                url: "https://slow.example.com".to_string(),
+                title: "비밀번호".to_string(),
+                body_text: "로그인".to_string(),
+                has_sensitive_input: true,
+                ..Default::default()
+            },
+        );
+    }
+    h.llm.push_next_response(vec![
+        r#"{"tool":"read_page_text","args":{}}"#.to_string(),
+    ]);
+    assert!(h
+        .service
+        .send_message(SendMessageInput {
+            session_id: session.id.clone(),
+            tab_id: tab.id.clone(),
+            text: "본문 읽어줘".to_string(),
+            skip_interview: Some(true),
+            ..Default::default()
+        })
+        .await
+        .is_ok());
+    sleep(Duration::from_millis(100)).await;
+    assert!(h
+        .emitter
+        .statuses
+        .lock()
+        .map(|v| v.last().is_some_and(|s| s.overlay_state == "Protected"))
+        .unwrap_or(false));
+}

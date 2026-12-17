@@ -1,0 +1,229 @@
+use async_trait::async_trait;
+use serde::{Deserialize, Serialize};
+
+use crate::shared::error::AppResult;
+
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct DomActionRequest {
+    pub tool_name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ai_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub x: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub y: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub replace: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub value: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub delta_x: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub delta_y: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub timeout_ms: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub disappear: Option<bool>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct DomActionResult {
+    pub ok: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub input_length: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub x: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub y: Option<i32>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct HitlPopoverRequest {
+    pub task_id: String,
+    pub action_id: String,
+    pub tab_id: String,
+    pub tool_name: String,
+    pub target_tag: String,
+    pub target_label: String,
+    pub cursor_coord: HitlCursorCoord,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub input_value: Option<String>,
+    pub forced_by_security: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub security_reason: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct HitlCursorCoord {
+    pub x: i32,
+    pub y: i32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct RawDomElement {
+    pub ai_id: String,
+    pub tag: String,
+    pub role: Option<String>,
+    pub input_type: Option<String>,
+    pub label: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct RawDomContext {
+    pub url: String,
+    pub title: String,
+    pub body_text: String,
+    pub elements: Vec<RawDomElement>,
+    pub has_sensitive_input: bool,
+    pub is_visual_limit: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct DomDiffSummary {
+    pub url_changed: bool,
+    pub new_alerts: Vec<String>,
+    pub focus_changed: bool,
+    pub summary: String,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ViewportBounds {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum HistoryAction {
+    Back,
+    Forward,
+    Reload,
+    Stop,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum OverlayMode {
+    Hidden,
+    CommandBar,
+    StatusBar,
+    MarkdownOverlay,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct BoostScriptEntry {
+    pub domain_pattern: String,
+    pub custom_css: String,
+    pub custom_js: String,
+    pub is_enabled: bool,
+}
+
+/// 웹뷰 런타임 콜백(로드 완료, 커스텀 우클릭, 크래시 포착, 광고 차단 판별)을 서비스 계층으로 전달합니다.
+pub trait WebviewRuntimeHooks: Send + Sync {
+    fn on_navigation_finished(&self, tab_id: &str, url: &str);
+    fn on_context_menu_action(
+        &self,
+        tab_id: &str,
+        action: &str,
+        link_url: Option<String>,
+        image_url: Option<String>,
+    );
+    fn on_webview_crash(&self, tab_id: &str, reason: &str);
+    fn should_block_request(&self, request_url: &str, page_host: &str) -> bool;
+    fn on_selection_asked(&self, tab_id: &str, selected_text: &str);
+    fn on_region_captured(&self, tab_id: &str, crop_base64: &str, width: u32, height: u32);
+    fn on_hitl_resolved(
+        &self,
+        _task_id: &str,
+        _action_id: &str,
+        _decision: &str,
+        _modified_text: Option<String>,
+        _reject_reason: Option<String>,
+    ) {
+    }
+    fn on_hitl_aborted_by_user(&self, _tab_id: &str, _task_id: &str, _trigger: &str) {}
+}
+
+#[async_trait]
+pub trait WebviewController: Send + Sync {
+    async fn ensure_tab_webview(
+        &self,
+        webview_id: &str,
+        url: &str,
+        bounds: ViewportBounds,
+        visible: bool,
+    ) -> AppResult<()>;
+    async fn navigate_webview(&self, webview_id: &str, url: &str) -> AppResult<()>;
+    async fn set_webview_bounds(&self, webview_id: &str, bounds: ViewportBounds) -> AppResult<()>;
+    async fn set_webview_visible(&self, webview_id: &str, visible: bool) -> AppResult<()>;
+    async fn destroy_webview(&self, webview_id: &str) -> AppResult<()>;
+    async fn set_zoom(&self, webview_id: &str, zoom_factor: f64) -> AppResult<()>;
+    async fn history_action(&self, webview_id: &str, action: HistoryAction) -> AppResult<()>;
+    async fn set_always_on_top(&self, pinned: bool) -> AppResult<()>;
+    async fn set_overlay_window(&self, mode: OverlayMode, opacity: Option<f64>) -> AppResult<()>;
+    async fn set_muted(&self, webview_id: &str, muted: bool) -> AppResult<()>;
+    async fn find_in_page(
+        &self,
+        webview_id: &str,
+        query: &str,
+        forward: bool,
+    ) -> AppResult<(u32, u32)>;
+    async fn print_page(&self, webview_id: &str) -> AppResult<()>;
+    async fn clear_browsing_data(&self, clear_cookies: bool, clear_cache: bool) -> AppResult<()>;
+    async fn sync_boost_scripts(&self, boosts: &[BoostScriptEntry]) -> AppResult<()>;
+    async fn get_page_html(&self, webview_id: &str) -> AppResult<String>;
+    async fn collect_dom_context(&self, webview_id: &str) -> AppResult<RawDomContext>;
+    async fn capture_screenshot_png(&self, webview_id: &str, apply_mask: bool) -> AppResult<Vec<u8>>;
+    async fn evaluate_dom_diff(
+        &self,
+        webview_id: &str,
+        previous_body: &str,
+    ) -> AppResult<DomDiffSummary>;
+    async fn execute_dom_action(
+        &self,
+        webview_id: &str,
+        action: DomActionRequest,
+    ) -> AppResult<DomActionResult>;
+    async fn show_ai_cursor(
+        &self,
+        webview_id: &str,
+        x: i32,
+        y: i32,
+        action_type: &str,
+        target_label: Option<&str>,
+    ) -> AppResult<()>;
+    async fn show_hitl_popover(
+        &self,
+        webview_id: &str,
+        payload: HitlPopoverRequest,
+    ) -> AppResult<()>;
+    async fn clear_ai_overlays(&self, webview_id: &str) -> AppResult<()>;
+}
+
+
+mod mock;
+mod tauri_impl;
+
+pub use mock::{MockWebviewController, MockWebviewEntry};
+pub use tauri_impl::{crop_region_to_base64, TauriWebviewController};
+
+#[cfg(test)]
+mod tests;
