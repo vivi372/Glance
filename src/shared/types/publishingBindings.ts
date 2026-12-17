@@ -1,5 +1,12 @@
 import type { MutableRefObject } from 'react';
 import type {
+  AiInterviewQuestionDto,
+  AiInterviewRequestedPayload,
+  AiPlanStepDto,
+  AiPlanStepUpdatedPayload,
+  AiStatusChangedPayload,
+  AiTaskFinishedPayload,
+  AiToolStepPayload,
   AppSettingsDto,
   AutocompleteItemDto,
   BlockedDomainDto,
@@ -7,6 +14,8 @@ import type {
   DownloadDto,
   FocusedPane,
   HistoryActionType,
+  HitlApprovalRequestedPayload,
+  OverlayState,
   ProviderConfigDto,
   ProviderType,
   ReaderContentDto,
@@ -18,6 +27,7 @@ import type {
   SplitStateDto,
   TabDto,
   TabGroupDto,
+  WebviewActingState,
 } from './ipc';
 
 export interface ClearBrowsingDataOptions {
@@ -26,8 +36,64 @@ export interface ClearBrowsingDataOptions {
   clearHistory: boolean;
 }
 
+export interface AiOverlayBindings {
+  isConfigured: boolean;
+  isAutonomous: boolean;
+  overlayState: OverlayState;
+  protectionReason: string | null;
+  switchedModel: AiStatusChangedPayload['switchedModel'] | null;
+  quoteText: string | null;
+  regionCropBase64: string | null;
+  interviewReason: AiInterviewRequestedPayload['reason'] | null;
+  interviewQuestions: AiInterviewQuestionDto[];
+  planSteps: AiPlanStepDto[];
+  planStepStatuses: Record<string, AiPlanStepUpdatedPayload['status']>;
+  toolSteps: AiToolStepPayload[];
+  streamText: string;
+  stoppedStepId: string | null;
+  inlineError: AiTaskFinishedPayload['inlineError'] | null;
+  isOverlayFocused: boolean;
+  onSendMessage: (params: {
+    tabId: string;
+    text: string;
+    quoteText?: string;
+    regionCropBase64?: string;
+    mentionedTabIds?: string[];
+    planMode?: boolean;
+  }) => Promise<void> | void;
+  onSubmitInterview: (answers: Record<string, string>) => Promise<void> | void;
+  onResolvePlan: (
+    action: 'execute' | 'revise' | 'cancel',
+    selectedStepIds?: string[],
+    revisionPrompt?: string,
+  ) => Promise<void> | void;
+  onGrantSensitiveOverride: (tabId: string) => Promise<void> | void;
+  onResetSession: () => Promise<void> | void;
+  onSetAutonomousMode: (enabled: boolean) => Promise<void> | void;
+  onAbortTask: () => Promise<void> | void;
+  onRetryLastMessage: () => Promise<void> | void;
+  onSetOverlayFocused: (focused: boolean) => void;
+  onSetOverlayState: (state: OverlayState) => void;
+  onOpenSettings: () => void;
+}
+
+export interface HitlBindings {
+  webviewState: WebviewActingState;
+  cursor: {
+    tabId: string;
+    x: number;
+    y: number;
+    actionType: 'move' | 'click' | 'type';
+    targetLabel?: string;
+  } | null;
+  pendingApproval: HitlApprovalRequestedPayload | null;
+  onApprove: (modifiedText?: string) => Promise<void> | void;
+  onReject: (rejectReason?: string) => Promise<void> | void;
+  onEmergencyAbort: () => Promise<void> | void;
+}
+
 /**
- * `GlancePublishing` 퍼블리싱 UI를 `features/`(`browser`, `downloads`, `settings`)에
+ * `GlancePublishing` 퍼블리싱 UI를 `features/`(`browser`, `downloads`, `settings`, `ai_overlay`, `hitl`)에
  * 비침습적으로 바인딩하기 위한 선택적 어댑터 인터페이스.
  */
 export interface Unit6PublishingBindings {
@@ -127,4 +193,6 @@ export interface Unit6PublishingBindings {
   syncedSitePermissions?: SitePermissionDto[];
   syncedDownloads?: DownloadDto[];
   syncedSettings?: AppSettingsDto;
+  aiOverlay?: AiOverlayBindings;
+  hitl?: HitlBindings;
 }

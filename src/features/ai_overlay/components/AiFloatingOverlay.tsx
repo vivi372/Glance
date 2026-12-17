@@ -24,6 +24,8 @@ export function AiFloatingOverlay({
   allInterviewAnswered,
   setInterviewAnswers,
   executeResultFlow,
+  activeTabId,
+  bindings,
   INTERVIEW_QUESTIONS,
   activateAiMode,
   activeTab,
@@ -346,7 +348,9 @@ export function AiFloatingOverlay({
                         <button
                           onClick={() => {
                             setErrorOrAborted(null);
-                            if (lastRunRef.current) lastRunRef.current();
+                            if (bindings?.isTauri && bindings?.aiOverlay) {
+                              void bindings.aiOverlay.onRetryLastMessage();
+                            } else if (lastRunRef.current) lastRunRef.current();
                             else setAiStage('command');
                           }}
                           className="h-7 px-3 rounded-full bg-[var(--bg-dock)] text-[var(--text-on-dock)] text-[11.5px] font-medium inline-flex items-center gap-1"
@@ -361,7 +365,11 @@ export function AiFloatingOverlay({
                           onClick={() => {
                             setErrorOrAborted(null);
                             setAiStage('closed');
-                            openInternalTab('settings');
+                            if (bindings?.isTauri && bindings?.aiOverlay) {
+                              bindings.aiOverlay.onOpenSettings();
+                            } else {
+                              openInternalTab('settings');
+                            }
                           }}
                           className="h-7 px-3 rounded-full bg-[var(--bg-dock)] text-[var(--text-on-dock)] text-[11.5px] font-medium inline-flex items-center gap-1"
                         >
@@ -697,7 +705,12 @@ export function AiFloatingOverlay({
                             </span>
                             {!protectedOneTimeAllowed && (
                               <button
-                                onClick={() => setProtectedOneTimeAllowed(true)}
+                                onClick={() => {
+                                  if (bindings?.isTauri && bindings?.aiOverlay) {
+                                    void bindings.aiOverlay.onGrantSensitiveOverride(activeTabId);
+                                  }
+                                  setProtectedOneTimeAllowed(true);
+                                }}
                                 className="h-5 px-2 rounded-full bg-[var(--bg-dock)] text-[var(--text-on-dock)] text-[10.5px] font-medium"
                               >
                                 1회 허용
@@ -775,6 +788,13 @@ export function AiFloatingOverlay({
                         disabled={!planSteps.some((s: any) => s.enabled)}
                         onClick={() => {
                           clearRichEditor();
+                          if (bindings?.isTauri && bindings?.aiOverlay) {
+                            const selectedStepIds = planSteps
+                              .filter((s: any) => s.enabled)
+                              .map((s: any) => s.id);
+                            void bindings.aiOverlay.onResolvePlan('execute', selectedStepIds);
+                            return;
+                          }
                           startCursorActionFlow(true);
                         }}
                         className="h-7 px-3.5 rounded-full bg-[var(--bg-dock)] text-[var(--text-on-dock)] text-[11.5px] font-medium inline-flex items-center gap-1 disabled:opacity-35"

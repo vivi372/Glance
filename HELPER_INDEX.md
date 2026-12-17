@@ -32,3 +32,4 @@
 | `shared/utils/runtime` | `isTauriRuntime`, `createTraceId` | Tauri 런타임 환경 판별 및 종단간 추적용 `traceId` 생성 |
 | `features/browser/helpers/splitLayout` | `canEnableSplitView`, `clampSplitRatio`, `selectRepresentativeTab`, `resolveInternalPage`, `isInternalGlanceUrl` | 320px 2분할 폭 가드, 그룹 대표 탭 선택 및 `glance://` 내부 페이지 판별 |
 | `features/downloads/store/downloadsStore` | `computeDockDownloadProgress` | 진행 중 다운로드 항목 기반 하단 독 진행률 링(0~1) 계산 |
+| `features/ai_overlay/hooks/useAiOverlayWindow` | `resolveOverlayWindowParams` | `OverlayState` 및 포커스 상태 기반 `ai_set_overlay_window` 창 모드/불투명도 매핑 |

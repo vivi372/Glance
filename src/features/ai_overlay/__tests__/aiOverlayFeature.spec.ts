@@ -1,0 +1,112 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { useFeedbackStore } from '../../../shared/api/feedbackStore';
+import { IpcAppError } from '../../../shared/api/tauriClient';
+import { aiOverlayApi } from '../api/aiOverlayApi';
+import { resolveOverlayWindowParams } from '../hooks/useAiOverlayWindow';
+import {
+  OVERLAY_ACTIVE_OPACITY,
+  OVERLAY_INACTIVE_OPACITY,
+  useAiOverlayStore,
+} from '../store/aiOverlayStore';
+
+describe('ai_overlay feature: API, window mode & store', () => {
+  beforeEach(() => {
+    useAiOverlayStore.getState().reset();
+    useFeedbackStore.getState().reset();
+  });
+
+  it('resolveOverlayWindowParams가 오버레이 상태와 포커스에 따라 창 모드와 불투명도(0.85↔0.1)를 반환한다', () => {
+    expect(resolveOverlayWindowParams('Launcher', true)).toEqual({
+      mode: 'command_bar',
+      opacity: OVERLAY_ACTIVE_OPACITY,
+    });
+    expect(resolveOverlayWindowParams('Planning', false)).toEqual({
+      mode: 'command_bar',
+      opacity: OVERLAY_ACTIVE_OPACITY,
+    });
+    expect(resolveOverlayWindowParams('StatusBar', true)).toEqual({
+      mode: 'status_bar',
+      opacity: OVERLAY_ACTIVE_OPACITY,
+    });
+    expect(resolveOverlayWindowParams('StreamingOverlay', true)).toEqual({
+      mode: 'markdown_overlay',
+      opacity: OVERLAY_ACTIVE_OPACITY,
+    });
+    expect(resolveOverlayWindowParams('StreamingOverlay', false)).toEqual({
+      mode: 'markdown_overlay',
+      opacity: OVERLAY_INACTIVE_OPACITY,
+    });
+    expect(resolveOverlayWindowParams('Idle', true)).toEqual({
+      mode: 'hidden',
+      opacity: 0,
+    });
+  });
+
+  it('aiOverlayApi가 스펙 4.1 커맨드명과 camelCase 인자를 전달하고 SECURITY_TOAST_*를 토스트로 분기한다', async () => {
+    const invoker = vi.fn().mockResolvedValue({ taskId: 'task-1', userMessageId: 'msg-1' });
+    const res = await aiOverlayApi.sendMessage(
+      {
+        sessionId: 'sess-1',
+        tabId: 'tab-1',
+        text: '요약해줘',
+        mentionedTabIds: ['tab-2'],
+        planMode: true,
+      },
+      { invoker },
+    );
+    expect(invoker).toHaveBeenCalledWith('ai_send_message', {
+      sessionId: 'sess-1',
+      tabId: 'tab-1',
+      text: '요약해줘',
+      quoteText: undefined,
+      regionCropBase64: undefined,
+      mentionedTabIds: ['tab-2'],
+      useVision: undefined,
+      skipInterview: undefined,
+      planMode: true,
+    });
+    expect(res.taskId).toBe('task-1');
+
+    const failInvoker = vi.fn().mockRejectedValue({
+      code: 'SECURITY_TOAST_BLOCKED_DOMAIN',
+      message: '차단된 도메인에서는 페이지 내용을 수집할 수 없습니다.',
+    });
+    await expect(
+      aiOverlayApi.sendMessage(
+        { sessionId: 'sess-1', tabId: 'tab-1', text: '읽어줘' },
+        { invoker: failInvoker },
+      ),
+    ).rejects.toBeInstanceOf(IpcAppError);
+    expect(useFeedbackStore.getState().toasts).toHaveLength(1);
+    expect(useFeedbackStore.getState().toasts[0]?.code).toBe('SECURITY_TOAST_BLOCKED_DOMAIN');
+  });
+
+  it('AI_INLINE_* 오류는 MODAL/TOAST로 분기하지 않고 store.applyTaskFinished에서 부분 응답과 플랜 상태를 보존한다', () => {
+    const store = useAiOverlayStore.getState();
+    store.applyPlanProposed('task-1', [
+      { id: 'step-1', order: 1, title: '페이지 분석', included: true },
+      { id: 'step-2', order: 2, title: '이메일 입력', included: true },
+    ]);
+    store.applyPlanStepUpdated({ taskId: 'task-1', stepId: 'step-1', status: 'completed' });
+    store.applyStreamChunk('task-1', 'msg-1', '일부 응답 텍스트');
+    store.applyTaskFinished({
+      taskId: 'task-1',
+      sessionId: 'sess-1',
+      messageId: 'msg-1',
+      outcome: 'error',
+      stoppedStepId: 'step-2',
+      inlineError: {
+        code: 'AI_INLINE_UNAUTHORIZED',
+        message: 'API 키 인증에 실패했습니다.',
+        actionType: 'open_settings',
+      },
+    });
+
+    const next = useAiOverlayStore.getState();
+    expect(next.overlayState).toBe('ErrorOrAborted');
+    expect(next.streamText).toBe('일부 응답 텍스트');
+    expect(next.planStepStatuses['step-1']).toBe('completed');
+    expect(next.stoppedStepId).toBe('step-2');
+    expect(next.inlineError?.code).toBe('AI_INLINE_UNAUTHORIZED');
+  });
+});

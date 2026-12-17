@@ -6,6 +6,10 @@ import type { Unit6PublishingBindings } from '@shared/types/publishingBindings';
 import { FeedbackHost } from '@shared/ui/FeedbackHost';
 import { isTauriRuntime } from '@shared/utils/runtime';
 import GlancePublishing from './components/GlancePublishing';
+import { useAiOverlayLifecycle } from './features/ai_overlay/containers/AiOverlayContainer';
+import { useAiCommandBar } from './features/ai_overlay/hooks/useAiCommandBar';
+import { useAiPlanAndInterview } from './features/ai_overlay/hooks/useAiPlanAndInterview';
+import { useAiOverlayStore } from './features/ai_overlay/store/aiOverlayStore';
 import { browserApi } from './features/browser/api/browserApi';
 import { useBrowserShellLifecycle } from './features/browser/containers/BrowserShellContainer';
 import { useDockNavigation } from './features/browser/hooks/useDockNavigation';
@@ -13,6 +17,9 @@ import { useTabSwitcher } from './features/browser/hooks/useTabSwitcher';
 import { useBrowserStore } from './features/browser/store/browserStore';
 import { useDownloadsLifecycle } from './features/downloads/containers/DownloadsContainer';
 import { useDownloads } from './features/downloads/hooks/useDownloads';
+import { useHitlLifecycle } from './features/hitl/containers/HitlContainer';
+import { useHitlActions } from './features/hitl/hooks/useHitlActions';
+import { useHitlStore } from './features/hitl/store/hitlStore';
 import { useSettingsLifecycle } from './features/settings/containers/SettingsContainer';
 import { useGeneralSettings } from './features/settings/hooks/useGeneralSettings';
 import { usePrivacyBoostsSettings } from './features/settings/hooks/usePrivacyBoostsSettings';
@@ -31,7 +38,7 @@ function guardTauri(fn: () => Promise<unknown>): void {
 
 /**
  * Glance 데스크톱 셸 루트 컴포넌트.
- * `browser`, `downloads`, `settings` 피처의 상태/IPC 훅을 비침습 바인딩으로 `GlancePublishing`에 연결한다.
+ * `browser`, `downloads`, `settings`, `ai_overlay`, `hitl` 피처의 상태/IPC 훅을 비침습 바인딩으로 `GlancePublishing`에 연결한다.
  */
 export function App() {
   const viewportRef = useRef<HTMLElement | null>(null);
@@ -39,6 +46,7 @@ export function App() {
   const [isOverlayOpen, setIsOverlayOpen] = useState(false);
 
   const tabs = useBrowserStore((s) => s.tabs);
+  const activeTabId = useBrowserStore((s) => s.activeTabId);
   const groups = useBrowserStore((s) => s.groups);
   const splitState = useBrowserStore((s) => s.splitState);
   const boosts = useBrowserStore((s) => s.boosts);
@@ -54,9 +62,14 @@ export function App() {
   const sitePermissions = useSettingsStore((s) => s.sitePermissions);
   const setInternalModalOpen = useBrowserStore((s) => s.setInternalModalOpen);
 
+  const aiOverlayState = useAiOverlayStore();
+  const hitlState = useHitlStore();
+
   useBrowserShellLifecycle({ viewportRef, activeUrl, isOverlayOpen });
   useDownloadsLifecycle();
   useSettingsLifecycle();
+  useAiOverlayLifecycle();
+  useHitlLifecycle();
 
   const dockNav = useDockNavigation();
   const tabSwitcher = useTabSwitcher();
@@ -64,6 +77,9 @@ export function App() {
   const generalSettings = useGeneralSettings();
   const providerSettings = useProviderSettings();
   const privacySettings = usePrivacyBoostsSettings();
+  const aiCommandBar = useAiCommandBar();
+  const aiPlanAndInterview = useAiPlanAndInterview();
+  const hitlActions = useHitlActions();
 
   useEffect(() => {
     let unlisten: (() => void) | undefined;
@@ -197,8 +213,68 @@ export function App() {
       syncedSitePermissions: sitePermissions,
       syncedDownloads: downloads.items,
       syncedSettings: generalSettings.settings,
+      aiOverlay: {
+        isConfigured: aiOverlayState.isConfigured,
+        isAutonomous: aiOverlayState.isAutonomous,
+        overlayState: aiOverlayState.overlayState,
+        protectionReason: aiOverlayState.protectionReason,
+        switchedModel: aiOverlayState.switchedModel,
+        quoteText: aiOverlayState.quoteText,
+        regionCropBase64: aiOverlayState.regionCropBase64,
+        interviewReason: aiOverlayState.interviewReason,
+        interviewQuestions: aiOverlayState.interviewQuestions,
+        planSteps: aiOverlayState.planSteps,
+        planStepStatuses: aiOverlayState.planStepStatuses,
+        toolSteps: aiOverlayState.toolSteps,
+        streamText: aiOverlayState.streamText,
+        stoppedStepId: aiOverlayState.stoppedStepId,
+        inlineError: aiOverlayState.inlineError,
+        isOverlayFocused: aiOverlayState.isOverlayFocused,
+        onSendMessage: (params) => guardTauri(() => aiCommandBar.sendMessage(params)),
+        onSubmitInterview: (answers) =>
+          guardTauri(() => aiPlanAndInterview.submitInterview(answers)),
+        onResolvePlan: (action, selectedStepIds, revisionPrompt) =>
+          guardTauri(() => {
+            if (action === 'execute') {
+              return aiPlanAndInterview.executePlan(selectedStepIds ?? []);
+            }
+            if (action === 'revise') {
+              return aiPlanAndInterview.revisePlan(revisionPrompt ?? '');
+            }
+            return aiPlanAndInterview.cancelPlan();
+          }),
+        onGrantSensitiveOverride: (tabId) =>
+          guardTauri(() => aiCommandBar.grantSensitiveOverride(tabId)),
+        onResetSession: () => guardTauri(() => aiCommandBar.resetSession()),
+        onSetAutonomousMode: (enabled) =>
+          guardTauri(() => aiCommandBar.setAutonomousMode(enabled)),
+        onAbortTask: () => guardTauri(() => aiCommandBar.abortTask()),
+        onRetryLastMessage: () => guardTauri(() => aiCommandBar.retryLastMessage()),
+        onSetOverlayFocused: (focused) => aiOverlayState.setOverlayFocused(focused),
+        onSetOverlayState: (state) => aiOverlayState.setOverlayState(state),
+        onOpenSettings: () => {
+          if (activeTabId) {
+            guardTauri(() => dockNav.navigate('glance://settings', activeTabId));
+          } else {
+            guardTauri(() => tabSwitcher.createTab('glance://settings'));
+          }
+        },
+      },
+      hitl: {
+        webviewState: hitlState.webviewState,
+        cursor: hitlState.cursor,
+        pendingApproval: hitlState.pendingApproval,
+        onApprove: (modifiedText) => guardTauri(() => hitlActions.approveAction(modifiedText)),
+        onReject: (rejectReason) => guardTauri(() => hitlActions.rejectAction(rejectReason)),
+        onEmergencyAbort: () =>
+          guardTauri(() => hitlActions.emergencyAbort(aiOverlayState.activeTaskId ?? undefined)),
+      },
     }),
     [
+      activeTabId,
+      aiCommandBar,
+      aiOverlayState,
+      aiPlanAndInterview,
       audibleByTab,
       blockedDomains,
       boosts,
@@ -208,6 +284,8 @@ export function App() {
       findResult,
       generalSettings,
       groups,
+      hitlActions,
+      hitlState,
       miniPreview,
       privacySettings,
       providerSettings,

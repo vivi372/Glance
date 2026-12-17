@@ -259,6 +259,108 @@ export default function App({ bindings }: { bindings?: Unit6PublishingBindings }
   }, [bindings?.isTauri, bindings?.syncedSplitState]);
 
   useEffect(() => {
+    if (!bindings?.isTauri || !bindings?.aiOverlay) return;
+    const ai = bindings.aiOverlay;
+    setApiConfigured(ai.isConfigured);
+    const stageMap = {
+      Idle: 'closed',
+      Launcher: 'command',
+      Protected: 'command',
+      Interviewing: 'interview',
+      Planning: 'plan',
+      Collecting: 'status',
+      StatusBar: 'status',
+      StreamingOverlay: 'result',
+      ErrorOrAborted: 'result',
+    };
+    setAiStage(stageMap[ai.overlayState] || 'closed');
+    if (ai.planSteps.length > 0) {
+      setIsRunningPlan(true);
+      setPlanSteps(
+        ai.planSteps.map((s) => ({
+          id: s.id,
+          label: s.title,
+          enabled: s.included,
+          status:
+            ai.planStepStatuses[s.id] === 'completed'
+              ? 'done'
+              : ai.planStepStatuses[s.id] === 'running'
+                ? 'active'
+                : ai.planStepStatuses[s.id] === 'aborted' || ai.planStepStatuses[s.id] === 'failed'
+                  ? 'stopped'
+                  : 'pending',
+        }))
+      );
+    }
+    if (ai.streamText) {
+      setResultContent({
+        title: 'AI 응답',
+        summary: ai.streamText,
+        bullets: [],
+      });
+    }
+    if (ai.inlineError) {
+      const code = ai.inlineError.code;
+      const kind =
+        code === 'AI_INLINE_UNAUTHORIZED'
+          ? 'auth'
+          : code === 'AI_INLINE_CONTEXT_EXCEEDED'
+            ? 'context'
+            : code === 'AI_INLINE_RATE_LIMITED' || code === 'AI_INLINE_TIMEOUT'
+              ? 'retry'
+              : 'aborted';
+      setErrorOrAborted({
+        kind,
+        reason: ai.inlineError.message,
+        stoppedStepId: ai.stoppedStepId,
+        stoppedStepLabel: ai.stoppedStepId || '작업 단계',
+      });
+    } else if (ai.overlayState !== 'ErrorOrAborted') {
+      setErrorOrAborted(null);
+    }
+  }, [bindings?.isTauri, bindings?.aiOverlay]);
+
+  useEffect(() => {
+    if (!bindings?.isTauri || !bindings?.hitl) return;
+    const h = bindings.hitl;
+    if (h.cursor) {
+      setAiCursor({
+        x: h.cursor.x,
+        y: h.cursor.y,
+        tilt: 0,
+        pressing: h.cursor.actionType === 'click',
+        rippleKey: 0,
+        targetId: h.cursor.tabId,
+      });
+    } else {
+      setAiCursor(null);
+    }
+    if (h.pendingApproval) {
+      setInlineApproval({
+        x: h.pendingApproval.cursorCoord.x,
+        y: h.pendingApproval.cursorCoord.y,
+        action: h.pendingApproval.toolName,
+        fieldLabel: h.pendingApproval.targetLabel,
+        summary: h.pendingApproval.securityReason || `${h.pendingApproval.targetLabel} 실행 승인`,
+        value: h.pendingApproval.inputValue || '',
+        targetId: h.pendingApproval.actionId,
+        fromPlan: false,
+        rejecting: false,
+        rejectReason: '',
+      });
+    } else {
+      setInlineApproval(null);
+    }
+  }, [bindings?.isTauri, bindings?.hitl]);
+
+  const setOverlayFocusedFn = bindings?.aiOverlay?.onSetOverlayFocused;
+  const isTauriEnv = Boolean(bindings?.isTauri);
+  useEffect(() => {
+    if (!isTauriEnv || !setOverlayFocusedFn) return;
+    setOverlayFocusedFn(resultFocused);
+  }, [isTauriEnv, setOverlayFocusedFn, resultFocused]);
+
+  useEffect(() => {
     if (!bindings?.isTauri || !bindings?.syncedBoosts) return;
     setBoosts(
       bindings.syncedBoosts.map((b) => ({
@@ -1320,6 +1422,10 @@ export default function App({ bindings }: { bindings?: Unit6PublishingBindings }
   };
 
   const handleAbortAi = (reason = '사용자 요청으로 AI 작업을 중단했습니다.') => {
+    if (bindings?.isTauri) {
+      if (inlineApproval) void bindings?.hitl?.onEmergencyAbort?.();
+      else void bindings?.aiOverlay?.onAbortTask?.();
+    }
     clearTimers();
     setAiCursor(null);
     setInlineApproval(null);
@@ -1410,6 +1516,9 @@ export default function App({ bindings }: { bindings?: Unit6PublishingBindings }
   );
 
   const handleResetAiConversation = () => {
+    if (bindings?.isTauri) {
+      void bindings?.aiOverlay?.onResetSession?.();
+    }
     clearTimers();
     setAiCursor(null);
     setInlineApproval(null);
@@ -1589,6 +1698,11 @@ export default function App({ bindings }: { bindings?: Unit6PublishingBindings }
   // 인라인 승인 [승인] 클릭 -> 550ms 2겹 코발트 클릭 파동 -> type_text/select_option 반영 -> 다음 단계 또는 결과 모핑
   const handleApproveInlineAction = () => {
     if (!inlineApproval) return;
+    if (bindings?.isTauri && bindings?.hitl?.pendingApproval) {
+      void bindings.hitl.onApprove(inlineApproval.value);
+      setInlineApproval(null);
+      return;
+    }
     const { action, value: approvedValue, targetId, fromPlan, x, y } = inlineApproval;
     setInlineApproval(null);
 
@@ -1659,6 +1773,11 @@ export default function App({ bindings }: { bindings?: Unit6PublishingBindings }
   };
 
   const handleRejectInlineAction = (reason) => {
+    if (bindings?.isTauri && bindings?.hitl?.pendingApproval) {
+      void bindings.hitl.onReject(reason);
+      setInlineApproval(null);
+      return;
+    }
     const stoppedId = activeStepRef.current.id || 'step-2';
     const stoppedLabel = activeStepRef.current.label || inlineApproval?.fieldLabel || '요소 제어';
     triggerErrorOrAborted(
@@ -1820,6 +1939,17 @@ export default function App({ bindings }: { bindings?: Unit6PublishingBindings }
 
     const promptText = parsed.text.trim();
     if (!promptText) return;
+
+    if (bindings?.isTauri && bindings?.aiOverlay) {
+      void bindings.aiOverlay.onSendMessage({
+        tabId: activeTabId,
+        text: promptText,
+        quoteText: bindings.aiOverlay.quoteText ?? undefined,
+        regionCropBase64: bindings.aiOverlay.regionCropBase64 ?? undefined,
+        planMode: parsed.hasPlan,
+      });
+      return;
+    }
 
     // 1) @plan 포함 시 -> 플랜 모드 프리뷰 카드
     if (parsed.hasPlan) {
@@ -3202,6 +3332,8 @@ export default function App({ bindings }: { bindings?: Unit6PublishingBindings }
       </div>
 
       <AiFloatingOverlay
+        activeTabId={activeTabId}
+        bindings={bindings}
         allInterviewAnswered={allInterviewAnswered}
         setInterviewAnswers={setInterviewAnswers}
         executeResultFlow={executeResultFlow}
