@@ -203,6 +203,12 @@ export function useBrowserShellActions({
       setClosedTabs((prev: any[]) => [target, ...prev].slice(0, 10));
 
       if (remaining.length === 0) {
+        if (bindings?.isTauri && bindings?.onCreateTab) {
+          void bindings.onCreateTab('about:blank');
+          setSplitTabId(null);
+          setFocusedPane('left');
+          return;
+        }
         const fallbackId = `tab-${Date.now()}`;
         setTabs([
           {

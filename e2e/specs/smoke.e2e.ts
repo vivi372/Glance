@@ -109,6 +109,30 @@ describe('Glance Desktop E2E Smoke', () => {
         expect(result.stageWidth).toBeGreaterThan(320);
         expect(result.stageHeight).toBeGreaterThan(240);
         expect(result.stageWidth).toBe(result.innerWidth);
+
+        // 실제 주소창(Ctrl+L) 입력 -> Enter로 이동이 백엔드 탭 ID와 정상 연동되는지 검증
+        await browser.execute(() => {
+            window.dispatchEvent(new KeyboardEvent('keydown', { key: 'l', ctrlKey: true, bubbles: true }));
+        });
+        await browser.waitUntil(
+            async () => browser.execute(() => document.activeElement?.tagName === 'INPUT'),
+            { timeout: 3000, timeoutMsg: 'Ctrl+L 주소창 포커스가 이동하지 않았습니다.' },
+        );
+        await browser.keys([testPageUrl, 'Enter']);
+        await browser.waitUntil(
+            async () => {
+                const tabs = await browser.execute(async () => {
+                    const tauri = (window as unknown as {
+                        __TAURI__?: { core?: { invoke: (cmd: string) => Promise<GetTabsResult> } };
+                    }).__TAURI__;
+                    const res = await tauri?.core?.invoke('browser_get_tabs');
+                    return res?.tabs ?? [];
+                });
+                const active = tabs.find((t) => t.isActive) ?? tabs[0];
+                return Boolean(active && active.url === testPageUrl);
+            },
+            { timeout: 5000, timeoutMsg: '주소창 Enter 입력으로 URL 이동이 반영되지 않았습니다.' },
+        );
     });
 
     it('3. Ctrl+T, Ctrl+Tab, Ctrl+W 단축키로 탭 생성·스위처·닫기가 정상 동작한다', async () => {
