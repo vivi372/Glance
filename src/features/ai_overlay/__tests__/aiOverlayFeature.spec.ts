@@ -109,4 +109,28 @@ describe('ai_overlay feature: API, window mode & store', () => {
     expect(next.stoppedStepId).toBe('step-2');
     expect(next.inlineError?.code).toBe('AI_INLINE_UNAUTHORIZED');
   });
+
+  it('다중 턴 스트리밍(taskId 또는 messageId 변경) 시 이전 streamText를 초기화하고 새 대화 시 lastSentRequest를 비운다', () => {
+    const store = useAiOverlayStore.getState();
+    store.setLastSentRequest({ sessionId: 'sess-1', tabId: 'tab-1', text: '이전 질문' });
+    store.applyStreamChunk('task-1', 'msg-1', '첫 번째 응답');
+    expect(useAiOverlayStore.getState().streamText).toBe('첫 번째 응답');
+
+    store.applyStreamChunk('task-1', 'msg-1', ' 이어짐');
+    expect(useAiOverlayStore.getState().streamText).toBe('첫 번째 응답 이어짐');
+
+    store.applyStreamChunk('task-2', 'msg-2', '두 번째 응답');
+    expect(useAiOverlayStore.getState().streamText).toBe('두 번째 응답');
+
+    store.clearTaskForNewConversation({
+      id: 'sess-2',
+      title: '새 대화',
+      createdAt: '2026-12-17T00:00:00Z',
+      updatedAt: '2026-12-17T00:00:00Z',
+    });
+    const cleared = useAiOverlayStore.getState();
+    expect(cleared.lastSentRequest).toBeNull();
+    expect(cleared.streamText).toBe('');
+    expect(cleared.overlayState).toBe('Launcher');
+  });
 });

@@ -258,6 +258,11 @@ export default function App({ bindings }: { bindings?: Unit6PublishingBindings }
     }
   }, [bindings?.isTauri, bindings?.syncedSplitState]);
 
+  const lastSyncedPlanTaskIdRef = useRef(null);
+  const lastSyncedApprovalIdRef = useRef(null);
+  const lastSyncedQuoteRef = useRef(null);
+  const lastSyncedCropRef = useRef(null);
+
   useEffect(() => {
     if (!bindings?.isTauri || !bindings?.aiOverlay) return;
     const ai = bindings.aiOverlay;
@@ -274,48 +279,126 @@ export default function App({ bindings }: { bindings?: Unit6PublishingBindings }
       ErrorOrAborted: 'result',
     };
     setAiStage(stageMap[ai.overlayState] || 'closed');
-    if (ai.planSteps.length > 0) {
+
+    if (ai.overlayState === 'Protected') {
+      setCmdAiMode(true);
+    }
+
+    if (ai.overlayState === 'Idle') {
+      setResultContent(null);
+      setErrorOrAborted(null);
+      setIsRunningPlan(false);
+      setPlanSteps([]);
+      lastSyncedPlanTaskIdRef.current = null;
+    } else if (ai.planSteps.length === 0) {
+      setIsRunningPlan(false);
+      setPlanSteps([]);
+      lastSyncedPlanTaskIdRef.current = null;
+    } else {
+      const sameTask = Boolean(ai.activeTaskId && lastSyncedPlanTaskIdRef.current === ai.activeTaskId);
+      lastSyncedPlanTaskIdRef.current = ai.activeTaskId ?? null;
       setIsRunningPlan(true);
-      setPlanSteps(
-        ai.planSteps.map((s) => ({
-          id: s.id,
-          label: s.title,
-          enabled: s.included,
-          status:
-            ai.planStepStatuses[s.id] === 'completed'
-              ? 'done'
-              : ai.planStepStatuses[s.id] === 'running'
-                ? 'active'
-                : ai.planStepStatuses[s.id] === 'aborted' || ai.planStepStatuses[s.id] === 'failed'
-                  ? 'stopped'
-                  : 'pending',
-        }))
+      setPlanSteps((prev) =>
+        ai.planSteps.map((s) => {
+          const prevStep = sameTask ? prev.find((p) => p.id === s.id) : undefined;
+          return {
+            id: s.id,
+            label: s.title,
+            enabled: prevStep ? prevStep.enabled : s.included,
+            status:
+              ai.planStepStatuses[s.id] === 'completed'
+                ? 'done'
+                : ai.planStepStatuses[s.id] === 'running'
+                  ? 'active'
+                  : ai.planStepStatuses[s.id] === 'aborted' || ai.planStepStatuses[s.id] === 'failed'
+                    ? 'stopped'
+                    : 'pending',
+          };
+        })
       );
     }
+
+    if (ai.quoteText && ai.quoteText !== lastSyncedQuoteRef.current) {
+      lastSyncedQuoteRef.current = ai.quoteText;
+      setCmdAiMode(true);
+      setTimeout(() => insertInlineChip('quote', `인용: ${ai.quoteText.slice(0, 28)}`), 20);
+    } else if (!ai.quoteText) {
+      lastSyncedQuoteRef.current = null;
+    }
+
+    if (ai.regionCropBase64 && ai.regionCropBase64 !== lastSyncedCropRef.current) {
+      lastSyncedCropRef.current = ai.regionCropBase64;
+      setCmdAiMode(true);
+      setCapturedClip({
+        label: '영역 캡처',
+        rect: { x: 0, y: 0, w: 0, h: 0 },
+        pane: 'left',
+      });
+      setTimeout(() => insertInlineChip('capture', '영역 캡처'), 20);
+    } else if (!ai.regionCropBase64) {
+      lastSyncedCropRef.current = null;
+    }
+
+    if (ai.toolSteps.length > 0) {
+      const latest = ai.toolSteps[ai.toolSteps.length - 1];
+      setStatusStep({
+        key: latest.step,
+        text: `[${latest.step}/${latest.maxSteps}] ${latest.toolName}: ${latest.detail || latest.status}`,
+      });
+    } else if (ai.switchedModel) {
+      setStatusStep({
+        key: 0,
+        text: `화면 분석 모드(${ai.switchedModel.model})로 전환 중...`,
+      });
+    }
+
+    const visionSwitchedLabel = ai.switchedModel
+      ? `${ai.switchedModel.model} (${ai.switchedModel.reason})`
+      : false;
+
     if (ai.streamText) {
       setResultContent({
         title: 'AI 응답',
-        summary: ai.streamText,
-        bullets: [],
+        visionSwitched: visionSwitchedLabel,
+        blocks: ai.streamText.split(/\n\n+/).filter(Boolean),
+      });
+    } else if (ai.overlayState === 'ErrorOrAborted') {
+      setResultContent({
+        title: '작업 중단 또는 오류',
+        visionSwitched: visionSwitchedLabel,
+        blocks: ['실행이 완료되기 전에 중단되었거나 오류가 발생했습니다.'],
       });
     }
+
+    const resolvedStepLabel =
+      ai.planSteps.find((s) => s.id === ai.stoppedStepId)?.title ||
+      ai.stoppedStepId ||
+      '작업 단계';
+
     if (ai.inlineError) {
       const code = ai.inlineError.code;
       const kind =
         code === 'AI_INLINE_UNAUTHORIZED'
-          ? 'auth'
+          ? 'auth_401'
           : code === 'AI_INLINE_CONTEXT_EXCEEDED'
-            ? 'context'
+            ? 'context_overflow'
             : code === 'AI_INLINE_RATE_LIMITED' || code === 'AI_INLINE_TIMEOUT'
-              ? 'retry'
+              ? 'transient'
               : 'aborted';
       setErrorOrAborted({
         kind,
         reason: ai.inlineError.message,
         stoppedStepId: ai.stoppedStepId,
-        stoppedStepLabel: ai.stoppedStepId || '작업 단계',
+        stoppedStepLabel: resolvedStepLabel,
       });
-    } else if (ai.overlayState !== 'ErrorOrAborted') {
+    } else if (ai.overlayState === 'ErrorOrAborted') {
+      setErrorOrAborted({
+        kind: 'aborted',
+        reason: '사용자가 작업을 중단했습니다.',
+        stoppedStepId: ai.stoppedStepId,
+        stoppedStepLabel: resolvedStepLabel,
+      });
+    } else {
       setErrorOrAborted(null);
     }
   }, [bindings?.isTauri, bindings?.aiOverlay]);
@@ -336,19 +419,25 @@ export default function App({ bindings }: { bindings?: Unit6PublishingBindings }
       setAiCursor(null);
     }
     if (h.pendingApproval) {
-      setInlineApproval({
-        x: h.pendingApproval.cursorCoord.x,
-        y: h.pendingApproval.cursorCoord.y,
-        action: h.pendingApproval.toolName,
-        fieldLabel: h.pendingApproval.targetLabel,
-        summary: h.pendingApproval.securityReason || `${h.pendingApproval.targetLabel} 실행 승인`,
-        value: h.pendingApproval.inputValue || '',
-        targetId: h.pendingApproval.actionId,
-        fromPlan: false,
-        rejecting: false,
-        rejectReason: '',
-      });
+      if (lastSyncedApprovalIdRef.current !== h.pendingApproval.actionId) {
+        lastSyncedApprovalIdRef.current = h.pendingApproval.actionId;
+        setInlineApproval({
+          x: h.pendingApproval.cursorCoord.x,
+          y: h.pendingApproval.cursorCoord.y,
+          action: h.pendingApproval.toolName,
+          fieldLabel: h.pendingApproval.targetLabel,
+          targetTag: h.pendingApproval.targetTag,
+          forcedBySecurity: h.pendingApproval.forcedBySecurity,
+          summary: h.pendingApproval.securityReason || `${h.pendingApproval.targetLabel} 실행 승인`,
+          value: h.pendingApproval.inputValue || '',
+          targetId: h.pendingApproval.actionId,
+          fromPlan: false,
+          rejecting: false,
+          rejectReason: '',
+        });
+      }
     } else {
+      lastSyncedApprovalIdRef.current = null;
       setInlineApproval(null);
     }
   }, [bindings?.isTauri, bindings?.hitl]);
@@ -577,6 +666,9 @@ export default function App({ bindings }: { bindings?: Unit6PublishingBindings }
       chip.setAttribute('contenteditable', 'false');
       chip.setAttribute('data-inline-chip', kind);
       chip.setAttribute('data-chip-label', cleanLabel);
+      if (kind === 'tab' && meta) {
+        chip.setAttribute('data-tab-id', meta);
+      }
       chip.className = `glance-inline-chip glance-chip-${kind}`;
 
       const iconSvgMap = {
@@ -655,13 +747,20 @@ export default function App({ bindings }: { bindings?: Unit6PublishingBindings }
   // 에디터 전체 내용(텍스트 + 칩 정보) 파싱
   const parseRichEditor = useCallback(() => {
     const el = richEditorRef.current;
-    if (!el) return { text: '', hasPlan: false, hasCapture: false, tabs: [] };
+    if (!el) return { text: '', hasPlan: false, hasCapture: false, tabs: [], mentionedTabIds: [] };
     const chips = Array.from(el.querySelectorAll('[data-inline-chip]'));
     const hasPlan = chips.some((c) => c.getAttribute('data-inline-chip') === 'plan');
     const hasCapture = chips.some((c) => c.getAttribute('data-inline-chip') === 'capture');
-    const tabLabels = chips
-      .filter((c) => c.getAttribute('data-inline-chip') === 'tab')
-      .map((c) => c.getAttribute('data-chip-label'));
+    const tabChips = chips.filter((c) => c.getAttribute('data-inline-chip') === 'tab');
+    const tabLabels = tabChips.map((c) => c.getAttribute('data-chip-label'));
+    const mentionedTabIds = tabChips
+      .map((c) => {
+        const explicitId = c.getAttribute('data-tab-id');
+        if (explicitId) return explicitId;
+        const label = c.getAttribute('data-chip-label');
+        return tabs.find((t) => t.domain === label)?.id ?? null;
+      })
+      .filter((id): id is string => Boolean(id));
 
     // 칩의 '×' 문자 및 plan 모드 칩을 제외한 순수 프롬프트 조합
     const clone = el.cloneNode(true);
@@ -674,8 +773,9 @@ export default function App({ bindings }: { bindings?: Unit6PublishingBindings }
       hasPlan: hasPlan || text.includes('@plan'),
       hasCapture,
       tabs: tabLabels,
+      mentionedTabIds,
     };
-  }, []);
+  }, [tabs]);
 
   const clearRichEditor = useCallback(() => {
     if (richEditorRef.current) {
@@ -740,6 +840,7 @@ export default function App({ bindings }: { bindings?: Unit6PublishingBindings }
       .forEach((t) => {
         list.push({
           id: `mention-${t.id}`,
+          tabId: t.id,
           kind: 'tab',
           label: t.domain,
           sub: t.title,
@@ -981,6 +1082,9 @@ export default function App({ bindings }: { bindings?: Unit6PublishingBindings }
         else if (mentionMenuOpen) setMentionMenuOpen(false);
         else if (aiStage === 'command' || aiStage === 'interview' || aiStage === 'plan') {
           setAiStage('closed');
+          if (bindings?.isTauri && bindings?.aiOverlay) {
+            bindings.aiOverlay.onSetOverlayState('Idle');
+          }
         } else if (readerTabId) {
           void bindings?.onCloseReader?.();
           setReaderTabId(null);
@@ -1004,10 +1108,16 @@ export default function App({ bindings }: { bindings?: Unit6PublishingBindings }
           e.preventDefault();
           if (aiStage === 'command') {
             setAiStage('closed');
+            if (bindings?.isTauri && bindings?.aiOverlay) {
+              bindings.aiOverlay.onSetOverlayState('Idle');
+            }
           } else {
             setAiStage('command');
             setCmdAiMode(false);
             setCmdQuery('');
+            if (bindings?.isTauri && bindings?.aiOverlay) {
+              bindings.aiOverlay.onSetOverlayState('Launcher');
+            }
           }
         } else if (key === 'l') {
           e.preventDefault();
@@ -1934,6 +2044,7 @@ export default function App({ bindings }: { bindings?: Unit6PublishingBindings }
           text: overridePrompt,
           hasPlan: forcePlan || overridePrompt.includes('@plan'),
           hasCapture: false,
+          mentionedTabIds: [],
         }
       : parseRichEditor();
 
@@ -1946,6 +2057,10 @@ export default function App({ bindings }: { bindings?: Unit6PublishingBindings }
         text: promptText,
         quoteText: bindings.aiOverlay.quoteText ?? undefined,
         regionCropBase64: bindings.aiOverlay.regionCropBase64 ?? undefined,
+        mentionedTabIds:
+          parsed.mentionedTabIds && parsed.mentionedTabIds.length > 0
+            ? parsed.mentionedTabIds
+            : undefined,
         planMode: parsed.hasPlan,
       });
       return;

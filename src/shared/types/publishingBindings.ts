@@ -37,6 +37,7 @@ export interface ClearBrowsingDataOptions {
 }
 
 export interface AiOverlayBindings {
+  activeTaskId?: string | null;
   isConfigured: boolean;
   isAutonomous: boolean;
   overlayState: OverlayState;

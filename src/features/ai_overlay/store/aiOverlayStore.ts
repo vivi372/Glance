@@ -71,6 +71,7 @@ export interface AiOverlayState {
   applyStreamChunk: (taskId: string, messageId: string, delta: string) => void;
   applyToolStep: (payload: AiToolStepPayload) => void;
   applyTaskFinished: (payload: AiTaskFinishedPayload) => void;
+  resetTurnBeforeSend: () => void;
   clearTaskForNewConversation: (nextSession: ChatSessionDto) => void;
   reset: () => void;
 }
@@ -162,12 +163,16 @@ export const useAiOverlayStore = create<AiOverlayState>((set) => ({
     })),
 
   applyStreamChunk: (taskId, messageId, delta) =>
-    set((state) => ({
-      activeTaskId: taskId,
-      activeMessageId: messageId,
-      overlayState: 'StreamingOverlay',
-      streamText: state.streamText + delta,
-    })),
+    set((state) => {
+      const isNewStream =
+        state.activeTaskId !== taskId || state.activeMessageId !== messageId;
+      return {
+        activeTaskId: taskId,
+        activeMessageId: messageId,
+        overlayState: 'StreamingOverlay',
+        streamText: isNewStream ? delta : state.streamText + delta,
+      };
+    }),
 
   applyToolStep: (payload) =>
     set((state) => {
@@ -198,6 +203,23 @@ export const useAiOverlayStore = create<AiOverlayState>((set) => ({
       planStepStatuses: state.planStepStatuses,
     })),
 
+  resetTurnBeforeSend: () =>
+    set({
+      switchedModel: null,
+      quoteText: null,
+      regionCropBase64: null,
+      interviewReason: null,
+      interviewQuestions: [],
+      planSteps: [],
+      planStepStatuses: {},
+      toolSteps: [],
+      streamText: '',
+      activeMessageId: null,
+      stoppedStepId: null,
+      lastOutcome: null,
+      inlineError: null,
+    }),
+
   clearTaskForNewConversation: (nextSession) =>
     set({
       session: nextSession,
@@ -220,6 +242,7 @@ export const useAiOverlayStore = create<AiOverlayState>((set) => ({
       stoppedStepId: null,
       lastOutcome: null,
       inlineError: null,
+      lastSentRequest: null,
       overlayOpacity: OVERLAY_ACTIVE_OPACITY,
       isOverlayFocused: true,
     }),

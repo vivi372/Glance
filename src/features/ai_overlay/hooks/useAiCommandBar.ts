@@ -17,6 +17,7 @@ export function useAiCommandBar() {
   const setActiveTaskId = useAiOverlayStore((s) => s.setActiveTaskId);
   const setLastSentRequest = useAiOverlayStore((s) => s.setLastSentRequest);
   const setOverlayState = useAiOverlayStore((s) => s.setOverlayState);
+  const resetTurnBeforeSend = useAiOverlayStore((s) => s.resetTurnBeforeSend);
   const clearTaskForNewConversation = useAiOverlayStore((s) => s.clearTaskForNewConversation);
 
   const refreshSession = useCallback(async () => {
@@ -64,22 +65,24 @@ export function useAiCommandBar() {
         ...params,
         sessionId: currentSessionId,
       };
+      resetTurnBeforeSend();
       setLastSentRequest(req);
       const res = await aiOverlayApi.sendMessage(req);
       setActiveTaskId(res.taskId);
       return res;
     },
-    [hydrateSession, session?.id, setActiveTaskId, setLastSentRequest],
+    [hydrateSession, resetTurnBeforeSend, session?.id, setActiveTaskId, setLastSentRequest],
   );
 
   const retryLastMessage = useCallback(async () => {
     if (!lastSentRequest) {
       return null;
     }
+    resetTurnBeforeSend();
     const res = await aiOverlayApi.sendMessage(lastSentRequest);
     setActiveTaskId(res.taskId);
     return res;
-  }, [lastSentRequest, setActiveTaskId]);
+  }, [lastSentRequest, resetTurnBeforeSend, setActiveTaskId]);
 
   const abortTask = useCallback(
     async (targetTaskId?: string) => {

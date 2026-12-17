@@ -214,6 +214,7 @@ export function App() {
       syncedDownloads: downloads.items,
       syncedSettings: generalSettings.settings,
       aiOverlay: {
+        activeTaskId: aiOverlayState.activeTaskId,
         isConfigured: aiOverlayState.isConfigured,
         isAutonomous: aiOverlayState.isAutonomous,
         overlayState: aiOverlayState.overlayState,
