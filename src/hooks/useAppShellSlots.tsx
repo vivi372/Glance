@@ -1,0 +1,253 @@
+import type { Unit6PublishingBindings } from '../shared/types/publishingBindings';
+import { WebViewPaneContent } from '../features/browser/components/WebViewPaneContent';
+import { SettingsInternalPage } from '../features/settings/components/SettingsInternalPage';
+import { DownloadsInternalPage } from '../features/downloads/components/DownloadsInternalPage';
+
+function resolveProviderType(modelName: string) {
+  const lower = modelName.toLowerCase();
+  if (lower.includes('gemini')) return 'gemini' as const;
+  if (lower.includes('ollama')) return 'ollama' as const;
+  return 'openai_compat' as const;
+}
+
+/**
+ * `AppShell`의 내부 페이지(`SettingsInternalPage`, `DownloadsInternalPage`)와 웹뷰 패널 슬롯을 조립한다.
+ */
+export function useAppShellSlots(
+  st: any,
+  bindings: Unit6PublishingBindings | undefined,
+  browserActions: any,
+  paneInteractions: any,
+  richEditor: any,
+  aiDemo: any,
+  switcherActions: any,
+) {
+  const handleFocusPane = (pane: 'left' | 'right') => {
+    st.setFocusedPane(pane);
+    if (st.aiStage === 'result') st.setResultFocused(false);
+  };
+
+  const handleAskSelectionQuote = (text: string) => {
+    const snippet = text.length > 26 ? `${text.slice(0, 26)}...` : text;
+    st.setSelectionPopup(null);
+    st.setAiStage('command');
+    richEditor.activateAiMode('');
+    setTimeout(() => richEditor.insertInlineChip('quote', `인용: ${snippet}`), 50);
+    window.getSelection()?.removeAllRanges();
+  };
+
+  const handleExitReader = () => {
+    void bindings?.onCloseReader?.();
+    st.setReaderTabId(null);
+  };
+
+  const handleOpenPreviewFromMenu = (tab: any) => {
+    void bindings?.onOpenPreview?.(tab.url);
+    st.setMiniPreview({ title: tab.title, domain: tab.domain, url: tab.url });
+  };
+
+  const handleToggleReaderMode = (tabId: string) => {
+    if (st.readerTabId === tabId) {
+      void bindings?.onCloseReader?.();
+      st.setReaderTabId(null);
+    } else {
+      void bindings?.onOpenReader?.(tabId);
+      st.setReaderTabId(tabId);
+    }
+  };
+
+  const handleAskAiFromMenu = () => {
+    st.setAiStage('command');
+    richEditor.activateAiMode('');
+  };
+
+  const handleOpenShiftPreview = (previewUrl: string) => {
+    void bindings?.onOpenPreview?.(previewUrl);
+    st.setMiniPreview({ title: 'Tauri v2 WebView2 컴포지션 아키텍처 문서', domain: 'docs.tauri.app', url: previewUrl });
+  };
+
+  const handleToggleAudioPlaying = (tabId: string) => {
+    st.setTabs((prev: any[]) => prev.map((t) => (t.id === tabId ? { ...t, audioPlaying: !t.audioPlaying } : t)));
+  };
+
+  const handleClearData = (opts: { cookies?: boolean; cache?: boolean; history?: boolean }) => {
+    void bindings?.onClearBrowsingData?.({
+      clearCookies: Boolean(opts.cookies),
+      clearCache: Boolean(opts.cache),
+      clearHistory: Boolean(opts.history),
+    });
+    const cleared = [opts.cookies && '쿠키', opts.cache && '캐시', opts.history && '방문 기록'].filter(Boolean).join(', ');
+    st.showToast(`${cleared} 데이터를 초기화했습니다.`);
+  };
+
+  const handleCancelDownload = (id: string) => {
+    void bindings?.onCancelDownload?.(id);
+    st.setDownloads((prev: any[]) => prev.map((d) => (d.id === id ? { ...d, status: 'cancelled' } : d)));
+    st.showToast('다운로드를 취소했습니다.');
+  };
+
+  const handleOpenDownload = (dl: any) => {
+    void bindings?.onOpenDownload?.(dl.id);
+    st.showToast(`${dl.filename} 파일을 열었습니다.`);
+  };
+
+  const handleOpenFolder = (dl: any) => {
+    void bindings?.onOpenDownloadFolder?.(dl.id);
+    st.showToast(`${dl.filename}이(가) 저장된 폴더를 열었습니다.`);
+  };
+
+  const handleRemoveDownload = (id: string) => {
+    void bindings?.onRemoveDownload?.(id);
+    st.setDownloads((prev: any[]) => prev.filter((d) => d.id !== id));
+  };
+
+  const handleClearDownloads = () => {
+    void bindings?.onClearDownloadHistory?.();
+    st.setDownloads((prev: any[]) => prev.filter((d) => d.status === 'downloading'));
+    st.showToast('완료된 다운로드 기록을 비웠습니다.');
+  };
+
+  const renderSettingsSlot = (tabId: string) => (
+    <SettingsInternalPage
+      isDefaultBrowser={st.isDefaultBrowser}
+      setIsDefaultBrowser={(val: boolean) => {
+        if (val) void bindings?.onOpenDefaultBrowserSettings?.();
+        st.setIsDefaultBrowser(val);
+      }}
+      darkMode={st.darkMode}
+      setDarkMode={(val: boolean) => {
+        void bindings?.onUpdateSettings?.({ theme: val ? 'dark' : 'light' });
+        st.setDarkMode(val);
+      }}
+      dockAutoHide={st.dockAutoHide}
+      setDockAutoHide={(val: boolean) => {
+        void bindings?.onUpdateSettings?.({ dockAutoHide: val });
+        st.setDockAutoHide(val);
+      }}
+      pinned={st.pinned}
+      setPinned={(val: boolean) => {
+        void bindings?.onToggleAlwaysOnTop?.(val);
+        st.setPinned(val);
+      }}
+      primaryProvider={st.primaryProvider}
+      setPrimaryProvider={(val: string) => {
+        void bindings?.onSaveProvider?.({ providerType: resolveProviderType(val), model: val, setActive: true });
+        st.setPrimaryProvider(val);
+      }}
+      apiConfigured={st.apiConfigured}
+      setApiConfigured={st.setApiConfigured}
+      visionAutoSwitch={st.visionAutoSwitch}
+      setVisionAutoSwitch={(val: boolean) => {
+        void bindings?.onUpdateSettings?.({ autoSwitchVision: val });
+        st.setVisionAutoSwitch(val);
+      }}
+      distractionFreeEnabled={st.distractionFreeEnabled}
+      setDistractionFreeEnabled={(val: boolean) => {
+        void bindings?.onUpdateSettings?.({ adblockEnabled: val });
+        st.setDistractionFreeEnabled(val);
+      }}
+      distractionExceptions={st.distractionExceptions}
+      setDistractionExceptions={(val: string[] | ((prev: string[]) => string[])) => {
+        const nextList = typeof val === 'function' ? val(st.distractionExceptions) : val;
+        void bindings?.onUpdateSettings?.({ adblockExceptions: nextList });
+        st.setDistractionExceptions(nextList);
+      }}
+      boosts={st.boosts}
+      setBoosts={st.setBoosts}
+      onClearBrowsingData={handleClearData}
+      onTestConnection={() =>
+        void bindings?.onTestProviderConnection?.({ providerType: resolveProviderType(st.primaryProvider), model: st.primaryProvider })
+      }
+      onUpsertBoost={(boost: any) => void bindings?.onUpsertBoost?.(boost)}
+      onDeleteBoost={(id: string) => void bindings?.onDeleteBoost?.(id)}
+      syncedProviders={bindings?.syncedProviders}
+      blockedDomains={bindings?.syncedBlockedDomains}
+      onUpsertBlockedDomain={(domainPattern: string, isEnabled: boolean) =>
+        void bindings?.onUpsertBlockedDomain?.(domainPattern, isEnabled)
+      }
+      onDeleteBlockedDomain={(id: string) => void bindings?.onDeleteBlockedDomain?.(id)}
+      sitePermissions={bindings?.syncedSitePermissions}
+      onUpsertSitePermission={(domain: string, permissionType: any, decision: any) =>
+        void bindings?.onUpsertSitePermission?.(domain, permissionType, decision)
+      }
+      onClosePage={() => browserActions.handleCloseTab(tabId)}
+      showToast={st.showToast}
+    />
+  );
+
+  const renderDownloadsSlot = (tabId: string) => (
+    <DownloadsInternalPage
+      downloads={st.downloads}
+      onTriggerSampleDownload={browserActions.triggerSampleDownload}
+      onCancelDownload={handleCancelDownload}
+      onOpenDownload={handleOpenDownload}
+      onOpenFolder={handleOpenFolder}
+      onRemoveDownload={handleRemoveDownload}
+      onClearAll={handleClearDownloads}
+      onClosePage={() => browserActions.handleCloseTab(tabId)}
+    />
+  );
+
+  const renderPane = (pane: 'left' | 'right', tab: any, paneStyle: React.CSSProperties) => (
+    <WebViewPaneContent
+      key={pane}
+      pane={pane}
+      tab={tab}
+      paneStyle={paneStyle}
+      paneRef={paneInteractions.getPaneRef(pane)}
+      bindings={bindings}
+      splitTabId={st.splitTabId}
+      focusedPane={st.focusedPane}
+      splitRatio={st.splitRatio}
+      splitBubblePos={st.splitBubblePos}
+      draggingBubblePane={st.draggingBubblePane}
+      pinned={st.pinned}
+      readerTabId={st.readerTabId}
+      tabSwitcherOpen={st.tabSwitcherOpen}
+      selectionPopup={st.selectionPopup}
+      capturePane={st.capturePane}
+      captureRect={st.captureRect}
+      capturedClip={st.capturedClip}
+      contextMenu={st.contextMenu}
+      mockEmail={st.mockEmail}
+      mockFrequency={st.mockFrequency}
+      aiCursor={st.aiCursor}
+      aiStage={st.aiStage}
+      inlineApproval={st.inlineApproval}
+      targetEmailRef={st.targetEmailRef}
+      targetSelectRef={st.targetSelectRef}
+      settingsSlot={renderSettingsSlot(tab.id)}
+      downloadsSlot={renderDownloadsSlot(tab.id)}
+      onFocusPane={handleFocusPane}
+      onPaneContextMenu={paneInteractions.handlePaneContextMenu}
+      onPaneMouseUp={paneInteractions.handlePaneMouseUp}
+      onBubbleDragStart={paneInteractions.handleBubbleDragStart}
+      onSwapSplitPanes={browserActions.handleSwapSplitPanes}
+      onCloseSplitPane={browserActions.handleCloseSplitPane}
+      onAskSelectionQuote={handleAskSelectionQuote}
+      onRefresh={browserActions.handleRefresh}
+      onExitReader={handleExitReader}
+      onCaptureMouseDown={paneInteractions.handleCaptureMouseDown}
+      onDismissContextMenu={() => st.setContextMenu(null)}
+      onShowToast={(msg) => st.showToast(msg)}
+      onNewTab={browserActions.handleNewTab}
+      onOpenPreview={handleOpenPreviewFromMenu}
+      onToggleSplitMode={() => browserActions.handleToggleSplitMode()}
+      onToggleTranslate={browserActions.handleToggleTranslate}
+      onToggleReaderMode={handleToggleReaderMode}
+      onAskAiFromMenu={handleAskAiFromMenu}
+      onStartCaptureFromMenu={(p) => st.setCapturePane(p)}
+      onOpenSettings={() => browserActions.openInternalTab('settings')}
+      onToggleAudioPlaying={handleToggleAudioPlaying}
+      onToggleMuteTab={switcherActions.onToggleMuteTab}
+      onOpenShiftPreview={handleOpenShiftPreview}
+      onStartCursorActionFlow={aiDemo.startCursorActionFlow}
+      onChangeMockEmail={st.setMockEmail}
+      onChangeMockFrequency={st.setMockFrequency}
+      onAbortAi={aiDemo.handleAbortAi}
+      onTriggerSampleDownload={browserActions.triggerSampleDownload}
+    />
+  );
+
+  return { renderPane };
+}

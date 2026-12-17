@@ -144,11 +144,14 @@ export function WebViewPaneContent({
     onCloseSplitPane(pane);
   };
 
-  const bubbleClass = isFocused
-    ? 'opacity-100 bg-[var(--bg-dock)] text-[var(--text-on-dock)]'
-    : isDraggingThisBubble
-      ? 'opacity-100 bg-[var(--bg-surface)]/95 text-[var(--text-primary)] ring-1 ring-inset ring-[var(--accent-signal)]/50'
-      : 'opacity-0 group-hover/pane:opacity-100 bg-[var(--bg-surface)]/95 text-[var(--text-primary)] ring-1 ring-inset ring-[var(--ring-subtle)]';
+  let bubbleClass =
+    'opacity-0 group-hover/pane:opacity-100 bg-[var(--bg-surface)]/95 text-[var(--text-primary)] ring-1 ring-inset ring-[var(--ring-subtle)]';
+  if (isFocused) {
+    bubbleClass = 'opacity-100 bg-[var(--bg-dock)] text-[var(--text-on-dock)]';
+  } else if (isDraggingThisBubble) {
+    bubbleClass =
+      'opacity-100 bg-[var(--bg-surface)]/95 text-[var(--text-primary)] ring-1 ring-inset ring-[var(--accent-signal)]/50';
+  }
 
   return (
     <section

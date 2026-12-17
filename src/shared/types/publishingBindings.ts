@@ -94,7 +94,7 @@ export interface HitlBindings {
 }
 
 /**
- * `GlancePublishing` 퍼블리싱 UI를 `features/`(`browser`, `downloads`, `settings`, `ai_overlay`, `hitl`)에
+ * `AppShell` 조립부를 `features/`(`browser`, `downloads`, `settings`, `ai_overlay`, `hitl`)에
  * 비침습적으로 바인딩하기 위한 선택적 어댑터 인터페이스.
  */
 export interface Unit6PublishingBindings {

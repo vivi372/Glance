@@ -116,6 +116,11 @@ export function PaneContextMenu({
     onShowToast(`외부 기본 브라우저로 ${tab.domain}을(를) 열었습니다.`);
   };
 
+  const handleQuickActionClick = (fn: () => void) => {
+    onDismiss();
+    fn();
+  };
+
   return (
     <div
       onClick={(e) => e.stopPropagation()}
@@ -127,10 +132,7 @@ export function PaneContextMenu({
           <button
             key={label}
             title={label}
-            onClick={() => {
-              onDismiss();
-              fn();
-            }}
+            onClick={() => handleQuickActionClick(fn)}
             className="h-7 rounded-lg flex items-center justify-center text-[var(--text-muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
           >
             <Icon className="w-3.5 h-3.5" strokeWidth={1.5} />

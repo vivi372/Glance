@@ -31,7 +31,7 @@ function EventsHarness() {
   return null;
 }
 
-describe('browser lifecycle & GlancePublishing DOM integration', () => {
+describe('browser lifecycle & AppShell DOM integration', () => {
   let container: HTMLDivElement;
   let root: Root;
 
@@ -200,7 +200,7 @@ describe('browser lifecycle & GlancePublishing DOM integration', () => {
     }
   });
 
-  it('GlancePublishing이 errorByTab [다시 시도], dockDownloadProgress 링, Ctrl+F 인라인 찾기 및 findResult를 렌더링한다', async () => {
+  it('AppShell이 errorByTab [다시 시도], dockDownloadProgress 링, Ctrl+F 인라인 찾기 및 findResult를 렌더링한다', async () => {
     const onHistoryAction = vi.fn();
     const onFindInPage = vi.fn();
 

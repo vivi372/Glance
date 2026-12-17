@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef } from 'react';
+import { useCallback } from 'react';
 import type { Unit6PublishingBindings } from '../../../shared/types/publishingBindings';
 
 interface UseBrowserShellActionsOptions {
@@ -11,25 +11,16 @@ interface UseBrowserShellActionsOptions {
   activeTab: any;
   activeTabId: string;
   splitRatio: number;
-  isSplitResizing: boolean;
   readerTabId: string | null;
-  capturePane: string | null;
-  mainStageRef: React.RefObject<HTMLDivElement | null>;
-  leftPaneRef: React.RefObject<HTMLElement | null>;
-  rightPaneRef: React.RefObject<HTMLElement | null>;
   addressInputRef: React.RefObject<HTMLInputElement | null>;
   timersRef: React.MutableRefObject<any[]>;
   revealDockNow: () => void;
   showToast: (msg: string, actionLabel?: string | null, onAction?: (() => void) | null) => void;
-  activateAiMode: (initialText?: string) => void;
-  insertInlineChip: (kind: string, rawLabel: string, meta?: string) => void;
   setTabs: (updater: any) => void;
   setClosedTabs: (updater: any) => void;
   setLeftTabId: (id: string) => void;
   setSplitTabId: (id: string | null) => void;
   setFocusedPane: (updater: any) => void;
-  setSplitRatio: (ratio: number) => void;
-  setIsSplitResizing: (v: boolean) => void;
   setReaderTabId: (id: string | null) => void;
   setIsLoadingPage: (v: boolean) => void;
   setDockMoreOpen: (v: boolean) => void;
@@ -38,100 +29,40 @@ interface UseBrowserShellActionsOptions {
   setDockExpanded: (v: boolean) => void;
   setAddressDraft: (v: string) => void;
   setDownloads: (updater: any) => void;
-  setSelectionPopup: (v: any) => void;
-  setCapturePane: (v: string | null) => void;
-  setCaptureRect: (v: any) => void;
-  setCapturedClip: (v: any) => void;
-  setAiStage: (v: string) => void;
-  setSplitBubblePos: (updater: any) => void;
-  setDraggingBubblePane: (pane: string | null) => void;
 }
 
 /**
- * 탭·2분할·네비게이션·우클릭 메뉴·영역 캡처 등 브라우저 Shell 액션 핸들러를 제공한다.
+ * 탭 생성·닫기·복구, 2분할 전환·교체, 네비게이션, 번역 및 다운로드 액션 핸들러를 제공한다.
  */
-export function useBrowserShellActions(opts: UseBrowserShellActionsOptions) {
-  const {
-    bindings,
-    tabs,
-    closedTabs,
-    leftTabId,
-    splitTabId,
-    focusedPane,
-    activeTab,
-    activeTabId,
-    splitRatio,
-    isSplitResizing,
-    readerTabId,
-    capturePane,
-    mainStageRef,
-    leftPaneRef,
-    rightPaneRef,
-    addressInputRef,
-    timersRef,
-    revealDockNow,
-    showToast,
-    activateAiMode,
-    insertInlineChip,
-    setTabs,
-    setClosedTabs,
-    setLeftTabId,
-    setSplitTabId,
-    setFocusedPane,
-    setSplitRatio,
-    setIsSplitResizing,
-    setReaderTabId,
-    setIsLoadingPage,
-    setDockMoreOpen,
-    setContextMenu,
-    setTabSwitcherOpen,
-    setDockExpanded,
-    setAddressDraft,
-    setDownloads,
-    setSelectionPopup,
-    setCapturePane,
-    setCaptureRect,
-    setCapturedClip,
-    setAiStage,
-    setSplitBubblePos,
-    setDraggingBubblePane,
-  } = opts;
-
-  const splitRatioRef = useRef(splitRatio);
-  const captureStartRef = useRef<{ x: number; y: number } | null>(null);
-  const captureRectRef = useRef<{ x: number; y: number; w: number; h: number } | null>(null);
-
-  useEffect(() => {
-    splitRatioRef.current = splitRatio;
-  }, [splitRatio]);
-
-  useEffect(() => {
-    if (!isSplitResizing) return;
-    let latestRatio = splitRatioRef.current;
-    const onMove = (e: MouseEvent) => {
-      if (!mainStageRef.current) return;
-      const rect = mainStageRef.current.getBoundingClientRect();
-      if (rect.width <= 0) return;
-      const minPct = rect.width >= 640 ? (320 / rect.width) * 100 : 25;
-      const maxPct = 100 - minPct;
-      const pct = ((e.clientX - rect.left) / rect.width) * 100;
-      latestRatio = Math.min(maxPct, Math.max(minPct, pct));
-      setSplitRatio(latestRatio);
-    };
-    const onUp = () => {
-      setIsSplitResizing(false);
-      if (splitTabId) {
-        void bindings?.onToggleSplitView?.(true, splitTabId, latestRatio / 100);
-      }
-    };
-    window.addEventListener('mousemove', onMove);
-    window.addEventListener('mouseup', onUp);
-    return () => {
-      window.removeEventListener('mousemove', onMove);
-      window.removeEventListener('mouseup', onUp);
-    };
-  }, [isSplitResizing, splitTabId, bindings, mainStageRef, setIsSplitResizing, setSplitRatio]);
-
+export function useBrowserShellActions({
+  bindings,
+  tabs,
+  closedTabs,
+  leftTabId,
+  splitTabId,
+  focusedPane,
+  activeTab,
+  activeTabId,
+  splitRatio,
+  readerTabId,
+  addressInputRef,
+  timersRef,
+  revealDockNow,
+  showToast,
+  setTabs,
+  setClosedTabs,
+  setLeftTabId,
+  setSplitTabId,
+  setFocusedPane,
+  setReaderTabId,
+  setIsLoadingPage,
+  setDockMoreOpen,
+  setContextMenu,
+  setTabSwitcherOpen,
+  setDockExpanded,
+  setAddressDraft,
+  setDownloads,
+}: UseBrowserShellActionsOptions) {
   const triggerLocalLoadingPulse = useCallback(() => {
     setIsLoadingPage(true);
     const tid = setTimeout(() => setIsLoadingPage(false), 550);
@@ -448,133 +379,6 @@ export function useBrowserShellActions(opts: UseBrowserShellActionsOptions) {
     timersRef.current.push(tid);
   }, [activeTab.domain, openInternalTab, setDownloads, showToast, timersRef]);
 
-  const getPaneRef = useCallback(
-    (pane: 'left' | 'right') => (pane === 'right' ? rightPaneRef : leftPaneRef),
-    [leftPaneRef, rightPaneRef],
-  );
-
-  const handlePaneContextMenu = useCallback(
-    (e: React.MouseEvent, pane: 'left' | 'right', tab: any) => {
-      if (tab.type === 'settings' || tab.type === 'downloads') return;
-      e.preventDefault();
-      setFocusedPane(pane);
-      const paneEl = getPaneRef(pane).current;
-      if (!paneEl) return;
-      const isOnImage = Boolean((e.target as HTMLElement).closest('[data-saveable-image]'));
-      const rect = paneEl.getBoundingClientRect();
-      const x = Math.min(e.clientX - rect.left, Math.max(8, rect.width - 230));
-      const y = Math.min(e.clientY - rect.top, Math.max(8, rect.height - 390));
-      setContextMenu({ pane, x: Math.max(8, x), y: Math.max(8, y), isOnImage });
-      setSelectionPopup(null);
-    },
-    [getPaneRef, setContextMenu, setFocusedPane, setSelectionPopup],
-  );
-
-  const handlePaneMouseUp = useCallback(
-    (pane: 'left' | 'right') => {
-      if (capturePane) return;
-      const sel = window.getSelection();
-      const text = sel?.toString().trim();
-      const paneEl = getPaneRef(pane).current;
-      if (text && text.length > 3 && paneEl && sel && sel.rangeCount > 0) {
-        const rangeRect = sel.getRangeAt(0).getBoundingClientRect();
-        const paneRect = paneEl.getBoundingClientRect();
-        if (rangeRect.left >= paneRect.left && rangeRect.right <= paneRect.right + 20 && rangeRect.top >= paneRect.top) {
-          setSelectionPopup({
-            pane,
-            text,
-            x: Math.min(Math.max(80, rangeRect.left - paneRect.left + rangeRect.width / 2), paneRect.width - 80),
-            y: Math.max(12, rangeRect.top - paneRect.top - 42),
-          });
-          return;
-        }
-      }
-      setSelectionPopup(null);
-    },
-    [capturePane, getPaneRef, setSelectionPopup],
-  );
-
-  const handleCaptureMouseDown = useCallback(
-    (e: React.MouseEvent, pane: 'left' | 'right', tab: any) => {
-      e.preventDefault();
-      e.stopPropagation();
-      const paneEl = getPaneRef(pane).current;
-      if (!paneEl) return;
-      const box = paneEl.getBoundingClientRect();
-      const startX = Math.min(Math.max(0, e.clientX - box.left), box.width);
-      const startY = Math.min(Math.max(0, e.clientY - box.top), box.height);
-      captureStartRef.current = { x: startX, y: startY };
-      const initial = { x: startX, y: startY, w: 0, h: 0 };
-      captureRectRef.current = initial;
-      setCaptureRect(initial);
-
-      const onWinMove = (mv: MouseEvent) => {
-        if (!captureStartRef.current) return;
-        const curBox = paneEl.getBoundingClientRect();
-        const cx = Math.min(Math.max(0, mv.clientX - curBox.left), curBox.width);
-        const cy = Math.min(Math.max(0, mv.clientY - curBox.top), curBox.height);
-        const sx = captureStartRef.current.x;
-        const sy = captureStartRef.current.y;
-        const next = { x: Math.min(sx, cx), y: Math.min(sy, cy), w: Math.abs(cx - sx), h: Math.abs(cy - sy) };
-        captureRectRef.current = next;
-        setCaptureRect(next);
-      };
-
-      const onWinUp = () => {
-        window.removeEventListener('mousemove', onWinMove);
-        window.removeEventListener('mouseup', onWinUp);
-        const rect = captureRectRef.current;
-        captureStartRef.current = null;
-        captureRectRef.current = null;
-        setCapturePane(null);
-        setCaptureRect(null);
-        if (rect && rect.w > 8 && rect.h > 8) {
-          const label = `영역 캡처 (${Math.round(rect.w)}x${Math.round(rect.h)})`;
-          setCapturedClip({ label, domain: tab.domain, pane, tabId: tab.id, rect });
-          setAiStage('command');
-          activateAiMode('');
-          setTimeout(() => insertInlineChip('capture', label), 50);
-        }
-      };
-
-      window.addEventListener('mousemove', onWinMove);
-      window.addEventListener('mouseup', onWinUp);
-    },
-    [activateAiMode, getPaneRef, insertInlineChip, setAiStage, setCapturePane, setCaptureRect, setCapturedClip],
-  );
-
-  const handleBubbleDragStart = useCallback(
-    (e: React.MouseEvent, pane: 'left' | 'right') => {
-      e.preventDefault();
-      e.stopPropagation();
-      const paneEl = getPaneRef(pane).current;
-      if (!paneEl) return;
-      const bubbleEl = (e.currentTarget as HTMLElement).closest('[data-split-bubble]');
-      if (!bubbleEl) return;
-      const bubbleBox = bubbleEl.getBoundingClientRect();
-      const offsetX = e.clientX - bubbleBox.left;
-      const offsetY = e.clientY - bubbleBox.top;
-      setDraggingBubblePane(pane);
-
-      const onMove = (mv: MouseEvent) => {
-        const curPaneBox = paneEl.getBoundingClientRect();
-        const maxX = Math.max(8, curPaneBox.width - bubbleBox.width - 8);
-        const maxY = Math.max(8, curPaneBox.height - bubbleBox.height - 8);
-        const nextX = Math.min(Math.max(8, mv.clientX - curPaneBox.left - offsetX), maxX);
-        const nextY = Math.min(Math.max(8, mv.clientY - curPaneBox.top - offsetY), maxY);
-        setSplitBubblePos((prev: any) => ({ ...prev, [pane]: { x: nextX, y: nextY } }));
-      };
-      const onUp = () => {
-        window.removeEventListener('mousemove', onMove);
-        window.removeEventListener('mouseup', onUp);
-        setDraggingBubblePane(null);
-      };
-      window.addEventListener('mousemove', onMove);
-      window.addEventListener('mouseup', onUp);
-    },
-    [getPaneRef, setDraggingBubblePane, setSplitBubblePos],
-  );
-
   return {
     handleRefresh,
     assignActivePaneTab,
@@ -588,10 +392,5 @@ export function useBrowserShellActions(opts: UseBrowserShellActionsOptions) {
     navigateToUrl,
     handleToggleTranslate,
     triggerSampleDownload,
-    getPaneRef,
-    handlePaneContextMenu,
-    handlePaneMouseUp,
-    handleCaptureMouseDown,
-    handleBubbleDragStart,
   };
 }

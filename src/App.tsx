@@ -38,7 +38,7 @@ function guardTauri(fn: () => Promise<unknown>): void {
 
 /**
  * Glance 데스크톱 셸 루트 컴포넌트.
- * `browser`, `downloads`, `settings`, `ai_overlay`, `hitl` 피처의 상태/IPC 훅을 비침습 바인딩으로 `GlancePublishing`에 연결한다.
+ * `browser`, `downloads`, `settings`, `ai_overlay`, `hitl` 피처의 상태/IPC 훅을 최상위 `AppShell`에 연결한다.
  */
 export function App() {
   const viewportRef = useRef<HTMLElement | null>(null);

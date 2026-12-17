@@ -34,6 +34,7 @@ interface UseBrowserShellSyncOptions {
   setPrimaryProvider: (v: string) => void;
   setApiConfigured: (v: boolean) => void;
   setTabThumbnails: (thumbs: Record<string, string>) => void;
+  setBoosts: (boosts: any[]) => void;
 }
 
 /**
@@ -68,6 +69,7 @@ export function useBrowserShellSync({
   setPrimaryProvider,
   setApiConfigured,
   setTabThumbnails,
+  setBoosts,
 }: UseBrowserShellSyncOptions) {
   const [remoteAutocomplete, setRemoteAutocomplete] = useState<{
     inlineSuggestion?: string;
@@ -93,6 +95,20 @@ export function useBrowserShellSync({
     setPinned(bindings.syncedSettings.alwaysOnTop);
     setDistractionFreeEnabled(bindings.syncedSettings.adblockEnabled);
   }, [bindings?.syncedSettings, setDockAutoHide, setPinned, setDistractionFreeEnabled]);
+
+  useEffect(() => {
+    if (!bindings?.isTauri || !bindings?.syncedBoosts) return;
+    setBoosts(
+      bindings.syncedBoosts.map((b) => ({
+        id: b.id,
+        name: b.domainPattern,
+        domainPattern: b.domainPattern,
+        customCss: b.customCss,
+        customJs: b.customJs,
+        isEnabled: b.isEnabled,
+      })),
+    );
+  }, [bindings?.isTauri, bindings?.syncedBoosts, setBoosts]);
 
   useEffect(() => {
     if (!bindings?.isTauri || !bindings?.syncedDownloads) return;
