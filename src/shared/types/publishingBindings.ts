@@ -1,0 +1,39 @@
+import type { MutableRefObject } from 'react';
+import type {
+  AppSettingsDto,
+  DownloadDto,
+  HistoryActionType,
+  ResolvedTheme,
+  TabDto,
+} from './ipc';
+
+/**
+ * `GlancePublishing` 퍼블리싱 UI를 `features/`(`browser`, `downloads`, `settings`)에
+ * 비침습적으로 바인딩하기 위한 선택적 어댑터 인터페이스.
+ */
+export interface Unit6PublishingBindings {
+  viewportRef?: MutableRefObject<HTMLElement | null>;
+  onActiveUrlChange?: (url: string | undefined) => void;
+  onOverlayOpenChange?: (open: boolean) => void;
+  onNavigate?: (tabId: string, rawInput: string) => Promise<void> | void;
+  onActivateTab?: (tabId: string) => Promise<void> | void;
+  onCloseTab?: (tabId: string) => Promise<void> | void;
+  onReopenClosedTab?: () => Promise<void> | void;
+  onTogglePinTab?: (tabId: string) => Promise<void> | void;
+  onToggleMuteTab?: (tabId: string) => Promise<void> | void;
+  onToggleTranslate?: (tabId: string) => Promise<void> | void;
+  onHistoryAction?: (tabId: string, action: HistoryActionType) => Promise<void> | void;
+  onToggleAlwaysOnTop?: (pinned: boolean) => Promise<void> | void;
+  onUpdateSettings?: (patch: Partial<AppSettingsDto>) => Promise<void> | void;
+  onOpenDefaultBrowserSettings?: () => Promise<void> | void;
+  onClearBrowsingData?: (scope: 'history' | 'cookies' | 'cache' | 'all') => Promise<void> | void;
+  onCancelDownload?: (downloadId: string) => Promise<void> | void;
+  onOpenDownload?: (downloadId: string) => Promise<void> | void;
+  onOpenDownloadFolder?: (downloadId: string) => Promise<void> | void;
+  onRemoveDownload?: (downloadId: string) => Promise<void> | void;
+  dockDownloadProgress?: number | null;
+  resolvedTheme?: ResolvedTheme;
+  syncedTabs?: TabDto[];
+  syncedDownloads?: DownloadDto[];
+  syncedSettings?: AppSettingsDto;
+}
