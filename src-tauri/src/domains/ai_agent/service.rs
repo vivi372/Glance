@@ -1835,6 +1835,7 @@ async fn run_task_pipeline(
                         &tool_call,
                         &mut cancel_rx,
                         &mut active_elapsed,
+                        max_loop_duration,
                     )
                     .await
                     {
@@ -1922,6 +1923,7 @@ async fn run_task_pipeline(
                             };
                             if let Some(ans) = blocker_ans {
                                 if ans.get("recovery").map(String::as_str) != Some("abort") {
+                                    stopped_step_id = None;
                                     extra_tool_turns.push(ChatPromptMessage {
                                         role: "assistant".to_string(),
                                         content: final_text,
@@ -2138,6 +2140,15 @@ async fn run_task_pipeline(
             }
             Err(err) => {
                 log_error(&trace_id, "ai_agent::service", &err.to_string());
+                let _ = deps.webview.clear_ai_overlays(&current_tab_id).await;
+                if let Some(cur_step) = active_plan_steps.get(plan_step_idx) {
+                    stopped_step_id = Some(cur_step.id.clone());
+                    deps.emitter.emit_plan_step_updated(AiPlanStepUpdatedEvent {
+                        task_id: task_id.clone(),
+                        step_id: cur_step.id.clone(),
+                        status: "failed".to_string(),
+                    });
+                }
                 let partial = accumulated.lock().map(|g| g.clone()).unwrap_or_default();
                 let _ = deps
                     .repo
@@ -2147,7 +2158,7 @@ async fn run_task_pipeline(
                     &deps.emitter,
                     &task_id,
                     &req.session_id,
-                    &req.tab_id,
+                    &current_tab_id,
                     "ErrorOrAborted",
                     "Idle",
                     None,
@@ -2403,16 +2414,18 @@ async fn run_dom_action_with_limits(
     tab_id: &str,
     req: DomActionRequest,
     cancel_rx: &mut watch::Receiver<bool>,
+    remaining_budget: Duration,
 ) -> AppResult<Option<crate::clients::webview::DomActionResult>> {
     let limit_ms = if req.tool_name == "wait_for" {
         req.timeout_ms.unwrap_or(5000).min(20_000)
     } else {
-        5000
+        4600
     };
+    let effective_limit = Duration::from_millis(limit_ms).min(remaining_budget.max(Duration::from_millis(1)));
     tokio::select! {
         _ = wait_cancel(cancel_rx) => Ok(None),
         res = tokio::time::timeout(
-            Duration::from_millis(limit_ms),
+            effective_limit,
             deps.webview.execute_dom_action(tab_id, req),
         ) => match res {
             Ok(inner) => inner.map(Some),
@@ -2435,6 +2448,7 @@ async fn execute_agent_tool(
     call: &ParsedToolCall,
     cancel_rx: &mut watch::Receiver<bool>,
     active_elapsed: &mut Duration,
+    max_loop_duration: Duration,
 ) -> AppResult<ToolStepOutcome> {
     let step_started = tokio::time::Instant::now();
     let tool = call.tool.trim();
@@ -2557,7 +2571,8 @@ async fn execute_agent_tool(
         }
     }
 
-    let exec_started = tokio::time::Instant::now();
+    let mut exec_started = tokio::time::Instant::now();
+    let remaining_budget = max_loop_duration.saturating_sub(*active_elapsed);
     emit_status(
         &deps.emitter,
         task_id,
@@ -2731,7 +2746,7 @@ async fn execute_agent_tool(
                 disappear: args.get("disappear").and_then(|v| v.as_bool()),
                 ..Default::default()
             };
-            let Some(res) = run_dom_action_with_limits(deps, current_tab_id, req, cancel_rx).await? else {
+            let Some(res) = run_dom_action_with_limits(deps, current_tab_id, req, cancel_rx, remaining_budget).await? else {
                 return Ok(ToolStepOutcome::Aborted);
             };
             if !res.ok {
@@ -2768,7 +2783,7 @@ async fn execute_agent_tool(
             };
 
             let Some(mut last_res) =
-                run_dom_action_with_limits(deps, current_tab_id, base_req.clone(), cancel_rx)
+                run_dom_action_with_limits(deps, current_tab_id, base_req.clone(), cancel_rx, remaining_budget)
                     .await?
             else {
                 return Ok(ToolStepOutcome::Aborted);
@@ -2786,7 +2801,7 @@ async fn execute_agent_tool(
                 });
                 let _ = deps.webview.collect_dom_context(current_tab_id).await;
                 let Some(next_res) =
-                    run_dom_action_with_limits(deps, current_tab_id, base_req.clone(), cancel_rx)
+                    run_dom_action_with_limits(deps, current_tab_id, base_req.clone(), cancel_rx, remaining_budget)
                         .await?
                 else {
                     return Ok(ToolStepOutcome::Aborted);
@@ -2842,6 +2857,7 @@ async fn execute_agent_tool(
                             .unwrap_or_else(|| "사용자가 좌표 클릭을 거절했습니다.".to_string());
                         return Ok(ToolStepOutcome::Continue(format!("사용자 거절: {reason}")));
                     }
+                    exec_started = tokio::time::Instant::now();
                 }
 
                 deps.emitter.emit_tool_step(AiToolStepEvent {
@@ -2861,7 +2877,7 @@ async fn execute_agent_tool(
                     ..Default::default()
                 };
                 let Some(fb_res) =
-                    run_dom_action_with_limits(deps, current_tab_id, coord_req, cancel_rx).await?
+                    run_dom_action_with_limits(deps, current_tab_id, coord_req, cancel_rx, remaining_budget).await?
                 else {
                     return Ok(ToolStepOutcome::Aborted);
                 };
@@ -2927,6 +2943,7 @@ async fn execute_agent_tool(
 
             let mut summary = format!("{tool} 완료 | 변화: {}", diff.summary);
             if tool == "type_text"
+                && matched_el.is_some()
                 && deps.security.is_non_sensitive_input_field(
                     target_input_type.as_deref(),
                     Some(&target_label),
@@ -4217,6 +4234,230 @@ mod tests {
             .finished
             .lock()
             .map(|v| v.last().is_some_and(|f| f.outcome == "completed"))
+            .unwrap_or(false));
+    }
+
+    #[tokio::test]
+    async fn select_option_수정_도구모음_dom_diff_첨부_및_플랜_20스텝_중단_stopped_step_id를_검증한다() {
+        let Some(h) = setup_ai_harness(0).await else {
+            panic!("하네스 생성 실패");
+        };
+        let Ok((session, _, _)) = h.service.get_active_session().await else {
+            panic!("세션 조회 실패");
+        };
+        let Ok(tab) = h
+            .browser_repo
+            .create_tab("https://form.example.com", "폼", true)
+            .await
+        else {
+            panic!("탭 생성 실패");
+        };
+        if let Ok(mut dom_map) = h.webview.mock_dom_by_tab.lock() {
+            dom_map.insert(
+                tab.id.clone(),
+                RawDomContext {
+                    url: "https://form.example.com".to_string(),
+                    title: "폼".to_string(),
+                    body_text: "폼 본문입니다".to_string(),
+                    elements: vec![crate::clients::webview::RawDomElement {
+                        ai_id: "ai-sel".to_string(),
+                        tag: "select".to_string(),
+                        role: None,
+                        input_type: None,
+                        label: Some("배송 옵션".to_string()),
+                    }],
+                    ..Default::default()
+                },
+            );
+        }
+
+        // 1) select_option HITL 수정값 + read_page_text + press_key + wait_for(disappear) + open_new_tab + DOM Diff 첨부
+        if let Ok(mut ov) = h.webview.mock_dom_diff_override.lock() {
+            *ov = Some(crate::clients::webview::DomDiffSummary {
+                url_changed: true,
+                new_alerts: vec!["옵션이 적용되었습니다".to_string()],
+                focus_changed: true,
+                summary: "URL 변경, 포커스 이동".to_string(),
+            });
+        }
+        h.llm.push_next_response(vec![
+            r#"{"tool":"select_option","args":{"aiId":"ai-sel","value":"standard"}}"#.to_string(),
+        ]);
+        h.llm.push_next_response(vec![
+            r#"{"tool":"press_key","args":{"aiId":"ai-sel","key":"Enter"}}"#.to_string(),
+        ]);
+        h.llm.push_next_response(vec![
+            r#"{"tool":"wait_for","args":{"text":"로딩중","disappear":true,"timeoutMs":1000}}"#
+                .to_string(),
+        ]);
+        h.llm.push_next_response(vec![
+            r#"{"tool":"read_page_text","args":{}}"#.to_string(),
+        ]);
+        h.llm.push_next_response(vec![
+            r#"{"tool":"open_new_tab","args":{"url":"https://form.example.com/done"}}"#
+                .to_string(),
+        ]);
+        h.llm.push_next_response(vec!["모든 도구 실행 완료".to_string()]);
+
+        let Ok((tid, _)) = h
+            .service
+            .send_message(SendMessageInput {
+                session_id: session.id.clone(),
+                tab_id: tab.id.clone(),
+                text: "옵션 변경해 줘".to_string(),
+                skip_interview: Some(true),
+                ..Default::default()
+            })
+            .await
+        else {
+            panic!("전송 실패");
+        };
+
+        // select_option HITL 승인 (modifiedText -> express)
+        sleep(Duration::from_millis(80)).await;
+        let aid_sel = h
+            .emitter
+            .hitl_approvals
+            .lock()
+            .ok()
+            .and_then(|v| v.last().map(|a| a.action_id.clone()))
+            .unwrap_or_default();
+        assert_eq!(
+            h.service
+                .resolve_hitl_action(&tid, &aid_sel, "approve", Some("express".to_string()), None)
+                .await,
+            Ok(true)
+        );
+        // press_key HITL 승인
+        sleep(Duration::from_millis(520)).await;
+        let aid_key = h
+            .emitter
+            .hitl_approvals
+            .lock()
+            .ok()
+            .and_then(|v| v.last().map(|a| a.action_id.clone()))
+            .unwrap_or_default();
+        assert_eq!(
+            h.service
+                .resolve_hitl_action(&tid, &aid_key, "approve", None, None)
+                .await,
+            Ok(true)
+        );
+        sleep(Duration::from_millis(600)).await;
+
+        assert!(h
+            .webview
+            .recorded_actions
+            .lock()
+            .map(|v| {
+                v.iter().any(|(_, a)| {
+                    a.tool_name == "select_option" && a.value.as_deref() == Some("express")
+                }) && v
+                    .iter()
+                    .any(|(_, a)| a.tool_name == "wait_for" && a.disappear == Some(true))
+            })
+            .unwrap_or(false));
+        assert!(h
+            .llm
+            .recorded_inputs
+            .lock()
+            .ok()
+            .and_then(|v| v.last().cloned())
+            .is_some_and(|i| i
+                .messages
+                .iter()
+                .any(|m| m.content.contains("URL 변경, 포커스 이동"))));
+
+        // 2) @plan 실행 중 2단계에서 중단 시 stoppedStepId == "step-2" 보존
+        assert_eq!(h.service.set_autonomous_mode(true).await, Ok(true));
+        if let Ok(mut d) = h.webview.mock_action_delay_ms.lock() {
+            *d = 250;
+        }
+        h.llm.push_next_response(vec![
+            r#"{"tool":"scroll","args":{"deltaY":100}}"#.to_string(),
+        ]);
+        h.llm.push_next_response(vec![
+            r#"{"tool":"scroll","args":{"deltaY":100}}"#.to_string(),
+        ]);
+        let Ok((plan_abort_tid, _)) = h
+            .service
+            .send_message(SendMessageInput {
+                session_id: session.id.clone(),
+                tab_id: tab.id.clone(),
+                text: "@plan 두 단계 실행".to_string(),
+                skip_interview: Some(true),
+                plan_mode: Some(true),
+                ..Default::default()
+            })
+            .await
+        else {
+            panic!("전송 실패");
+        };
+        sleep(Duration::from_millis(50)).await;
+        assert_eq!(
+            h.service
+                .resolve_plan(&plan_abort_tid, "execute", None, None)
+                .await,
+            Ok(true)
+        );
+        sleep(Duration::from_millis(330)).await;
+        assert_eq!(h.service.abort_task(&plan_abort_tid).await, Ok(true));
+        sleep(Duration::from_millis(120)).await;
+        assert!(h
+            .emitter
+            .finished
+            .lock()
+            .map(|v| v.last().is_some_and(|f| {
+                f.outcome == "aborted" && f.stopped_step_id.as_deref() == Some("step-2")
+            }))
+            .unwrap_or(false));
+    }
+
+    #[tokio::test]
+    async fn 단일액션_및_wait_for_타임아웃을_검증한다() {
+        let Some(h) = setup_ai_harness(0).await else {
+            panic!("하네스 생성 실패");
+        };
+        let Ok((session, _, _)) = h.service.get_active_session().await else {
+            panic!("세션 조회 실패");
+        };
+        let Ok(tab) = h
+            .browser_repo
+            .create_tab("https://slow.example.com", "느린페이지", true)
+            .await
+        else {
+            panic!("탭 생성 실패");
+        };
+        assert_eq!(h.service.set_autonomous_mode(true).await, Ok(true));
+
+        // wait_for 타임아웃 만료 -> AI_INLINE_TIMEOUT
+        if let Ok(mut d) = h.webview.mock_action_delay_ms.lock() {
+            *d = 400;
+        }
+        h.llm.push_next_response(vec![
+            r#"{"tool":"wait_for","args":{"text":"완료","timeoutMs":80}}"#.to_string(),
+        ]);
+        assert!(h
+            .service
+            .send_message(SendMessageInput {
+                session_id: session.id.clone(),
+                tab_id: tab.id.clone(),
+                text: "대기".to_string(),
+                skip_interview: Some(true),
+                ..Default::default()
+            })
+            .await
+            .is_ok());
+        sleep(Duration::from_millis(160)).await;
+        assert!(h
+            .emitter
+            .finished
+            .lock()
+            .map(|v| v.last().is_some_and(|f| {
+                f.inline_error
+                    .as_ref()
+                    .is_some_and(|e| e.code == "AI_INLINE_TIMEOUT")
+            }))
             .unwrap_or(false));
     }
 }

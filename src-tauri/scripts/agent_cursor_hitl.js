@@ -333,6 +333,16 @@
   }
 
   async function executeDomAction(requestId, action) {
+    const activeBefore = document.activeElement;
+    window.__GLANCE_LAST_DIFF_BASELINE__ = {
+      url: window.location.href || '',
+      bodyText: (document.body?.innerText || '').slice(0, 12000),
+      activeId: activeBefore
+        ? activeBefore.getAttribute('data-ai-id') ||
+          activeBefore.id ||
+          activeBefore.tagName.toLowerCase()
+        : '',
+    };
     let result = { ok: false, error: '요청된 동작을 수행할 수 없습니다.' };
     try {
       const tool = action.toolName;
@@ -434,9 +444,12 @@
   }
 
   function evaluateDomDiff(requestId, prevJson) {
-    let prev = { url: '', bodyText: '', activeId: '' };
+    let prev = window.__GLANCE_LAST_DIFF_BASELINE__ || { url: '', bodyText: '', activeId: '' };
     try {
-      prev = JSON.parse(prevJson || '{}');
+      const parsed = JSON.parse(prevJson || '{}');
+      if (parsed.url) prev.url = parsed.url;
+      if (parsed.activeId) prev.activeId = parsed.activeId;
+      if (parsed.bodyText && !prev.bodyText) prev.bodyText = parsed.bodyText;
     } catch (_) {}
     const currentUrl = window.location.href || '';
     const urlChanged = Boolean(prev.url && prev.url !== currentUrl);
@@ -444,7 +457,7 @@
     const activeId = active
       ? active.getAttribute('data-ai-id') || active.id || active.tagName.toLowerCase()
       : '';
-    const focusChanged = Boolean(activeId && activeId !== prev.activeId);
+    const focusChanged = Boolean(activeId && prev.activeId && activeId !== prev.activeId);
     const newAlerts = Array.from(
       document.querySelectorAll('[role="alert"],[role="dialog"],[aria-modal="true"],.alert,.error'),
     )
