@@ -55,11 +55,12 @@ impl WebviewController for MockWebviewController {
         url: &str,
         bounds: ViewportBounds,
         visible: bool,
-    ) -> AppResult<()> {
+    ) -> AppResult<bool> {
         let mut guard = self
             .webviews
             .lock()
             .map_err(|_| AppError::internal_toast("웹뷰 상태를 기록할 수 없습니다."))?;
+        let created = !guard.contains_key(webview_id);
         guard.insert(
             webview_id.to_string(),
             MockWebviewEntry {
@@ -71,7 +72,7 @@ impl WebviewController for MockWebviewController {
                 last_history_action: None,
             },
         );
-        Ok(())
+        Ok(created)
     }
 
     async fn navigate_webview(&self, webview_id: &str, url: &str) -> AppResult<()> {

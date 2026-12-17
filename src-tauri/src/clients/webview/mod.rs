@@ -164,13 +164,14 @@ pub trait WebviewRuntimeHooks: Send + Sync {
 
 #[async_trait]
 pub trait WebviewController: Send + Sync {
+    /// 탭용 자식 웹뷰를 보장합니다. 신규 생성 시 `Ok(true)`, 기존 웹뷰 재사용 시 `Ok(false)`를 반환합니다.
     async fn ensure_tab_webview(
         &self,
         webview_id: &str,
         url: &str,
         bounds: ViewportBounds,
         visible: bool,
-    ) -> AppResult<()>;
+    ) -> AppResult<bool>;
     async fn navigate_webview(&self, webview_id: &str, url: &str) -> AppResult<()>;
     async fn set_webview_bounds(&self, webview_id: &str, bounds: ViewportBounds) -> AppResult<()>;
     async fn set_webview_visible(&self, webview_id: &str, visible: bool) -> AppResult<()>;
@@ -221,6 +222,7 @@ pub trait WebviewController: Send + Sync {
 
 mod mock;
 mod tauri_impl;
+pub use tauri_impl::is_overlay_active;
 
 pub use mock::{MockWebviewController, MockWebviewEntry};
 pub use tauri_impl::{crop_region_to_base64, TauriWebviewController};

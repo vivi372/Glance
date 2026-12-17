@@ -1,13 +1,14 @@
 use serde::Serialize;
 use std::collections::HashMap;
+use std::time::Instant;
 use tauri::State;
 use uuid::Uuid;
 
 use crate::clients::webview::OverlayMode;
 use crate::domains::ai_agent::repository::ChatSessionDto;
 use crate::domains::ai_agent::service::SendMessageInput;
-use crate::shared::error::{AppError, AppResult};
-use crate::shared::logger::{log_error, log_info};
+use crate::shared::error::AppResult;
+use crate::shared::logger::{log_ipc_err, log_ipc_ok};
 use crate::AppState;
 
 #[derive(Debug, Serialize)]
@@ -61,14 +62,6 @@ pub struct AiAutonomousResponse {
     pub enabled: bool,
 }
 
-fn log_cmd_err(trace_id: &str, cmd: &str, err: &AppError) {
-    log_error(
-        trace_id,
-        "ai_agent::controller",
-        &format!("{cmd} 실패 [{}]: {}", err.code, err.message),
-    );
-}
-
 #[tauri::command]
 pub async fn ai_set_overlay_window(
     state: State<'_, AppState>,
@@ -76,11 +69,15 @@ pub async fn ai_set_overlay_window(
     opacity: Option<f64>,
 ) -> AppResult<AiOverlayResponse> {
     let trace_id = Uuid::new_v4().to_string();
-    log_info(&trace_id, "ai_agent::controller", "ai_set_overlay_window 호출");
+    let started = Instant::now();
+    let params = format!("mode={mode:?},opacity={opacity:?}");
     match state.ai_agent.set_overlay_window(mode, opacity).await {
-        Ok(success) => Ok(AiOverlayResponse { success }),
+        Ok(success) => {
+            log_ipc_ok(&trace_id, "ai_agent::controller", "ai_set_overlay_window", &params, &format!("success={success}"), started.elapsed().as_millis());
+            Ok(AiOverlayResponse { success })
+        }
         Err(err) => {
-            log_cmd_err(&trace_id, "ai_set_overlay_window", &err);
+            log_ipc_err(&trace_id, "ai_agent::controller", "ai_set_overlay_window", &params, &err, started.elapsed().as_millis());
             Err(err)
         }
     }
@@ -91,15 +88,25 @@ pub async fn ai_get_active_session(
     state: State<'_, AppState>,
 ) -> AppResult<AiGetActiveSessionResponse> {
     let trace_id = Uuid::new_v4().to_string();
-    log_info(&trace_id, "ai_agent::controller", "ai_get_active_session 호출");
+    let started = Instant::now();
     match state.ai_agent.get_active_session().await {
-        Ok((session, is_configured, is_autonomous)) => Ok(AiGetActiveSessionResponse {
-            session,
-            is_configured,
-            is_autonomous,
-        }),
+        Ok((session, is_configured, is_autonomous)) => {
+            log_ipc_ok(
+                &trace_id,
+                "ai_agent::controller",
+                "ai_get_active_session",
+                "{}",
+                &format!("sessionId={},isConfigured={is_configured},isAutonomous={is_autonomous}", session.id),
+                started.elapsed().as_millis(),
+            );
+            Ok(AiGetActiveSessionResponse {
+                session,
+                is_configured,
+                is_autonomous,
+            })
+        }
         Err(err) => {
-            log_cmd_err(&trace_id, "ai_get_active_session", &err);
+            log_ipc_err(&trace_id, "ai_agent::controller", "ai_get_active_session", "{}", &err, started.elapsed().as_millis());
             Err(err)
         }
     }
@@ -108,11 +115,14 @@ pub async fn ai_get_active_session(
 #[tauri::command]
 pub async fn ai_reset_session(state: State<'_, AppState>) -> AppResult<AiResetSessionResponse> {
     let trace_id = Uuid::new_v4().to_string();
-    log_info(&trace_id, "ai_agent::controller", "ai_reset_session 호출");
+    let started = Instant::now();
     match state.ai_agent.reset_session().await {
-        Ok(session) => Ok(AiResetSessionResponse { session }),
+        Ok(session) => {
+            log_ipc_ok(&trace_id, "ai_agent::controller", "ai_reset_session", "{}", &format!("sessionId={}", session.id), started.elapsed().as_millis());
+            Ok(AiResetSessionResponse { session })
+        }
         Err(err) => {
-            log_cmd_err(&trace_id, "ai_reset_session", &err);
+            log_ipc_err(&trace_id, "ai_agent::controller", "ai_reset_session", "{}", &err, started.elapsed().as_millis());
             Err(err)
         }
     }
@@ -133,7 +143,13 @@ pub async fn ai_send_message(
     plan_mode: Option<bool>,
 ) -> AppResult<AiSendMessageResponse> {
     let trace_id = Uuid::new_v4().to_string();
-    log_info(&trace_id, "ai_agent::controller", "ai_send_message 호출");
+    let started = Instant::now();
+    let params = format!(
+        "sessionId={session_id},tabId={tab_id},textLen={},hasQuote={},hasCrop={},planMode={plan_mode:?}",
+        text.len(),
+        quote_text.is_some(),
+        region_crop_base64.is_some()
+    );
     match state
         .ai_agent
         .send_message(SendMessageInput {
@@ -150,12 +166,15 @@ pub async fn ai_send_message(
         })
         .await
     {
-        Ok((task_id, user_message_id)) => Ok(AiSendMessageResponse {
-            task_id,
-            user_message_id,
-        }),
+        Ok((task_id, user_message_id)) => {
+            log_ipc_ok(&trace_id, "ai_agent::controller", "ai_send_message", &params, &format!("taskId={task_id},userMsgId={user_message_id}"), started.elapsed().as_millis());
+            Ok(AiSendMessageResponse {
+                task_id,
+                user_message_id,
+            })
+        }
         Err(err) => {
-            log_cmd_err(&trace_id, "ai_send_message", &err);
+            log_ipc_err(&trace_id, "ai_agent::controller", "ai_send_message", &params, &err, started.elapsed().as_millis());
             Err(err)
         }
     }
@@ -168,11 +187,15 @@ pub async fn ai_submit_interview(
     answers: HashMap<String, String>,
 ) -> AppResult<AiAcceptedResponse> {
     let trace_id = Uuid::new_v4().to_string();
-    log_info(&trace_id, "ai_agent::controller", "ai_submit_interview 호출");
+    let started = Instant::now();
+    let params = format!("taskId={task_id},answersCount={}", answers.len());
     match state.ai_agent.submit_interview(&task_id, answers).await {
-        Ok(accepted) => Ok(AiAcceptedResponse { accepted }),
+        Ok(accepted) => {
+            log_ipc_ok(&trace_id, "ai_agent::controller", "ai_submit_interview", &params, &format!("accepted={accepted}"), started.elapsed().as_millis());
+            Ok(AiAcceptedResponse { accepted })
+        }
         Err(err) => {
-            log_cmd_err(&trace_id, "ai_submit_interview", &err);
+            log_ipc_err(&trace_id, "ai_agent::controller", "ai_submit_interview", &params, &err, started.elapsed().as_millis());
             Err(err)
         }
     }
@@ -187,15 +210,19 @@ pub async fn ai_resolve_plan(
     revision_prompt: Option<String>,
 ) -> AppResult<AiAcceptedResponse> {
     let trace_id = Uuid::new_v4().to_string();
-    log_info(&trace_id, "ai_agent::controller", "ai_resolve_plan 호출");
+    let started = Instant::now();
+    let params = format!("taskId={task_id},action={action},selectedSteps={}", selected_step_ids.as_ref().map_or(0, Vec::len));
     match state
         .ai_agent
         .resolve_plan(&task_id, &action, selected_step_ids, revision_prompt)
         .await
     {
-        Ok(accepted) => Ok(AiAcceptedResponse { accepted }),
+        Ok(accepted) => {
+            log_ipc_ok(&trace_id, "ai_agent::controller", "ai_resolve_plan", &params, &format!("accepted={accepted}"), started.elapsed().as_millis());
+            Ok(AiAcceptedResponse { accepted })
+        }
         Err(err) => {
-            log_cmd_err(&trace_id, "ai_resolve_plan", &err);
+            log_ipc_err(&trace_id, "ai_agent::controller", "ai_resolve_plan", &params, &err, started.elapsed().as_millis());
             Err(err)
         }
     }
@@ -207,15 +234,15 @@ pub async fn ai_grant_sensitive_override(
     tab_id: String,
 ) -> AppResult<AiGrantOverrideResponse> {
     let trace_id = Uuid::new_v4().to_string();
-    log_info(
-        &trace_id,
-        "ai_agent::controller",
-        "ai_grant_sensitive_override 호출",
-    );
+    let started = Instant::now();
+    let params = format!("tabId={tab_id}");
     match state.ai_agent.grant_sensitive_override(&tab_id).await {
-        Ok(granted) => Ok(AiGrantOverrideResponse { granted }),
+        Ok(granted) => {
+            log_ipc_ok(&trace_id, "ai_agent::controller", "ai_grant_sensitive_override", &params, &format!("granted={granted}"), started.elapsed().as_millis());
+            Ok(AiGrantOverrideResponse { granted })
+        }
         Err(err) => {
-            log_cmd_err(&trace_id, "ai_grant_sensitive_override", &err);
+            log_ipc_err(&trace_id, "ai_agent::controller", "ai_grant_sensitive_override", &params, &err, started.elapsed().as_millis());
             Err(err)
         }
     }
@@ -227,11 +254,15 @@ pub async fn ai_abort_task(
     task_id: String,
 ) -> AppResult<AiAbortResponse> {
     let trace_id = Uuid::new_v4().to_string();
-    log_info(&trace_id, "ai_agent::controller", "ai_abort_task 호출");
+    let started = Instant::now();
+    let params = format!("taskId={task_id}");
     match state.ai_agent.abort_task(&task_id).await {
-        Ok(aborted) => Ok(AiAbortResponse { aborted }),
+        Ok(aborted) => {
+            log_ipc_ok(&trace_id, "ai_agent::controller", "ai_abort_task", &params, &format!("aborted={aborted}"), started.elapsed().as_millis());
+            Ok(AiAbortResponse { aborted })
+        }
         Err(err) => {
-            log_cmd_err(&trace_id, "ai_abort_task", &err);
+            log_ipc_err(&trace_id, "ai_agent::controller", "ai_abort_task", &params, &err, started.elapsed().as_millis());
             Err(err)
         }
     }
@@ -243,11 +274,15 @@ pub async fn ai_set_autonomous_mode(
     enabled: bool,
 ) -> AppResult<AiAutonomousResponse> {
     let trace_id = Uuid::new_v4().to_string();
-    log_info(&trace_id, "ai_agent::controller", "ai_set_autonomous_mode 호출");
+    let started = Instant::now();
+    let params = format!("enabled={enabled}");
     match state.ai_agent.set_autonomous_mode(enabled).await {
-        Ok(enabled) => Ok(AiAutonomousResponse { enabled }),
+        Ok(enabled) => {
+            log_ipc_ok(&trace_id, "ai_agent::controller", "ai_set_autonomous_mode", &params, &format!("enabled={enabled}"), started.elapsed().as_millis());
+            Ok(AiAutonomousResponse { enabled })
+        }
         Err(err) => {
-            log_cmd_err(&trace_id, "ai_set_autonomous_mode", &err);
+            log_ipc_err(&trace_id, "ai_agent::controller", "ai_set_autonomous_mode", &params, &err, started.elapsed().as_millis());
             Err(err)
         }
     }
@@ -263,15 +298,19 @@ pub async fn hitl_resolve_action(
     reject_reason: Option<String>,
 ) -> AppResult<AiAcceptedResponse> {
     let trace_id = Uuid::new_v4().to_string();
-    log_info(&trace_id, "ai_agent::controller", "hitl_resolve_action 호출");
+    let started = Instant::now();
+    let params = format!("taskId={task_id},actionId={action_id},decision={decision}");
     match state
         .ai_agent
         .resolve_hitl_action(&task_id, &action_id, &decision, modified_text, reject_reason)
         .await
     {
-        Ok(accepted) => Ok(AiAcceptedResponse { accepted }),
+        Ok(accepted) => {
+            log_ipc_ok(&trace_id, "ai_agent::controller", "hitl_resolve_action", &params, &format!("accepted={accepted}"), started.elapsed().as_millis());
+            Ok(AiAcceptedResponse { accepted })
+        }
         Err(err) => {
-            log_cmd_err(&trace_id, "hitl_resolve_action", &err);
+            log_ipc_err(&trace_id, "ai_agent::controller", "hitl_resolve_action", &params, &err, started.elapsed().as_millis());
             Err(err)
         }
     }

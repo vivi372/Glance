@@ -3,5 +3,9 @@
   "identifier": "default",
   "description": "Glance 기본 창 권한",
   "windows": ["main", "ai_overlay"],
-  "permissions": ["core:default"]
+  "permissions": [
+    "core:default",
+    "core:window:allow-start-dragging",
+    "core:window:allow-set-size"
+  ]
 }

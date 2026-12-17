@@ -844,3 +844,65 @@ async fn 웹뷰_크래시_보고시_등록된_크래시_훅과_이벤트가_동�
         .map(|v| v.iter().any(|e| e.tab_id == "tab-crash-1" && e.reason == "process_terminated"))
         .unwrap_or(false));
 }
+
+#[tokio::test]
+async fn create_tab과_about_blank_및_신규_웹뷰_navigate가_정상_동작한다() {
+    let Some((service, _, webview, _)) = create_test_browser().await else {
+        panic!("브라우저 테스트 서비스 생성 실패");
+    };
+
+    let Ok(blank_tab) = service.create_tab(None, None, Some(true)).await else {
+        panic!("create_tab(None) 실패");
+    };
+    assert_eq!(blank_tab.url, "about:blank");
+    assert!(blank_tab.is_active);
+    // about:blank는 셸 렌더링 페이지로 취급되어 자식 웹뷰를 띄우지 않음
+    assert!(webview
+        .webviews
+        .lock()
+        .map(|m| !m.contains_key(&blank_tab.id))
+        .unwrap_or(false));
+
+    // 외부 URL 이동 시 신규 웹뷰를 생성하고 URL을 설정함
+    let Ok(resolved) = service
+        .navigate(&blank_tab.id, "https://example.com/start")
+        .await
+    else {
+        panic!("외부 URL navigate 실패");
+    };
+    assert_eq!(resolved, "https://example.com/start");
+    assert!(webview
+        .webviews
+        .lock()
+        .map(|m| m
+            .get(&blank_tab.id)
+            .is_some_and(|w| w.url == "https://example.com/start" && w.visible))
+        .unwrap_or(false));
+
+    // 기존 웹뷰가 있을 때 다른 URL로 이동 시 URL이 갱신됨
+    let Ok(next_url) = service
+        .navigate(&blank_tab.id, "https://example.com/next")
+        .await
+    else {
+        panic!("기존 웹뷰 navigate 실패");
+    };
+    assert_eq!(next_url, "https://example.com/next");
+    assert!(webview
+        .webviews
+        .lock()
+        .map(|m| m
+            .get(&blank_tab.id)
+            .is_some_and(|w| w.url == "https://example.com/next"))
+        .unwrap_or(false));
+
+    // about:blank로 이동 시 자식 웹뷰를 숨김 처리함
+    let Ok(back_blank) = service.navigate(&blank_tab.id, "about:blank").await else {
+        panic!("about:blank navigate 실패");
+    };
+    assert_eq!(back_blank, "about:blank");
+    assert!(webview
+        .webviews
+        .lock()
+        .map(|m| m.get(&blank_tab.id).is_some_and(|w| !w.visible))
+        .unwrap_or(false));
+}

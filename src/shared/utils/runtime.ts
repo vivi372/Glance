@@ -11,6 +11,21 @@ export function isTauriRuntime(): boolean {
 }
 
 /**
+ * 현재 창이 메인 브라우저 창(`main` 또는 비-Tauri 테스트 환경)인지 판별한다.
+ * 보조 오버레이 창(`ai_overlay`)에서는 메인 브라우저 셸/뷰포트 동기화를 실행하지 않도록 격리한다.
+ */
+export function isMainBrowserWindow(): boolean {
+  if (!isTauriRuntime()) {
+    return true;
+  }
+  const win = window as unknown as {
+    __TAURI_INTERNALS__?: { metadata?: { currentWindow?: { label?: string } } };
+  };
+  const label = win.__TAURI_INTERNALS__?.metadata?.currentWindow?.label;
+  return label !== 'ai_overlay';
+}
+
+/**
  * 프론트엔드-백엔드 종단간 추적용 `traceId`를 생성한다.
  */
 export function createTraceId(prefix = 'fe'): string {

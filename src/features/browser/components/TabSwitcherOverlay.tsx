@@ -11,7 +11,7 @@ import {
   Undo2,
   Edit3,
 } from 'lucide-react';
-import { GROUP_COLORS } from '../../../shared/constants/publishingMockData';
+import { GROUP_COLORS } from '../../../shared/constants/designTokens';
 
 export 
 const TabSwitcherOverlay = ({

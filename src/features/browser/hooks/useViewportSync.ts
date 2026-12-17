@@ -31,10 +31,13 @@ export function computeShouldShowWebview(input: WebviewVisibilityInput): boolean
   );
 }
 
+export const DOCK_RESERVED_HEIGHT = 64;
+
 export interface UseViewportSyncOptions {
   containerRef: RefObject<HTMLElement | null>;
   activeUrl?: string;
   isOverlayOpen?: boolean;
+  dockAutoHide?: boolean;
 }
 
 /**
@@ -46,6 +49,7 @@ export function useViewportSync({
   containerRef,
   activeUrl,
   isOverlayOpen = false,
+  dockAutoHide = true,
 }: UseViewportSyncOptions): void {
   const isInternalModalOpen = useBrowserStore((s) => s.isInternalModalOpen);
   const hasReaderOpen = useBrowserStore((s) => Boolean(s.readerContent));
@@ -57,30 +61,46 @@ export function useViewportSync({
   const setViewportBounds = useBrowserStore((s) => s.setViewportBounds);
   const rafIdRef = useRef<number | null>(null);
   const lastVisibleRef = useRef<boolean | null>(null);
+  const lastBoundsRef = useRef<{ x: number; y: number; width: number; height: number } | null>(null);
 
   useEffect(() => {
-    const el = containerRef.current;
-    if (!el || typeof ResizeObserver === 'undefined') {
+    if (typeof ResizeObserver === 'undefined') {
       return;
     }
 
+    let observer: ResizeObserver | null = null;
+    let attachTimer: number | null = null;
+    let disposed = false;
+
     const syncBounds = () => {
+      const el = containerRef.current;
+      if (!el) return;
       const rect = el.getBoundingClientRect();
+      const reservedBottom = dockAutoHide ? 0 : DOCK_RESERVED_HEIGHT;
       const bounds = {
         x: Math.round(rect.left),
         y: Math.round(rect.top),
         width: Math.max(0, Math.round(rect.width)),
-        height: Math.max(0, Math.round(rect.height)),
+        height: Math.max(0, Math.round(rect.height) - reservedBottom),
       };
+      const prev = lastBoundsRef.current;
+      if (
+        prev &&
+        prev.x === bounds.x &&
+        prev.y === bounds.y &&
+        prev.width === bounds.width &&
+        prev.height === bounds.height
+      ) {
+        return;
+      }
+      lastBoundsRef.current = bounds;
       setViewportBounds(bounds);
       if (isTauriRuntime() && bounds.width > 0 && bounds.height > 0) {
         void browserApi.setViewportBounds(bounds, { suppressAutoFeedback: true }).catch(() => {});
       }
     };
 
-    syncBounds();
-
-    const observer = new ResizeObserver(() => {
+    const scheduleSyncBounds = () => {
       if (rafIdRef.current !== null && typeof cancelAnimationFrame === 'function') {
         cancelAnimationFrame(rafIdRef.current);
       }
@@ -92,18 +112,38 @@ export function useViewportSync({
       } else {
         syncBounds();
       }
-    });
+    };
 
-    observer.observe(el);
+    const tryAttach = () => {
+      if (disposed) return;
+      const el = containerRef.current;
+      if (!el) {
+        if (typeof requestAnimationFrame === 'function') {
+          attachTimer = requestAnimationFrame(tryAttach);
+        }
+        return;
+      }
+      syncBounds();
+      observer = new ResizeObserver(scheduleSyncBounds);
+      observer.observe(el);
+    };
+
+    tryAttach();
+    window.addEventListener('resize', scheduleSyncBounds);
 
     return () => {
-      observer.disconnect();
+      disposed = true;
+      window.removeEventListener('resize', scheduleSyncBounds);
+      observer?.disconnect();
+      if (attachTimer !== null && typeof cancelAnimationFrame === 'function') {
+        cancelAnimationFrame(attachTimer);
+      }
       if (rafIdRef.current !== null && typeof cancelAnimationFrame === 'function') {
         cancelAnimationFrame(rafIdRef.current);
         rafIdRef.current = null;
       }
     };
-  }, [containerRef, setViewportBounds]);
+  }, [containerRef, dockAutoHide, setViewportBounds]);
 
   useEffect(() => {
     const shouldShowWebview = computeShouldShowWebview({

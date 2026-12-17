@@ -119,9 +119,14 @@ export const useAiOverlayStore = create<AiOverlayState>((set) => ({
   setMentionedTabIds: (mentionedTabIds) => set({ mentionedTabIds }),
   setPlanMode: (planMode) => set({ planMode }),
   setOverlayFocused: (isOverlayFocused) =>
-    set({
-      isOverlayFocused,
-      overlayOpacity: isOverlayFocused ? OVERLAY_ACTIVE_OPACITY : OVERLAY_INACTIVE_OPACITY,
+    set((state) => {
+      if (state.isOverlayFocused === isOverlayFocused) {
+        return state;
+      }
+      return {
+        isOverlayFocused,
+        overlayOpacity: isOverlayFocused ? OVERLAY_ACTIVE_OPACITY : OVERLAY_INACTIVE_OPACITY,
+      };
     }),
   setLastSentRequest: (lastSentRequest) => set({ lastSentRequest }),
   setActiveTaskId: (activeTaskId) => set({ activeTaskId }),

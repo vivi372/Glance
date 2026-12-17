@@ -1,6 +1,17 @@
 import type { CSSProperties } from 'react';
 
 /**
+ * 탭 그룹 생성/편집 시 사용하는 기본 색상 팔레트.
+ */
+export const GROUP_COLORS = [
+  { name: '코발트', value: '#2563EB' },
+  { name: '에메랄드', value: '#059669' },
+  { name: '앰버', value: '#D97706' },
+  { name: '로즈', value: '#E11D48' },
+  { name: '슬레이트', value: '#52525B' },
+];
+
+/**
  * 라이트/다크 모드별 Glance 디자인 토큰 CSS 변수를 반환한다.
  */
 export function getThemeVars(darkMode: boolean): CSSProperties {

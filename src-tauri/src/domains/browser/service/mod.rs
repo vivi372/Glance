@@ -317,6 +317,33 @@ impl BrowserService {
         }
     }
 
+    /// 새 탭을 생성하고 필요 시 즉시 활성화합니다.
+    pub async fn create_tab(
+        &self,
+        url: Option<String>,
+        group_id: Option<String>,
+        activate: Option<bool>,
+    ) -> AppResult<TabDto> {
+        let resolved = match url.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            Some(raw) => resolve_navigation_input(raw, "google")?,
+            None => "about:blank".to_string(),
+        };
+        let title = if resolved == "about:blank" {
+            "새 탭".to_string()
+        } else {
+            resolved.clone()
+        };
+        let created = self
+            .repo
+            .create_tab_with_meta(&resolved, &title, group_id.as_deref(), false, false, false)
+            .await?;
+        if activate.unwrap_or(true) {
+            self.activate_tab(&created.id).await
+        } else {
+            Ok(created)
+        }
+    }
+
     /// AI 에이전트 `open_new_tab` 전용 새 탭 생성 및 활성화입니다.
     pub async fn open_new_tab_from_url(&self, input: &str) -> AppResult<TabDto> {
         let resolved = resolve_navigation_input(input, "google")?;
@@ -511,10 +538,13 @@ impl BrowserService {
             self.cancel_navigation_timeout(tab_id);
             self.webview.set_webview_visible(tab_id, false).await?;
         } else {
-            self.webview
+            let created = self
+                .webview
                 .ensure_tab_webview(tab_id, &resolved_url, bounds, should_show)
                 .await?;
-            self.webview.navigate_webview(tab_id, &resolved_url).await?;
+            if !created {
+                self.webview.navigate_webview(tab_id, &resolved_url).await?;
+            }
             self.schedule_navigation_timeout(tab_id, &resolved_url, NAVIGATION_TIMEOUT_SECS);
         }
 
@@ -1015,6 +1045,7 @@ impl WebviewRuntimeHooks for BrowserService {
 }
 
 /// 입력 문자열을 `glance://*`, 유효한 `http(s)` URL, 또는 기본 검색엔진 검색 URL로 판별합니다.
+/// 사용자 입력 주소를 `about:blank`, `glance://` 내부 URL, `http(s)` URL 또는 기본 검색엔진 URL로 정규화한다.
 pub fn resolve_navigation_input(input: &str, default_search_engine: &str) -> AppResult<String> {
     let trimmed = input.trim();
     if trimmed.is_empty() {
@@ -1022,6 +1053,9 @@ pub fn resolve_navigation_input(input: &str, default_search_engine: &str) -> App
     }
 
     let lower = trimmed.to_ascii_lowercase();
+    if lower == "about:blank" {
+        return Ok("about:blank".to_string());
+    }
     if lower.starts_with("glance://") {
         let parsed = Url::parse(trimmed)
             .map_err(|_| AppError::browser_invalid_url("올바르지 않은 내부 페이지 주소입니다."))?;
@@ -1062,8 +1096,10 @@ pub fn resolve_navigation_input(input: &str, default_search_engine: &str) -> App
     Ok(search_url.to_string())
 }
 
+/// `glance://` 내부 페이지 또는 `about:blank` 빈 새 탭처럼 셸 UI가 직접 렌더링하는 URL인지 판별한다.
 fn is_internal_glance_url(url: &str) -> bool {
-    url.trim().to_ascii_lowercase().starts_with("glance://")
+    let normalized = url.trim().to_ascii_lowercase();
+    normalized.starts_with("glance://") || normalized == "about:blank"
 }
 
 fn clamp_split_ratio(ratio: f64, total_width: f64) -> f64 {

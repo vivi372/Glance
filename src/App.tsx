@@ -64,17 +64,24 @@ export function App() {
 
   const aiOverlayState = useAiOverlayStore();
   const hitlState = useHitlStore();
-
-  useBrowserShellLifecycle({ viewportRef, activeUrl, isOverlayOpen });
-  useDownloadsLifecycle();
-  useSettingsLifecycle();
-  useAiOverlayLifecycle();
-  useHitlLifecycle();
+  const effectiveActiveUrl =
+    tabs.find((t) => t.id === activeTabId)?.url ?? activeUrl;
 
   const dockNav = useDockNavigation();
   const tabSwitcher = useTabSwitcher();
   const downloads = useDownloads();
   const generalSettings = useGeneralSettings();
+
+  useBrowserShellLifecycle({
+    viewportRef,
+    activeUrl: effectiveActiveUrl,
+    isOverlayOpen,
+    dockAutoHide: generalSettings.settings.dockAutoHide,
+  });
+  useDownloadsLifecycle();
+  useSettingsLifecycle();
+  useAiOverlayLifecycle();
+  useHitlLifecycle();
   const providerSettings = useProviderSettings();
   const privacySettings = usePrivacyBoostsSettings();
   const aiCommandBar = useAiCommandBar();

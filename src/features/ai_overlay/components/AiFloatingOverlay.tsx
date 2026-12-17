@@ -24,10 +24,8 @@ import {
 export function AiFloatingOverlay({
   allInterviewAnswered,
   setInterviewAnswers,
-  executeResultFlow,
   activeTabId,
   bindings,
-  INTERVIEW_QUESTIONS,
   activateAiMode,
   activeTab,
   aiContainerRef,
@@ -84,9 +82,7 @@ export function AiFloatingOverlay({
   setResultFocused,
   setStatusChecklistOpen,
   showToast,
-  simulateErrorFlow,
   splitTabId,
-  startCursorActionFlow,
   statusChecklistOpen,
   statusStep,
   syncEditorState,
@@ -98,7 +94,7 @@ export function AiFloatingOverlay({
   const activeInterviewQuestions =
     isTauriAi && bindings.aiOverlay.interviewQuestions?.length > 0
       ? bindings.aiOverlay.interviewQuestions
-      : INTERVIEW_QUESTIONS;
+      : [];
   const isInterviewReady = isTauriAi
     ? activeInterviewQuestions.every((q: any) => Boolean(interviewAnswers[q.id]))
     : allInterviewAnswered;
@@ -172,17 +168,6 @@ export function AiFloatingOverlay({
     }
   };
 
-  const handleQuickPlanDemoClick = () => {
-    clearRichEditor();
-    insertInlineChip('plan', 'plan');
-    if (richEditorRef.current) {
-      richEditorRef.current.appendChild(
-        document.createTextNode('이메일 입력 및 수신 주기 선택해줘'),
-      );
-    }
-    syncEditorState();
-  };
-
   const handleRevisePlanClick = () => {
     if (isTauriAi) {
       setPlanReviseOpen((v) => !v);
@@ -215,25 +200,19 @@ export function AiFloatingOverlay({
         .filter((s: any) => s.enabled)
         .map((s: any) => s.id);
       void bindings.aiOverlay.onResolvePlan('execute', selectedStepIds);
-      return;
     }
-    startCursorActionFlow(true);
   };
 
   const handleSkipInterviewClick = () => {
     if (isTauriAi) {
       void bindings.aiOverlay.onSubmitInterview({});
-      return;
     }
-    executeResultFlow(interviewPrompt, null);
   };
 
   const handleSubmitInterviewClick = () => {
     if (isTauriAi) {
       void bindings.aiOverlay.onSubmitInterview(interviewAnswers);
-      return;
     }
-    executeResultFlow(interviewPrompt, interviewAnswers);
   };
 
   return (
@@ -736,48 +715,6 @@ export function AiFloatingOverlay({
                         </div>
                       )}
                     </div>
-
-                    {/* 빈 에디터 시 빠른 데모 칩 */}
-                    {aiStage === 'command' && !editorHasContent && (
-                      <div className="px-3.5 pb-2.5 flex flex-wrap gap-1.5">
-                        <button
-                          onClick={handleQuickPlanDemoClick}
-                          className="h-6 px-2.5 rounded-full bg-[var(--bg-sidebar)] ring-1 ring-inset ring-[var(--ring-subtle)] hover:bg-[var(--bg-subtle)] text-[11px] font-medium text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-colors"
-                        >
-                          플랜 모드: 이메일 입력 및 옵션 선택
-                        </button>
-                        <button
-                          onClick={() => handleSubmitAiPrompt('페이지 핵심 정리해줘')}
-                          className="h-6 px-2.5 rounded-full bg-[var(--bg-sidebar)] ring-1 ring-inset ring-[var(--ring-subtle)] hover:bg-[var(--bg-subtle)] text-[11px] font-medium text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-colors"
-                        >
-                          인라인 인터뷰: 페이지 핵심 정리
-                        </button>
-                        <button
-                          onClick={() => handleSubmitAiPrompt('수신 주기 옵션 선택해줘')}
-                          className="h-6 px-2.5 rounded-full bg-[var(--bg-sidebar)] ring-1 ring-inset ring-[var(--ring-subtle)] hover:bg-[var(--bg-subtle)] text-[11px] font-medium text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-colors"
-                        >
-                          커서 선택 승인 데모
-                        </button>
-                        <button
-                          onClick={() => simulateErrorFlow('transient')}
-                          className="h-6 px-2.5 rounded-full bg-[var(--bg-sidebar)] ring-1 ring-inset ring-[var(--ring-subtle)] hover:bg-[var(--bg-subtle)] text-[11px] font-medium text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-colors"
-                        >
-                          일시 오류 복구
-                        </button>
-                        <button
-                          onClick={() => simulateErrorFlow('auth_401')}
-                          className="h-6 px-2.5 rounded-full bg-[var(--bg-sidebar)] ring-1 ring-inset ring-[var(--ring-subtle)] hover:bg-[var(--bg-subtle)] text-[11px] font-medium text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-colors"
-                        >
-                          인증 오류 복구
-                        </button>
-                        <button
-                          onClick={() => simulateErrorFlow('context_overflow')}
-                          className="h-6 px-2.5 rounded-full bg-[var(--bg-sidebar)] ring-1 ring-inset ring-[var(--ring-subtle)] hover:bg-[var(--bg-subtle)] text-[11px] font-medium text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-colors"
-                        >
-                          대화 초과 복구
-                        </button>
-                      </div>
-                    )}
 
                     {/* 고정 하단 액션 바 (칩 개수와 무관하게 1px도 밀리지 않음) */}
                     <div className="px-3 py-2 border-t border-[var(--ring-subtle)] bg-[var(--bg-sidebar)]/50 rounded-b-[10.5px] flex items-center justify-between gap-2">

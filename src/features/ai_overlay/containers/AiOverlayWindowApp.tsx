@@ -1,0 +1,364 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { getCurrentWindow, LogicalSize } from '@tauri-apps/api/window';
+import { invokeCommand, listenEvent } from '../../../shared/api/tauriClient';
+import { getThemeVars } from '../../../shared/constants/designTokens';
+import type { Unit6PublishingBindings } from '../../../shared/types/publishingBindings';
+import type { TabDto } from '../../../shared/types/ipc';
+import { aiOverlayApi } from '../api/aiOverlayApi';
+import { AiFloatingOverlay } from '../components/AiFloatingOverlay';
+import { useAiCommandBar } from '../hooks/useAiCommandBar';
+import { useAiOverlayActions } from '../hooks/useAiOverlayActions';
+import { useAiOverlaySync } from '../hooks/useAiOverlaySync';
+import { useAiPlanAndInterview } from '../hooks/useAiPlanAndInterview';
+import { useAiRichEditor } from '../hooks/useAiRichEditor';
+import { useAiOverlayStore } from '../store/aiOverlayStore';
+import { useAiOverlayLifecycle } from './AiOverlayContainer';
+
+interface TabsSnapshotResponse {
+  tabs: TabDto[];
+}
+
+/**
+ * 별도 투명 플로팅 `ai_overlay` 창 전용 루트 컴포넌트.
+ * 메인 창(`main`)과 독립적으로 실행되며 `ai:overlay_mode_changed` 및 AI 이벤트를 수신해
+ * `AiFloatingOverlay`만 투명 배경 위에 렌더링한다.
+ */
+export function AiOverlayWindowApp() {
+  useAiOverlayLifecycle();
+
+  const aiOverlayState = useAiOverlayStore();
+  const aiCommandBar = useAiCommandBar();
+  const aiPlanAndInterview = useAiPlanAndInterview();
+
+  const [tabs, setTabs] = useState<any[]>([]);
+  const [aiStage, setAiStage] = useState<string>('closed');
+  const [cmdAiMode, setCmdAiMode] = useState<boolean>(true);
+  const [aiSweepKey, setAiSweepKey] = useState<number>(0);
+  const [cmdQuery, setCmdQuery] = useState<string>('');
+  const [cmdSelectedIdx, setCmdSelectedIdx] = useState<number>(0);
+  const [protectedOneTimeAllowed, setProtectedOneTimeAllowed] = useState<boolean>(false);
+  const [, setCapturedClip] = useState<any>(null);
+  const [interviewPrompt] = useState<string>('');
+  const [interviewAnswers, setInterviewAnswers] = useState<Record<string, any>>({});
+  const [planPrompt] = useState<string>('');
+  const [planSteps, setPlanSteps] = useState<any[]>([]);
+  const [isRunningPlan, setIsRunningPlan] = useState<boolean>(false);
+  const [statusChecklistOpen, setStatusChecklistOpen] = useState<boolean>(false);
+  const [statusStep, setStatusStep] = useState<{ key: number; text: string }>({
+    key: 0,
+    text: '대기 중...',
+  });
+  const [resultContent, setResultContent] = useState<any>(null);
+  const [resultFocused, setResultFocused] = useState<boolean>(true);
+  const [errorOrAborted, setErrorOrAborted] = useState<any>(null);
+  const [darkMode, setDarkMode] = useState<boolean>(false);
+
+  const aiContainerRef = useRef<HTMLDivElement | null>(null);
+  const timersRef = useRef<any[]>([]);
+
+  const clearTimers = useCallback(() => {
+    timersRef.current.forEach((id) => clearTimeout(id));
+    timersRef.current = [];
+  }, []);
+
+  const refreshActiveTabs = useCallback(async () => {
+    try {
+      const res = await invokeCommand<TabsSnapshotResponse>('browser_get_tabs', undefined, {
+        suppressAutoFeedback: true,
+      });
+      const mapped = (res.tabs ?? []).map((t) => ({
+        id: t.id,
+        title: t.title || t.url || '새 탭',
+        domain: t.url || 'newtab',
+        url: t.url,
+        isActive: t.isActive,
+        isProtected: t.url.includes('checkout') || t.url.includes('stripe'),
+      }));
+      setTabs(mapped);
+    } catch {
+      // 오버레이 창 초기화 중 일시적 조회 실패는 무시
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshActiveTabs();
+    let unlistenMode: (() => void) | undefined;
+    let unlistenTheme: (() => void) | undefined;
+    let unlistenTab: (() => void) | undefined;
+    let cancelled = false;
+
+    void listenEvent<{ mode?: string }>('ai:overlay_mode_changed', (payload) => {
+      if (cancelled) return;
+      void refreshActiveTabs();
+      if (payload?.mode === 'command_bar') {
+        aiOverlayState.setOverlayState('Launcher');
+        setCmdAiMode(true);
+        setAiStage('command');
+        setAiSweepKey((k) => k + 1);
+      } else if (payload?.mode === 'hidden') {
+        aiOverlayState.setOverlayState('Idle');
+        setAiStage('closed');
+      }
+    }).then((fn) => {
+      if (cancelled) fn();
+      else unlistenMode = fn;
+    });
+
+    void listenEvent<{ theme?: string }>('settings:system_theme_changed', (payload) => {
+      if (!cancelled && payload?.theme) {
+        setDarkMode(payload.theme === 'dark');
+      }
+    }).then((fn) => {
+      if (cancelled) fn();
+      else unlistenTheme = fn;
+    });
+
+    void listenEvent('browser:tab_state_changed', () => {
+      if (!cancelled) void refreshActiveTabs();
+    }).then((fn) => {
+      if (cancelled) fn();
+      else unlistenTab = fn;
+    });
+
+    return () => {
+      cancelled = true;
+      unlistenMode?.();
+      unlistenTheme?.();
+      unlistenTab?.();
+    };
+  }, [refreshActiveTabs]);
+
+  useEffect(() => {
+    document.title = 'Glance Overlay';
+    const onKeyDown = (e: KeyboardEvent) => {
+      const isCtrlK = (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k';
+      if (e.key === 'Escape' || isCtrlK) {
+        e.preventDefault();
+        setAiStage('closed');
+        aiOverlayState.setOverlayState('Idle');
+        void aiOverlayApi
+          .setOverlayWindow({ mode: 'hidden', opacity: 0 }, { suppressAutoFeedback: true })
+          .catch(() => {});
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [aiOverlayState]);
+
+  const handleDragAiStart = useCallback((e: React.MouseEvent) => {
+    if (e.button !== 0) return;
+    const target = e.target as HTMLElement | null;
+    if (target?.closest('button, input, textarea, select, [contenteditable="true"]')) {
+      return;
+    }
+    void getCurrentWindow().startDragging().catch(() => {});
+  }, []);
+
+  const activeTab = useMemo(
+    () => tabs.find((t) => t.isActive) ?? tabs[0] ?? { id: '', title: '새 탭', url: 'about:blank', domain: '' },
+    [tabs],
+  );
+  const activeTabId = activeTab.id;
+
+  const bindings: Unit6PublishingBindings = useMemo(
+    () => ({
+      isTauri: true,
+      aiOverlay: {
+        activeTaskId: aiOverlayState.activeTaskId,
+        isConfigured: aiOverlayState.isConfigured,
+        isAutonomous: aiOverlayState.isAutonomous,
+        overlayState: aiOverlayState.overlayState,
+        protectionReason: aiOverlayState.protectionReason,
+        switchedModel: aiOverlayState.switchedModel,
+        quoteText: aiOverlayState.quoteText,
+        regionCropBase64: aiOverlayState.regionCropBase64,
+        interviewReason: aiOverlayState.interviewReason,
+        interviewQuestions: aiOverlayState.interviewQuestions,
+        planSteps: aiOverlayState.planSteps,
+        planStepStatuses: aiOverlayState.planStepStatuses,
+        toolSteps: aiOverlayState.toolSteps,
+        streamText: aiOverlayState.streamText,
+        stoppedStepId: aiOverlayState.stoppedStepId,
+        inlineError: aiOverlayState.inlineError,
+        isOverlayFocused: aiOverlayState.isOverlayFocused,
+        onSendMessage: (args) => void aiCommandBar.sendMessage(args),
+        onSubmitInterview: (answers) => void aiPlanAndInterview.submitInterview(answers),
+        onResolvePlan: (action, selectedStepIds, revisionPrompt) => {
+          if (action === 'execute') {
+            void aiPlanAndInterview.executePlan(selectedStepIds ?? []);
+          } else if (action === 'revise') {
+            void aiPlanAndInterview.revisePlan(revisionPrompt ?? '');
+          } else {
+            void aiPlanAndInterview.cancelPlan();
+          }
+        },
+        onAbortTask: () => void aiCommandBar.abortTask(),
+        onResetSession: () => void aiCommandBar.resetSession(),
+        onGrantSensitiveOverride: (tabId) => void aiCommandBar.grantSensitiveOverride(tabId),
+        onSetAutonomousMode: (enabled) => void aiCommandBar.setAutonomousMode(enabled),
+        onRetryLastMessage: () => void aiCommandBar.retryLastMessage(),
+        onOpenSettings: () => {},
+        onSetOverlayState: (state) => {
+          aiOverlayState.setOverlayState(state);
+          if (state === 'Idle') {
+            void aiOverlayApi
+              .setOverlayWindow({ mode: 'hidden', opacity: 0 }, { suppressAutoFeedback: true })
+              .catch(() => {});
+          }
+        },
+        onSetOverlayFocused: (focused) => aiOverlayState.setOverlayFocused(focused),
+      },
+    }),
+    [aiOverlayState, aiCommandBar, aiPlanAndInterview],
+  );
+
+  const richEditor = useAiRichEditor({
+    aiStage,
+    cmdAiMode,
+    tabs,
+    setCmdAiMode,
+    setAiSweepKey,
+    onClearCapturedClip: () => setCapturedClip(null),
+  });
+
+  useAiOverlaySync({
+    bindings,
+    resultFocused,
+    insertInlineChip: richEditor.insertInlineChip,
+    setApiConfigured: () => {},
+    setAiStage,
+    setCmdAiMode,
+    setProtectedOneTimeAllowed,
+    setInterviewAnswers,
+    setResultContent,
+    setErrorOrAborted,
+    setIsRunningPlan,
+    setPlanSteps,
+    setCapturedClip,
+    setStatusStep,
+  });
+
+  const aiActions = useAiOverlayActions({
+    bindings,
+    activeTabId,
+    apiConfigured: aiOverlayState.isConfigured,
+    aiStage,
+    inlineApproval: null,
+    isRunningPlan,
+    statusStep,
+    clearTimers,
+    parseRichEditor: richEditor.parseRichEditor,
+    clearRichEditor: richEditor.clearRichEditor,
+    activateAiMode: richEditor.activateAiMode,
+    showToast: () => {},
+    setAiStage,
+    setAiCursor: () => {},
+    setInlineApproval: () => {},
+    setResultContent,
+    setErrorOrAborted,
+    setCapturedClip,
+    setIsRunningPlan,
+    setStatusChecklistOpen,
+    setPlanSteps,
+    setResultFocused,
+  });
+
+  useEffect(() => {
+    const el = aiContainerRef.current;
+    if (!el || typeof ResizeObserver === 'undefined' || aiStage === 'closed') {
+      return;
+    }
+    const syncSize = () => {
+      const rect = el.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return;
+      const targetW = Math.ceil(rect.width + 24);
+      const targetH = Math.ceil(rect.height + 24);
+      void getCurrentWindow()
+        .setSize(new LogicalSize(targetW, targetH))
+        .catch(() => {});
+    };
+    syncSize();
+    const observer = new ResizeObserver(syncSize);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [aiStage, aiOverlayState.overlayState]);
+
+  const themeVars = getThemeVars(darkMode);
+  const allInterviewAnswered = Boolean(
+    interviewAnswers.format && interviewAnswers.depth && interviewAnswers.tone,
+  );
+
+  return (
+    <div
+      style={{ ...themeVars, background: 'transparent' }}
+      className="h-screen w-screen overflow-hidden bg-transparent text-[var(--text-primary)] select-none"
+    >
+      <AiFloatingOverlay
+        activeTabId={activeTabId}
+        bindings={bindings}
+        allInterviewAnswered={allInterviewAnswered}
+        setInterviewAnswers={setInterviewAnswers}
+        activateAiMode={richEditor.activateAiMode}
+        activeTab={activeTab}
+        aiContainerRef={aiContainerRef}
+        aiContainerWidth={560}
+        aiPos={null}
+        aiPositionStyle={{ top: 12, left: '50%' }}
+        aiStage={aiStage}
+        aiSweepKey={aiSweepKey}
+        apiConfigured={aiOverlayState.isConfigured}
+        clearRichEditor={richEditor.clearRichEditor}
+        cmdAiMode={cmdAiMode}
+        cmdInputRef={richEditor.cmdInputRef}
+        cmdQuery={cmdQuery}
+        cmdSelectedIdx={cmdSelectedIdx}
+        commandSearchItems={[]}
+        editorHasContent={richEditor.editorHasContent}
+        errorOrAborted={errorOrAborted}
+        focusedPane="left"
+        handleAbortAi={aiActions.handleAbortAi}
+        handleDragAiStart={handleDragAiStart}
+        handleExecuteCommandItem={() => {}}
+        handleResetAiConversation={aiActions.handleResetAiConversation}
+        handleRichEditorInput={richEditor.handleRichEditorInput}
+        handleSubmitAiPrompt={aiActions.handleSubmitAiPrompt}
+        insertInlineChip={richEditor.insertInlineChip}
+        interviewAnswers={interviewAnswers}
+        interviewPrompt={interviewPrompt}
+        isDraggingAi={false}
+        isProtectedActive={Boolean(activeTab.isProtected) && !protectedOneTimeAllowed}
+        isResultReceded={!resultFocused}
+        isRunningPlan={isRunningPlan}
+        lastRunRef={aiActions.lastRunRef}
+        mentionItems={richEditor.mentionItems}
+        mentionMenuOpen={richEditor.mentionMenuOpen}
+        mentionSelectedIdx={richEditor.mentionSelectedIdx}
+        openInternalTab={() => {}}
+        planPrompt={planPrompt}
+        planSteps={planSteps}
+        primaryProvider=""
+        protectedOneTimeAllowed={protectedOneTimeAllowed}
+        resultContent={resultContent}
+        richEditorRef={richEditor.richEditorRef}
+        setAiStage={setAiStage}
+        setCapturePane={() => {}}
+        setCmdAiMode={setCmdAiMode}
+        setCmdQuery={setCmdQuery}
+        setCmdSelectedIdx={setCmdSelectedIdx}
+        setErrorOrAborted={setErrorOrAborted}
+        setMentionFilter={richEditor.setMentionFilter}
+        setMentionMenuOpen={richEditor.setMentionMenuOpen}
+        setMentionSelectedIdx={richEditor.setMentionSelectedIdx}
+        setPlanSteps={setPlanSteps}
+        setProtectedOneTimeAllowed={setProtectedOneTimeAllowed}
+        setResultFocused={setResultFocused}
+        setStatusChecklistOpen={setStatusChecklistOpen}
+        showToast={() => {}}
+        splitTabId={null}
+        statusChecklistOpen={statusChecklistOpen}
+        statusStep={statusStep}
+        syncEditorState={richEditor.syncEditorState}
+      />
+    </div>
+  );
+}

@@ -100,11 +100,11 @@ export function useAiOverlaySync({
       setResultContent(null);
       setErrorOrAborted(null);
       setIsRunningPlan(false);
-      setPlanSteps([]);
+      setPlanSteps((prev: any[]) => (prev.length === 0 ? prev : []));
       lastSyncedPlanTaskIdRef.current = null;
     } else if (ai.planSteps.length === 0) {
       setIsRunningPlan(false);
-      setPlanSteps([]);
+      setPlanSteps((prev: any[]) => (prev.length === 0 ? prev : []));
       lastSyncedPlanTaskIdRef.current = null;
     } else {
       const sameTask = Boolean(ai.activeTaskId && lastSyncedPlanTaskIdRef.current === ai.activeTaskId);
@@ -212,10 +212,11 @@ export function useAiOverlaySync({
     }
   }, [bindings?.isTauri, bindings?.aiOverlay]);
 
-  const setOverlayFocusedFn = bindings?.aiOverlay?.onSetOverlayFocused;
+  const setOverlayFocusedRef = useRef(bindings?.aiOverlay?.onSetOverlayFocused);
+  setOverlayFocusedRef.current = bindings?.aiOverlay?.onSetOverlayFocused;
   const isTauriEnv = Boolean(bindings?.isTauri);
   useEffect(() => {
-    if (!isTauriEnv || !setOverlayFocusedFn) return;
-    setOverlayFocusedFn(resultFocused);
-  }, [isTauriEnv, resultFocused, setOverlayFocusedFn]);
+    if (!isTauriEnv || !setOverlayFocusedRef.current) return;
+    setOverlayFocusedRef.current(resultFocused);
+  }, [isTauriEnv, resultFocused]);
 }

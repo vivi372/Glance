@@ -286,6 +286,35 @@ pub fn run() {
                 path_guard,
             });
 
+            #[cfg(windows)]
+            if let (Some(main_win), Some(overlay)) = (
+                app.get_window("main"),
+                app.get_webview_window("ai_overlay"),
+            ) {
+                if let (Ok(main_hwnd), Ok(ov_hwnd)) = (main_win.hwnd(), overlay.hwnd()) {
+                    use windows_sys::Win32::UI::WindowsAndMessaging::{
+                        SetWindowLongPtrW, SetWindowPos, GWLP_HWNDPARENT, SWP_FRAMECHANGED,
+                        SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
+                    };
+                    unsafe {
+                        SetWindowLongPtrW(ov_hwnd.0 as _, GWLP_HWNDPARENT, main_hwnd.0 as isize);
+                        SetWindowPos(
+                            ov_hwnd.0 as _,
+                            std::ptr::null_mut(),
+                            0,
+                            0,
+                            0,
+                            0,
+                            SWP_NOMOVE
+                                | SWP_NOSIZE
+                                | SWP_NOZORDER
+                                | SWP_NOACTIVATE
+                                | SWP_FRAMECHANGED,
+                        );
+                    }
+                }
+            }
+
             log_info(&trace_id, "app::setup", "Glance 백엔드 초기화가 완료되었습니다.");
             Ok(())
         })
@@ -300,6 +329,7 @@ pub fn run() {
             domains::security::controller::security_list_blocked_domains,
             domains::security::controller::security_upsert_blocked_domain,
             domains::security::controller::security_delete_blocked_domain,
+            domains::browser::controller::browser_create_tab,
             domains::browser::controller::browser_activate_tab,
             domains::browser::controller::browser_navigate,
             domains::browser::controller::browser_toggle_translate,
@@ -351,7 +381,59 @@ pub fn run() {
             domains::ai_agent::controller::ai_abort_task,
             domains::ai_agent::controller::ai_set_autonomous_mode,
             domains::ai_agent::controller::hitl_resolve_action,
-        ]);
+        ])
+        .on_window_event({
+            let last_main_pos: std::sync::Mutex<Option<tauri::PhysicalPosition<i32>>> =
+                std::sync::Mutex::new(None);
+            move |window, event| {
+                let label = window.label();
+                if label == "main" {
+                    match event {
+                        tauri::WindowEvent::CloseRequested { .. } => {
+                            if let Some(overlay) = window.app_handle().get_webview_window("ai_overlay") {
+                                let _ = overlay.close();
+                            }
+                            window.app_handle().exit(0);
+                            return;
+                        }
+                        tauri::WindowEvent::Moved(pos) => {
+                            let delta = if let Ok(mut guard) = last_main_pos.lock() {
+                                let d = guard.map(|prev| (pos.x - prev.x, pos.y - prev.y));
+                                *guard = Some(*pos);
+                                d
+                            } else {
+                                None
+                            };
+                            if let Some((dx, dy)) = delta {
+                                if dx != 0 || dy != 0 {
+                                    if let Some(overlay) =
+                                        window.app_handle().get_webview_window("ai_overlay")
+                                    {
+                                        if overlay.is_visible().unwrap_or(false) {
+                                            if let Ok(ov_pos) = overlay.outer_position() {
+                                                let _ = overlay.set_position(
+                                                    tauri::PhysicalPosition::new(
+                                                        ov_pos.x + dx,
+                                                        ov_pos.y + dy,
+                                                    ),
+                                                );
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                if (label == "main" || label == "ai_overlay")
+                    && matches!(event, tauri::WindowEvent::Focused(_))
+                {
+                    // Win32 소유자 창(GWLP_HWNDPARENT)이 설정되어 있어 OS가 Z-Order를 네이티브로 관리합니다.
+                    let _ = window;
+                }
+            }
+        });
 
     if let Err(err) = builder.run(tauri::generate_context!()) {
         eprintln!("Glance 실행 실패: {err}");

@@ -7,7 +7,7 @@
 | 모듈 | 주요 심볼 | 역할 |
 | :--- | :--- | :--- |
 | `shared::error` | `AppError`, `AppResult<T>` | UX 태그(`_MODAL_`, `_TOAST_`, `AI_INLINE_`) 기반 표준 IPC 에러 직렬화 및 민감 정보 마스킹 |
-| `shared::logger` | `init_logger`, `mask_sensitive`, `log_info`, `log_warn`, `log_error` | `traceId` 포함 구조화 런타임 로깅 및 API 키/토큰/쿠키/개인정보 패턴 마스킹 |
+| `shared::logger` | `init_logger`, `mask_sensitive`, `log_info`, `log_warn`, `log_error`, `log_ipc_ok`, `log_ipc_err` | `traceId`·매개변수·리턴값·`elapsedMs` 포함 구조화 런타임 로깅 및 민감 정보 마스킹 |
 | `shared::db` | `init_sqlite_pool`, `init_in_memory_pool` | SQLite 풀 초기화, 11개 테이블 마이그레이션, `app_settings` 기본 시드 삽입 |
 | `shared::image_codec` | `resize_to_vision_jpeg`, `crop_region_jpeg` | 비전 리사이즈(긴 변 1280px, JPEG 80%) 및 영역 캡처 크롭 공용 코덱 |
 | `clients::filesystem` | `PathGuard` | `app_data_dir` 및 OS 다운로드 폴더 외 파일 쓰기 차단 |

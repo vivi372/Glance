@@ -1,6 +1,19 @@
 use async_trait::async_trait;
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, RwLock};
+
+static OVERLAY_ACTIVE: AtomicBool = AtomicBool::new(false);
+
+/// `ai_overlay` 창이 논리적으로 활성(표시 중) 상태인지 반환합니다.
+pub fn is_overlay_active() -> bool {
+    OVERLAY_ACTIVE.load(Ordering::Relaxed)
+}
+
+/// `ai_overlay` 창의 논리적 활성 상태를 갱신합니다.
+pub fn set_overlay_active(active: bool) {
+    OVERLAY_ACTIVE.store(active, Ordering::Relaxed);
+}
 use tauri::webview::{NewWindowResponse, PageLoadEvent};
 use tauri::{AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, Url, WebviewBuilder, WebviewUrl};
 use uuid::Uuid;
@@ -76,7 +89,7 @@ impl WebviewController for TauriWebviewController {
         url: &str,
         bounds: ViewportBounds,
         visible: bool,
-    ) -> AppResult<()> {
+    ) -> AppResult<bool> {
         if let Some(existing) = self.child_webview(webview_id) {
             let _ = existing.set_position(LogicalPosition::new(bounds.x, bounds.y));
             let _ = existing.set_size(LogicalSize::new(bounds.width, bounds.height));
@@ -85,7 +98,7 @@ impl WebviewController for TauriWebviewController {
             } else {
                 let _ = existing.hide();
             }
-            return Ok(());
+            return Ok(false);
         }
 
         let parsed = Url::parse(url)
@@ -102,10 +115,11 @@ impl WebviewController for TauriWebviewController {
         let ctx_token = Uuid::new_v4().to_string();
         let boost_script = build_boost_injection_script(&self.boosts);
         let init_script = format!(
-            "{}\n{}\n{}\n{}",
+            "{}\n{}\n{}\n{}\n{}",
             CONTEXT_MENU_SCRIPT_TEMPLATE.replace("__GLANCE_CTX_TOKEN__", &ctx_token),
             CONTEXT_COLLECT_SCRIPT_TEMPLATE.replace("__GLANCE_CTX_TOKEN__", &ctx_token),
             AGENT_CURSOR_HITL_SCRIPT_TEMPLATE.replace("__GLANCE_CTX_TOKEN__", &ctx_token),
+            SHORTCUT_FORWARD_SCRIPT_TEMPLATE.replace("__GLANCE_CTX_TOKEN__", &ctx_token),
             boost_script
         );
 
@@ -296,6 +310,32 @@ impl WebviewController for TauriWebviewController {
                                 }
                             }
                         }
+                    } else if nav_url.host_str() == Some("shortcut") {
+                        let mut token: Option<String> = None;
+                        let mut key: Option<String> = None;
+                        let mut ctrl_key = false;
+                        let mut shift_key = false;
+                        for (k, v) in nav_url.query_pairs() {
+                            match k.as_ref() {
+                                "token" => token = Some(v.into_owned()),
+                                "key" => key = Some(v.into_owned()),
+                                "ctrl" => ctrl_key = v == "true",
+                                "shift" => shift_key = v == "true",
+                                _ => {}
+                            }
+                        }
+                        if token.as_deref() == Some(ctx_token.as_str()) {
+                            if let Some(k) = key {
+                                let _ = app_for_nav.emit(
+                                    "browser:shortcut_forwarded",
+                                    serde_json::json!({
+                                        "key": k,
+                                        "ctrlKey": ctrl_key,
+                                        "shiftKey": shift_key,
+                                    }),
+                                );
+                            }
+                        }
                     } else if nav_url.host_str() == Some("hitl-resolve") {
                         let mut token: Option<String> = None;
                         let mut task_id: Option<String> = None;
@@ -430,10 +470,12 @@ impl WebviewController for TauriWebviewController {
                 )
             })?;
 
-        if !visible {
+        if visible {
+            let _ = webview.show();
+        } else {
             let _ = webview.hide();
         }
-        Ok(())
+        Ok(true)
     }
 
     async fn navigate_webview(&self, webview_id: &str, url: &str) -> AppResult<()> {
@@ -531,17 +573,76 @@ impl WebviewController for TauriWebviewController {
         };
 
         if mode == OverlayMode::Hidden {
+            set_overlay_active(false);
             overlay
                 .hide()
                 .map_err(|_| AppError::internal_toast("오버레이 창을 숨길 수 없습니다."))?;
+            let _ = self.app_handle.emit(
+                "ai:overlay_mode_changed",
+                serde_json::json!({
+                    "mode": "hidden",
+                    "opacity": 0.0
+                }),
+            );
             return Ok(());
         }
 
         let click_through = opacity.is_some_and(|val| val <= 0.15);
         let _ = overlay.set_ignore_cursor_events(click_through);
+        if let Ok(main_win) = self.main_window() {
+            if let (Ok(main_pos), Ok(main_size), Ok(ov_size), Ok(scale)) = (
+                main_win.inner_position(),
+                main_win.inner_size(),
+                overlay.outer_size(),
+                main_win.scale_factor(),
+            ) {
+                let x = main_pos.x + ((main_size.width as i32 - ov_size.width as i32) / 2);
+                let y = main_pos.y + (64.0 * scale) as i32;
+                let _ = overlay.set_position(tauri::PhysicalPosition::new(x, y));
+            }
+        }
+        set_overlay_active(true);
+        let _ = overlay.set_always_on_top(false);
         overlay
             .show()
             .map_err(|_| AppError::internal_toast("오버레이 창을 표시할 수 없습니다."))?;
+        #[cfg(windows)]
+        if let Ok(main_win) = self.main_window() {
+            if let (Ok(main_hwnd), Ok(ov_hwnd)) = (main_win.hwnd(), overlay.hwnd()) {
+                let main_raw = main_hwnd.0 as isize;
+                let ov_raw = ov_hwnd.0 as isize;
+                let _ = self.app_handle.run_on_main_thread(move || {
+                    use windows_sys::Win32::UI::WindowsAndMessaging::{
+                        GetWindow, SetWindowLongPtrW, SetWindowPos, GWLP_HWNDPARENT, GW_OWNER,
+                        HWND_TOP, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+                    };
+                    unsafe {
+                        let prev = SetWindowLongPtrW(ov_raw as _, GWLP_HWNDPARENT, main_raw);
+                        let err = std::io::Error::last_os_error();
+                        SetWindowPos(
+                            ov_raw as _,
+                            HWND_TOP,
+                            0,
+                            0,
+                            0,
+                            0,
+                            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+                        );
+                        let owner_after = GetWindow(ov_raw as _, GW_OWNER) as isize;
+                        log_info(
+                            "overlay",
+                            "clients::webview",
+                            &format!(
+                                "Win32 소유 창 바인딩 main={main_raw} ov={ov_raw} prev={prev} ownerAfter={owner_after} err={err}"
+                            ),
+                        );
+                    }
+                });
+            }
+        }
+        if !click_through {
+            let _ = overlay.set_focus();
+        }
         let _ = overlay.emit(
             "ai:overlay_mode_changed",
             serde_json::json!({
@@ -818,6 +919,28 @@ impl WebviewController for TauriWebviewController {
         Ok(())
     }
 }
+
+const SHORTCUT_FORWARD_SCRIPT_TEMPLATE: &str = r#"(() => {
+  if (window.__GLANCE_SHORTCUT_FORWARD_INSTALLED__) return;
+  window.__GLANCE_SHORTCUT_FORWARD_INSTALLED__ = true;
+  const TOKEN = "__GLANCE_CTX_TOKEN__";
+  const FORWARDED_CTRL_KEYS = new Set(["k", "l", "t", "w", "j", "f", "r", "p", "s", "\\", "=", "+", "-", "0", "tab"]);
+  window.addEventListener("keydown", (e) => {
+    const key = (e.key || "").toLowerCase();
+    const isCtrlShortcut = (e.ctrlKey || e.metaKey) && FORWARDED_CTRL_KEYS.has(key);
+    const isSingleShortcut = !e.ctrlKey && !e.metaKey && !e.altKey && (e.key === "F5" || e.key === "Escape");
+    if (!isCtrlShortcut && !isSingleShortcut) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const q = new URLSearchParams({
+      token: TOKEN,
+      key: e.key,
+      ctrl: String(Boolean(e.ctrlKey || e.metaKey)),
+      shift: String(Boolean(e.shiftKey)),
+    });
+    window.location.href = "glance-cmd://shortcut?" + q.toString();
+  }, true);
+})();"#;
 
 fn build_boost_injection_script(boosts: &Arc<RwLock<Vec<BoostScriptEntry>>>) -> String {
     let entries = boosts
