@@ -379,6 +379,57 @@ describe('ai_overlay lifecycle integration', () => {
       settingsBtn?.click();
     });
     expect(onOpenSettings).toHaveBeenCalledTimes(1);
+    expect(onSetOverlayState).toHaveBeenCalledWith('Idle');
+
+    // 4) Interview 상태: AiInterviewQuestionDto(prompt, { value, label }[]) 및 내부 용어 미노출 검증
+    const onSubmitInterview = vi.fn();
+    const interviewBindings = {
+      ...baseBindings,
+      aiOverlay: {
+        ...baseBindings.aiOverlay,
+        overlayState: 'Interviewing' as const,
+        interviewReason: 'clarification' as const,
+        interviewQuestions: [
+          {
+            id: 'q1',
+            prompt: '요약 길이를 선택해 주세요',
+            options: [
+              { value: 'short', label: '핵심 3줄' },
+              { value: 'full', label: '전체 정리' },
+            ],
+          },
+        ],
+        onSubmitInterview,
+      },
+    };
+    await act(async () => {
+      root.render(
+        <AiFloatingOverlay
+          {...commonProps}
+          bindings={interviewBindings}
+          aiStage="interview"
+          interviewAnswers={{ q1: 'short' }}
+          errorOrAborted={null}
+        />,
+      );
+    });
+    expect(container.textContent).not.toContain('clarification');
+    expect(container.textContent).toContain('세부 조건을 확인해 주세요');
+    expect(container.textContent).toContain('요약 길이를 선택해 주세요');
+    expect(container.textContent).toContain('핵심 3줄');
+
+    const skipBtn = Array.from(container.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('바로 진행'),
+    );
+    const submitInterviewBtn = Array.from(container.querySelectorAll('button'))
+      .reverse()
+      .find((b) => b.textContent?.trim() === '실행');
+    await act(async () => {
+      skipBtn?.click();
+      submitInterviewBtn?.click();
+    });
+    expect(onSubmitInterview).toHaveBeenCalledWith({});
+    expect(onSubmitInterview).toHaveBeenCalledWith({ q1: 'short' });
 
     await act(async () => {
       root.render(<AiFloatingOverlay {...commonProps} aiStage="plan" errorOrAborted={null} />);

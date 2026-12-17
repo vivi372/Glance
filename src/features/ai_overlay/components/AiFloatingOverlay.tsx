@@ -106,6 +106,12 @@ export function AiFloatingOverlay({
     Boolean(activeTab?.isProtected) ||
     (isTauriAi && bindings.aiOverlay.overlayState === 'Protected');
 
+  const interviewHeaderText = isTauriAi && bindings.aiOverlay.interviewReason
+    ? bindings.aiOverlay.interviewReason === 'unexpected_blocker'
+      ? '추가 확인이 필요합니다 — 모든 항목을 선택하면 실행할 수 있습니다'
+      : '세부 조건을 확인해 주세요 — 모든 항목을 선택하면 실행할 수 있습니다'
+    : `"${interviewPrompt}" — 모든 항목을 선택하면 실행할 수 있습니다`;
+
   const handleCloseResultClick = () => {
     setErrorOrAborted(null);
     setAiStage('closed');
@@ -129,6 +135,7 @@ export function AiFloatingOverlay({
     setErrorOrAborted(null);
     setAiStage('closed');
     if (isTauriAi) {
+      bindings.aiOverlay.onSetOverlayState('Idle');
       bindings.aiOverlay.onOpenSettings();
     } else {
       openInternalTab('settings');
@@ -138,6 +145,7 @@ export function AiFloatingOverlay({
   const handleBannerOpenSettingsClick = () => {
     setAiStage('closed');
     if (isTauriAi) {
+      bindings.aiOverlay.onSetOverlayState('Idle');
       bindings.aiOverlay.onOpenSettings();
     } else {
       openInternalTab('settings');
@@ -210,6 +218,14 @@ export function AiFloatingOverlay({
       return;
     }
     startCursorActionFlow(true);
+  };
+
+  const handleSkipInterviewClick = () => {
+    if (isTauriAi) {
+      void bindings.aiOverlay.onSubmitInterview({});
+      return;
+    }
+    executeResultFlow(interviewPrompt, null);
   };
 
   const handleSubmitInterviewClick = () => {
@@ -925,23 +941,23 @@ export function AiFloatingOverlay({
                 {aiStage === 'interview' && (
                   <div className="px-4 py-3.5 border-t border-[var(--ring-subtle)] bg-[var(--bg-sidebar)]/60 rounded-b-[10.5px] space-y-3.5">
                     <div className="text-[12px] font-semibold text-[var(--text-primary)]">
-                      {isTauriAi && bindings.aiOverlay.interviewReason
-                        ? `${bindings.aiOverlay.interviewReason} — 모든 항목을 선택하면 실행할 수 있습니다`
-                        : `"${interviewPrompt}" — 모든 항목을 선택하면 실행할 수 있습니다`}
+                      {interviewHeaderText}
                     </div>
 
                     {activeInterviewQuestions.map((q: any, qIdx: any) => (
                       <div key={q.id} className="space-y-1.5">
-                        <div className="text-[11.5px] text-[var(--text-muted)]">{q.question}</div>
+                        <div className="text-[11.5px] text-[var(--text-muted)]">{q.prompt ?? q.question}</div>
                         <div className="flex flex-wrap gap-1.5">
                           {q.options.map((opt: any, oIdx: any) => {
-                            const selected = interviewAnswers[q.id] === opt;
+                            const optValue = typeof opt === 'string' ? opt : opt.value;
+                            const optLabel = typeof opt === 'string' ? opt : opt.label;
+                            const selected = interviewAnswers[q.id] === optValue;
                             return (
                               <button
-                                key={opt}
+                                key={optValue}
                                 style={{ animationDelay: `${(qIdx * 3 + oIdx) * 60}ms` }}
                                 onClick={() =>
-                                  setInterviewAnswers((prev: any) => ({ ...prev, [q.id]: opt }))
+                                  setInterviewAnswers((prev: any) => ({ ...prev, [q.id]: optValue }))
                                 }
                                 className={`h-7 px-3 rounded-full text-[11.5px] font-medium transition-colors glance-chip-cascade ${
                                   selected
@@ -949,7 +965,7 @@ export function AiFloatingOverlay({
                                     : 'bg-[var(--bg-surface)] ring-1 ring-inset ring-[var(--ring-subtle)] text-[var(--text-primary)] hover:bg-[var(--bg-subtle)]'
                                 }`}
                               >
-                                {opt}
+                                {optLabel}
                               </button>
                             );
                           })}
@@ -959,7 +975,7 @@ export function AiFloatingOverlay({
 
                     <div className="pt-1 flex items-center justify-end gap-2">
                       <button
-                        onClick={() => executeResultFlow(interviewPrompt, null)}
+                        onClick={handleSkipInterviewClick}
                         className="h-7 px-3 rounded-full text-[11.5px] font-medium text-[var(--text-muted)] hover:bg-[var(--bg-subtle)]"
                       >
                         바로 진행

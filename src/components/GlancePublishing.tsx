@@ -262,6 +262,7 @@ export default function App({ bindings }: { bindings?: Unit6PublishingBindings }
   const lastSyncedApprovalIdRef = useRef(null);
   const lastSyncedQuoteRef = useRef(null);
   const lastSyncedCropRef = useRef(null);
+  const lastSyncedInterviewKeyRef = useRef(null);
 
   useEffect(() => {
     if (!bindings?.isTauri || !bindings?.aiOverlay) return;
@@ -282,6 +283,17 @@ export default function App({ bindings }: { bindings?: Unit6PublishingBindings }
 
     if (ai.overlayState === 'Protected') {
       setCmdAiMode(true);
+      setProtectedOneTimeAllowed(false);
+    }
+
+    if (ai.overlayState === 'Interviewing') {
+      const interviewKey = `${ai.activeTaskId ?? ''}:${ai.interviewQuestions.map((q) => q.id).join(',')}`;
+      if (lastSyncedInterviewKeyRef.current !== interviewKey) {
+        lastSyncedInterviewKeyRef.current = interviewKey;
+        setInterviewAnswers({});
+      }
+    } else {
+      lastSyncedInterviewKeyRef.current = null;
     }
 
     if (ai.overlayState === 'Idle') {
@@ -543,7 +555,10 @@ export default function App({ bindings }: { bindings?: Unit6PublishingBindings }
     const active = bindings.syncedTabs.find((t) => t.isActive) ?? bindings.syncedTabs[0];
     if (active) setLeftTabId(active.id);
   }, [bindings?.isTauri, bindings?.syncedTabs, bindings?.translatedByTab, bindings?.audibleByTab]);
-  const isProtectedActive = Boolean(activeTab?.isProtected) && !protectedOneTimeAllowed;
+  const isProtectedActive =
+    (Boolean(activeTab?.isProtected) ||
+      (Boolean(bindings?.isTauri) && bindings?.aiOverlay?.overlayState === 'Protected')) &&
+    !protectedOneTimeAllowed;
   const activeDownload = downloads.find((d) => d.status === 'downloading');
 
   const showToast = useCallback((message, actionLabel = null, onAction = null) => {
@@ -2063,6 +2078,7 @@ export default function App({ bindings }: { bindings?: Unit6PublishingBindings }
             : undefined,
         planMode: parsed.hasPlan,
       });
+      clearRichEditor();
       return;
     }
 
