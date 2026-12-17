@@ -1,3 +1,4 @@
+import { execFileSync, spawn } from 'node:child_process';
 import http from 'node:http';
 
 interface TabSummary {
@@ -219,6 +220,26 @@ describe('Glance Desktop E2E Smoke', () => {
                     { timeout: 3000, timeoutMsg: 'ai_overlay 창에 AI UI가 렌더링되지 않았습니다.' },
                 );
                 foundOverlayUi = true;
+
+                // 외부 앱(notepad.exe) 포커스 전환 시 ai_overlay가 숨겨지는지 실창 Win32 가시성 검증
+                const notepad = spawn('notepad.exe', [], { detached: false });
+                await new Promise((r) => setTimeout(r, 700));
+                const visibleWhileOtherAppFocused = execFileSync(
+                    'powershell',
+                    [
+                        '-NoProfile',
+                        '-Command',
+                        `Add-Type -Namespace Win32 -Name Native -MemberDefinition '[DllImport("user32.dll")] public static extern IntPtr FindWindow(string cls, string title); [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hWnd);'; $h = [Win32.Native]::FindWindow($null, 'Glance Overlay'); if ($h -eq [IntPtr]::Zero) { 'false' } else { [Win32.Native]::IsWindowVisible($h).ToString().ToLower() }`,
+                    ],
+                    { encoding: 'utf8' },
+                ).trim();
+                try {
+                    notepad.kill();
+                } catch {
+                    // 무시
+                }
+                expect(visibleWhileOtherAppFocused).toBe('false');
+
                 await browser.execute(() => {
                     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
                 });

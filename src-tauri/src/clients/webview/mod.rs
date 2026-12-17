@@ -222,6 +222,7 @@ pub trait WebviewController: Send + Sync {
 
 mod mock;
 mod tauri_impl;
+pub use tauri_impl::is_overlay_active;
 
 pub use mock::{MockWebviewController, MockWebviewEntry};
 pub use tauri_impl::{crop_region_to_base64, TauriWebviewController};

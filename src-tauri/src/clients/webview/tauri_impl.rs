@@ -1,6 +1,19 @@
 use async_trait::async_trait;
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, RwLock};
+
+static OVERLAY_ACTIVE: AtomicBool = AtomicBool::new(false);
+
+/// `ai_overlay` 창이 논리적으로 활성(표시 중) 상태인지 반환합니다.
+pub fn is_overlay_active() -> bool {
+    OVERLAY_ACTIVE.load(Ordering::Relaxed)
+}
+
+/// `ai_overlay` 창의 논리적 활성 상태를 갱신합니다.
+pub fn set_overlay_active(active: bool) {
+    OVERLAY_ACTIVE.store(active, Ordering::Relaxed);
+}
 use tauri::webview::{NewWindowResponse, PageLoadEvent};
 use tauri::{AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, Url, WebviewBuilder, WebviewUrl};
 use uuid::Uuid;
@@ -560,6 +573,7 @@ impl WebviewController for TauriWebviewController {
         };
 
         if mode == OverlayMode::Hidden {
+            set_overlay_active(false);
             let _ = overlay.set_always_on_top(false);
             overlay
                 .hide()
@@ -588,6 +602,7 @@ impl WebviewController for TauriWebviewController {
                 let _ = overlay.set_position(tauri::PhysicalPosition::new(x, y));
             }
         }
+        set_overlay_active(true);
         let _ = overlay.set_always_on_top(true);
         overlay
             .show()
