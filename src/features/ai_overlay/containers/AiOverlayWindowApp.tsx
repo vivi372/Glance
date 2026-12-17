@@ -131,7 +131,8 @@ export function AiOverlayWindowApp() {
   useEffect(() => {
     document.title = 'Glance Overlay';
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
+      const isCtrlK = (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k';
+      if (e.key === 'Escape' || isCtrlK) {
         e.preventDefault();
         setAiStage('closed');
         aiOverlayState.setOverlayState('Idle');
@@ -143,6 +144,15 @@ export function AiOverlayWindowApp() {
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [aiOverlayState]);
+
+  const handleDragAiStart = useCallback((e: React.MouseEvent) => {
+    if (e.button !== 0) return;
+    const target = e.target as HTMLElement | null;
+    if (target?.closest('button, input, textarea, select, [contenteditable="true"]')) {
+      return;
+    }
+    void getCurrentWindow().startDragging().catch(() => {});
+  }, []);
 
   const activeTab = useMemo(
     () => tabs.find((t) => t.isActive) ?? tabs[0] ?? { id: '', title: '새 탭', url: 'about:blank', domain: '' },
@@ -307,7 +317,7 @@ export function AiOverlayWindowApp() {
         errorOrAborted={errorOrAborted}
         focusedPane="left"
         handleAbortAi={aiActions.handleAbortAi}
-        handleDragAiStart={() => {}}
+        handleDragAiStart={handleDragAiStart}
         handleExecuteCommandItem={() => {}}
         handleResetAiConversation={aiActions.handleResetAiConversation}
         handleRichEditorInput={richEditor.handleRichEditorInput}

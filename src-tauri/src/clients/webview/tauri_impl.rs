@@ -563,6 +563,13 @@ impl WebviewController for TauriWebviewController {
             overlay
                 .hide()
                 .map_err(|_| AppError::internal_toast("오버레이 창을 숨길 수 없습니다."))?;
+            let _ = self.app_handle.emit(
+                "ai:overlay_mode_changed",
+                serde_json::json!({
+                    "mode": "hidden",
+                    "opacity": 0.0
+                }),
+            );
             return Ok(());
         }
 

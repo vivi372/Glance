@@ -1,5 +1,6 @@
 import { useEffect } from 'react';
-import { isTauriRuntime } from '../../../shared/utils/runtime';
+import { listenEvent } from '../../../shared/api/tauriClient';
+import { isMainBrowserWindow, isTauriRuntime } from '../../../shared/utils/runtime';
 import { aiOverlayApi } from '../api/aiOverlayApi';
 import { useAiOverlayEvents } from '../hooks/useAiOverlayEvents';
 import { useAiOverlayWindow } from '../hooks/useAiOverlayWindow';
@@ -11,6 +12,7 @@ import { useAiOverlayStore } from '../store/aiOverlayStore';
  */
 export function useAiOverlayLifecycle(): void {
   const hydrateSession = useAiOverlayStore((s) => s.hydrateSession);
+  const setOverlayState = useAiOverlayStore((s) => s.setOverlayState);
 
   useAiOverlayEvents();
   useAiOverlayWindow();
@@ -20,6 +22,18 @@ export function useAiOverlayLifecycle(): void {
       return;
     }
     let cancelled = false;
+    let unlistenMode: (() => void) | undefined;
+
+    if (isMainBrowserWindow()) {
+      void listenEvent<{ mode?: string }>('ai:overlay_mode_changed', (payload) => {
+        if (!cancelled && payload?.mode === 'hidden') {
+          setOverlayState('Idle');
+        }
+      }).then((fn) => {
+        if (cancelled) fn();
+        else unlistenMode = fn;
+      });
+    }
 
     const bootstrap = async () => {
       try {
@@ -36,6 +50,7 @@ export function useAiOverlayLifecycle(): void {
 
     return () => {
       cancelled = true;
+      unlistenMode?.();
     };
-  }, [hydrateSession]);
+  }, [hydrateSession, setOverlayState]);
 }
