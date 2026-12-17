@@ -466,5 +466,22 @@ describe('browser lifecycle & GlancePublishing DOM integration', () => {
     });
     expect(container.textContent).not.toContain('오래된 리서치 탭');
     expect(container.textContent).toContain('최신 리서치 대표 탭');
+
+    // 다시 Ctrl+ArrowDown 으로 펼친 뒤 1차 Esc -> 스택만 접히고 스위처 유지, 2차 Esc -> 스위처 닫힘
+    await act(async () => {
+      window.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'ArrowDown', ctrlKey: true, bubbles: true }),
+      );
+    });
+    expect(container.textContent).toContain('오래된 리서치 탭');
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    });
+    expect(container.textContent).not.toContain('오래된 리서치 탭');
+    expect(container.textContent).toContain('최신 리서치 대표 탭');
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    });
+    expect(container.textContent).not.toContain('가로 이동');
   });
 });

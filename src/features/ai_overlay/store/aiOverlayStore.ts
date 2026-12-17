@@ -193,6 +193,7 @@ export const useAiOverlayStore = create<AiOverlayState>((set) => ({
   applyTaskFinished: (payload) =>
     set((state) => {
       const keepCrashError =
+        state.activeTaskId === payload.taskId &&
         state.inlineError?.code === 'BROWSER_MODAL_WEBVIEW_CRASH' &&
         payload.outcome === 'aborted' &&
         !payload.inlineError;

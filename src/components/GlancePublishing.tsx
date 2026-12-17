@@ -367,10 +367,12 @@ export default function App({ bindings }: { bindings?: Unit6PublishingBindings }
       const latest = ai.toolSteps[ai.toolSteps.length - 1];
       const toolLabelMap: Record<string, string> = {
         read_page: '페이지 읽기',
+        read_page_text: '페이지 본문 읽기',
         click_element: '요소 클릭',
         type_text: '텍스트 입력',
         press_key: '키 입력',
         select_option: '옵션 선택',
+        scroll: '스크롤 이동',
         scroll_page: '스크롤 이동',
         navigate: '페이지 이동',
         open_new_tab: '새 탭 열기',
@@ -1125,7 +1127,7 @@ export default function App({ bindings }: { bindings?: Unit6PublishingBindings }
     const onKeyDown = (e) => {
       if (e.key === 'Escape') {
         if (tabSwitcherOpen) {
-          setTabSwitcherOpen(false);
+          return;
         } else if (miniPreview) {
           void bindings?.onClosePreview?.();
           setMiniPreview(null);

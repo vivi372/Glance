@@ -143,6 +143,39 @@ describe('ai_overlay lifecycle integration', () => {
     expect(useAiOverlayStore.getState().planStepStatuses['step-2']).toBe('aborted');
     expect(useAiOverlayStore.getState().inlineError?.code).toBe('BROWSER_MODAL_WEBVIEW_CRASH');
 
+    // 완료(completed) 또는 유휴(Idle) 상태에서 크래시 수신 시 기존 응답·오버레이 상태를 오염시키지 않는다
+    await act(async () => {
+      handlers['ai:status_changed']?.({
+        taskId: 'task-done',
+        sessionId: 'sess-1',
+        tabId: 'tab-1',
+        overlayState: 'StreamingOverlay',
+        webviewState: 'Idle',
+      });
+      handlers['ai:stream_chunk']?.({
+        taskId: 'task-done',
+        sessionId: 'sess-1',
+        messageId: 'msg-done',
+        delta: '완료된 응답',
+      });
+      handlers['ai:task_finished']?.({
+        taskId: 'task-done',
+        sessionId: 'sess-1',
+        messageId: 'msg-done',
+        outcome: 'completed',
+      });
+      handlers['browser:webview_crashed']?.({ tabId: 'tab-1', reason: 'oom' });
+    });
+    expect(useAiOverlayStore.getState().overlayState).toBe('StreamingOverlay');
+    expect(useAiOverlayStore.getState().streamText).toBe('완료된 응답');
+    expect(useAiOverlayStore.getState().inlineError).toBeNull();
+
+    await act(async () => {
+      useAiOverlayStore.getState().setOverlayState('Idle');
+      handlers['browser:webview_crashed']?.({ tabId: 'tab-1', reason: 'oom' });
+    });
+    expect(useAiOverlayStore.getState().overlayState).toBe('Idle');
+
     // 언마운트 시 10개 리스너 모두 해제 확인
     await act(async () => {
       root.unmount();
