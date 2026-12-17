@@ -57,6 +57,7 @@ export function useViewportSync({
   const setViewportBounds = useBrowserStore((s) => s.setViewportBounds);
   const rafIdRef = useRef<number | null>(null);
   const lastVisibleRef = useRef<boolean | null>(null);
+  const lastBoundsRef = useRef<{ x: number; y: number; width: number; height: number } | null>(null);
 
   useEffect(() => {
     if (typeof ResizeObserver === 'undefined') {
@@ -77,6 +78,17 @@ export function useViewportSync({
         width: Math.max(0, Math.round(rect.width)),
         height: Math.max(0, Math.round(rect.height)),
       };
+      const prev = lastBoundsRef.current;
+      if (
+        prev &&
+        prev.x === bounds.x &&
+        prev.y === bounds.y &&
+        prev.width === bounds.width &&
+        prev.height === bounds.height
+      ) {
+        return;
+      }
+      lastBoundsRef.current = bounds;
       setViewportBounds(bounds);
       if (isTauriRuntime() && bounds.width > 0 && bounds.height > 0) {
         void browserApi.setViewportBounds(bounds, { suppressAutoFeedback: true }).catch(() => {});

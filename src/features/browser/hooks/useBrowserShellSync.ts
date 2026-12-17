@@ -74,8 +74,11 @@ export function useBrowserShellSync({
 
   useEffect(() => {
     if (bindings?.viewportRef && mainStageRef.current) {
+      const wasNull = bindings.viewportRef.current === null;
       bindings.viewportRef.current = mainStageRef.current;
-      window.dispatchEvent(new Event('resize'));
+      if (wasNull) {
+        window.dispatchEvent(new Event('resize'));
+      }
     }
     bindings?.onActiveUrlChange?.(activeTab?.url);
   }, [bindings, activeTab?.url, mainStageRef]);
