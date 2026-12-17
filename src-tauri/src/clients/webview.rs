@@ -232,6 +232,7 @@ pub trait WebviewController: Send + Sync {
 pub struct TauriWebviewController {
     app_handle: AppHandle,
     tab_hosts: Arc<RwLock<HashMap<String, String>>>,
+    last_collected_urls: Arc<RwLock<HashMap<String, String>>>,
     hooks: Arc<RwLock<Option<Arc<dyn WebviewRuntimeHooks>>>>,
     boosts: Arc<RwLock<Vec<BoostScriptEntry>>>,
     pending_dom_collect: Arc<RwLock<HashMap<String, tokio::sync::oneshot::Sender<RawDomContext>>>>,
@@ -244,6 +245,7 @@ impl TauriWebviewController {
         Self {
             app_handle,
             tab_hosts: Arc::new(RwLock::new(HashMap::new())),
+            last_collected_urls: Arc::new(RwLock::new(HashMap::new())),
             hooks: Arc::new(RwLock::new(None)),
             boosts: Arc::new(RwLock::new(Vec::new())),
             pending_dom_collect: Arc::new(RwLock::new(HashMap::new())),
@@ -866,6 +868,11 @@ impl WebviewController for TauriWebviewController {
                 if let Ok(Ok(dom)) =
                     tokio::time::timeout(std::time::Duration::from_millis(500), rx).await
                 {
+                    if !dom.url.is_empty() {
+                        if let Ok(mut urls) = self.last_collected_urls.write() {
+                            urls.insert(webview_id.to_string(), dom.url.clone());
+                        }
+                    }
                     return Ok(dom);
                 }
             }
@@ -906,8 +913,14 @@ impl WebviewController for TauriWebviewController {
             if let Ok(mut guard) = self.pending_dom_diffs.write() {
                 guard.insert(req_id.clone(), tx);
             }
+            let prev_url = self
+                .last_collected_urls
+                .read()
+                .ok()
+                .and_then(|m| m.get(webview_id).cloned())
+                .unwrap_or_default();
             let prev_json = serde_json::to_string(&serde_json::json!({
-                "url": "",
+                "url": prev_url,
                 "bodyText": previous_body,
                 "activeId": ""
             }))
@@ -1103,6 +1116,7 @@ pub struct MockWebviewController {
     pub mock_action_results: Mutex<Vec<DomActionResult>>,
     pub mock_dom_diff_override: Mutex<Option<DomDiffSummary>>,
     pub mock_action_delay_ms: Mutex<u64>,
+    pub mock_last_urls: Mutex<HashMap<String, String>>,
     pub recorded_actions: Mutex<Vec<(String, DomActionRequest)>>,
     pub cursor_events: Mutex<Vec<(String, i32, i32, String)>>,
     pub hitl_popovers: Mutex<Vec<HitlPopoverRequest>>,
@@ -1288,6 +1302,11 @@ impl WebviewController for MockWebviewController {
             .ok()
             .and_then(|m| m.get(webview_id).cloned())
             .ok_or_else(|| AppError::internal_toast("페이지 컨텍스트를 수집할 수 없습니다."))?;
+        if !dom.url.is_empty() {
+            if let Ok(mut urls) = self.mock_last_urls.lock() {
+                urls.insert(webview_id.to_string(), dom.url.clone());
+            }
+        }
         Ok(dom)
     }
 
@@ -1316,13 +1335,20 @@ impl WebviewController for MockWebviewController {
                 return Ok(diff);
             }
         }
+        let prev_url = self
+            .mock_last_urls
+            .lock()
+            .ok()
+            .and_then(|m| m.get(webview_id).cloned())
+            .unwrap_or_default();
         let current = self.collect_dom_context(webview_id).await.unwrap_or_default();
+        let url_changed = !prev_url.is_empty() && !current.url.is_empty() && prev_url != current.url;
         let changed = current.body_text != previous_body;
         Ok(DomDiffSummary {
-            url_changed: false,
+            url_changed,
             new_alerts: Vec::new(),
             focus_changed: changed,
-            summary: if changed {
+            summary: if url_changed || changed {
                 "화면 내용이 변경되었습니다.".to_string()
             } else {
                 "화면 변화가 없습니다.".to_string()

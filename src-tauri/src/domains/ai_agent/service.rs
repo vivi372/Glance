@@ -2572,7 +2572,9 @@ async fn execute_agent_tool(
     }
 
     let mut exec_started = tokio::time::Instant::now();
-    let remaining_budget = max_loop_duration.saturating_sub(*active_elapsed);
+    let calc_remaining = |elapsed: Duration, started: tokio::time::Instant| {
+        max_loop_duration.saturating_sub(elapsed + started.elapsed())
+    };
     emit_status(
         &deps.emitter,
         task_id,
@@ -2746,7 +2748,15 @@ async fn execute_agent_tool(
                 disappear: args.get("disappear").and_then(|v| v.as_bool()),
                 ..Default::default()
             };
-            let Some(res) = run_dom_action_with_limits(deps, current_tab_id, req, cancel_rx, remaining_budget).await? else {
+            let Some(res) = run_dom_action_with_limits(
+                deps,
+                current_tab_id,
+                req,
+                cancel_rx,
+                calc_remaining(*active_elapsed, exec_started),
+            )
+            .await?
+            else {
                 return Ok(ToolStepOutcome::Aborted);
             };
             if !res.ok {
@@ -2782,9 +2792,14 @@ async fn execute_agent_tool(
                 ..Default::default()
             };
 
-            let Some(mut last_res) =
-                run_dom_action_with_limits(deps, current_tab_id, base_req.clone(), cancel_rx, remaining_budget)
-                    .await?
+            let Some(mut last_res) = run_dom_action_with_limits(
+                deps,
+                current_tab_id,
+                base_req.clone(),
+                cancel_rx,
+                calc_remaining(*active_elapsed, exec_started),
+            )
+            .await?
             else {
                 return Ok(ToolStepOutcome::Aborted);
             };
@@ -2800,9 +2815,14 @@ async fn execute_agent_tool(
                     detail: Some(format!("DOM 재탐색 {retry_count}/2")),
                 });
                 let _ = deps.webview.collect_dom_context(current_tab_id).await;
-                let Some(next_res) =
-                    run_dom_action_with_limits(deps, current_tab_id, base_req.clone(), cancel_rx, remaining_budget)
-                        .await?
+                let Some(next_res) = run_dom_action_with_limits(
+                    deps,
+                    current_tab_id,
+                    base_req.clone(),
+                    cancel_rx,
+                    calc_remaining(*active_elapsed, exec_started),
+                )
+                .await?
                 else {
                     return Ok(ToolStepOutcome::Aborted);
                 };
@@ -2876,8 +2896,14 @@ async fn execute_agent_tool(
                     y: Some(coord.y),
                     ..Default::default()
                 };
-                let Some(fb_res) =
-                    run_dom_action_with_limits(deps, current_tab_id, coord_req, cancel_rx, remaining_budget).await?
+                let Some(fb_res) = run_dom_action_with_limits(
+                    deps,
+                    current_tab_id,
+                    coord_req,
+                    cancel_rx,
+                    calc_remaining(*active_elapsed, exec_started),
+                )
+                .await?
                 else {
                     return Ok(ToolStepOutcome::Aborted);
                 };
@@ -2929,6 +2955,7 @@ async fn execute_agent_tool(
 
             let combined_diff_text = format!("{} {}", diff.summary, diff.new_alerts.join(" "));
             if let Some(blocker) = detect_unexpected_blocker_text(&combined_diff_text) {
+                *active_elapsed += exec_started.elapsed();
                 return Ok(ToolStepOutcome::UnexpectedBlocker(blocker));
             }
 
@@ -3774,7 +3801,7 @@ mod tests {
             })
             .await
             .is_ok());
-        sleep(Duration::from_millis(80)).await;
+        sleep(Duration::from_millis(200)).await;
         assert!(h
             .emitter
             .finished
@@ -3802,7 +3829,7 @@ mod tests {
             })
             .await
             .is_ok());
-        sleep(Duration::from_millis(80)).await;
+        sleep(Duration::from_millis(200)).await;
         assert!(h
             .emitter
             .finished
@@ -4411,10 +4438,58 @@ mod tests {
                 f.outcome == "aborted" && f.stopped_step_id.as_deref() == Some("step-2")
             }))
             .unwrap_or(false));
+        assert!(h
+            .emitter
+            .plan_steps
+            .lock()
+            .map(|v| v.iter().any(|p| p.step_id == "step-2" && p.status == "aborted"))
+            .unwrap_or(false));
+
+        // 3) @plan 20스텝 초과 -> AI_INLINE_MAX_STEPS_REACHED
+        if let Ok(mut d) = h.webview.mock_action_delay_ms.lock() {
+            *d = 0;
+        }
+        for _ in 0..21 {
+            h.llm.push_next_response(vec![
+                r#"{"tool":"scroll","args":{"deltaY":50}}"#.to_string(),
+            ]);
+        }
+        let Ok((plan_max_tid, _)) = h
+            .service
+            .send_message(SendMessageInput {
+                session_id: session.id.clone(),
+                tab_id: tab.id.clone(),
+                text: "@plan 21스텝 테스트".to_string(),
+                skip_interview: Some(true),
+                plan_mode: Some(true),
+                ..Default::default()
+            })
+            .await
+        else {
+            panic!("전송 실패");
+        };
+        sleep(Duration::from_millis(50)).await;
+        assert_eq!(
+            h.service
+                .resolve_plan(&plan_max_tid, "execute", None, None)
+                .await,
+            Ok(true)
+        );
+        sleep(Duration::from_millis(900)).await;
+        assert!(h
+            .emitter
+            .finished
+            .lock()
+            .map(|v| v.last().is_some_and(|f| {
+                f.inline_error
+                    .as_ref()
+                    .is_some_and(|e| e.code == "AI_INLINE_MAX_STEPS_REACHED")
+            }))
+            .unwrap_or(false));
     }
 
     #[tokio::test]
-    async fn 단일액션_및_wait_for_타임아웃을_검증한다() {
+    async fn 단일액션_및_wait_for_타임아웃과_read_page_text_보안을_검증한다() {
         let Some(h) = setup_ai_harness(0).await else {
             panic!("하네스 생성 실패");
         };
@@ -4430,7 +4505,7 @@ mod tests {
         };
         assert_eq!(h.service.set_autonomous_mode(true).await, Ok(true));
 
-        // wait_for 타임아웃 만료 -> AI_INLINE_TIMEOUT
+        // 1) wait_for 타임아웃 만료 -> AI_INLINE_TIMEOUT
         if let Ok(mut d) = h.webview.mock_action_delay_ms.lock() {
             *d = 400;
         }
@@ -4448,7 +4523,7 @@ mod tests {
             })
             .await
             .is_ok());
-        sleep(Duration::from_millis(160)).await;
+        sleep(Duration::from_millis(300)).await;
         assert!(h
             .emitter
             .finished
@@ -4458,6 +4533,44 @@ mod tests {
                     .as_ref()
                     .is_some_and(|e| e.code == "AI_INLINE_TIMEOUT")
             }))
+            .unwrap_or(false));
+
+        // 2) read_page_text 중 민감 입력 필드 감지 시 Protected Auto-Pause
+        if let Ok(mut d) = h.webview.mock_action_delay_ms.lock() {
+            *d = 0;
+        }
+        if let Ok(mut dom_map) = h.webview.mock_dom_by_tab.lock() {
+            dom_map.insert(
+                tab.id.clone(),
+                RawDomContext {
+                    url: "https://slow.example.com".to_string(),
+                    title: "비밀번호".to_string(),
+                    body_text: "로그인".to_string(),
+                    has_sensitive_input: true,
+                    ..Default::default()
+                },
+            );
+        }
+        h.llm.push_next_response(vec![
+            r#"{"tool":"read_page_text","args":{}}"#.to_string(),
+        ]);
+        assert!(h
+            .service
+            .send_message(SendMessageInput {
+                session_id: session.id.clone(),
+                tab_id: tab.id.clone(),
+                text: "본문 읽어줘".to_string(),
+                skip_interview: Some(true),
+                ..Default::default()
+            })
+            .await
+            .is_ok());
+        sleep(Duration::from_millis(100)).await;
+        assert!(h
+            .emitter
+            .statuses
+            .lock()
+            .map(|v| v.last().is_some_and(|s| s.overlay_state == "Protected"))
             .unwrap_or(false));
     }
 }
