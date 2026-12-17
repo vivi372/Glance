@@ -2018,7 +2018,7 @@ export default function App({ bindings }: { bindings?: Unit6PublishingBindings }
   }, [bindings?.syncedSettings]);
 
   useEffect(() => {
-    if (!bindings?.syncedDownloads || bindings.syncedDownloads.length === 0) return;
+    if (!bindings?.isTauri || !bindings?.syncedDownloads) return;
     setDownloads(
       bindings.syncedDownloads.map((d) => ({
         id: d.id,
@@ -2041,7 +2041,44 @@ export default function App({ bindings }: { bindings?: Unit6PublishingBindings }
               : 0,
       }))
     );
-  }, [bindings?.syncedDownloads]);
+  }, [bindings?.isTauri, bindings?.syncedDownloads]);
+
+  useEffect(() => {
+    if (!bindings?.isTauri || !bindings?.syncedTabs || bindings.syncedTabs.length === 0) return;
+    setTabs(
+      bindings.syncedTabs.map((t) => ({
+        id: t.id,
+        title: t.title || '새 탭',
+        domain: (() => {
+          if (!t.url) return 'newtab';
+          if (t.url.startsWith('glance://')) return t.url;
+          try {
+            return new URL(t.url).hostname.replace(/^www\./, '');
+          } catch {
+            return t.url;
+          }
+        })(),
+        url: t.url,
+        originalUrl: t.url,
+        translated: false,
+        pinned: t.isPinned,
+        audioPlaying: false,
+        muted: t.isMuted,
+        groupId: t.groupId ?? null,
+        isProtected: false,
+        type: t.url.startsWith('glance://settings')
+          ? 'settings'
+          : t.url.startsWith('glance://downloads')
+            ? 'downloads'
+            : t.url
+              ? 'article'
+              : 'newtab',
+        previewAccent: '#141413',
+      }))
+    );
+    const active = bindings.syncedTabs.find((t) => t.isActive) ?? bindings.syncedTabs[0];
+    if (active) setLeftTabId(active.id);
+  }, [bindings?.isTauri, bindings?.syncedTabs]);
   const isProtectedActive = Boolean(activeTab?.isProtected) && !protectedOneTimeAllowed;
   const activeDownload = downloads.find((d) => d.status === 'downloading');
 
@@ -2504,8 +2541,10 @@ export default function App({ bindings }: { bindings?: Unit6PublishingBindings }
   useEffect(() => {
     const onKeyDown = (e) => {
       if (e.key === 'Escape') {
-        if (miniPreview) setMiniPreview(null);
-        else if (inlineApproval) handleAbortAi('AI 작업을 중단했습니다.');
+        if (miniPreview) {
+          void bindings?.onClosePreview?.();
+          setMiniPreview(null);
+        } else if (inlineApproval) handleAbortAi('AI 작업을 중단했습니다.');
         else if (mentionMenuOpen) setMentionMenuOpen(false);
         else if (aiStage === 'command' || aiStage === 'interview' || aiStage === 'plan') {
           setAiStage('closed');
@@ -2554,16 +2593,44 @@ export default function App({ bindings }: { bindings?: Unit6PublishingBindings }
           if (!activeTab.pinned) handleCloseTab(activeTabId);
         } else if (key === 'j') {
           e.preventDefault();
+          void bindings?.onNavigate?.(activeTabId, 'glance://downloads');
           openInternalTab('downloads');
         } else if (key === 'r') {
           e.preventDefault();
           handleRefresh();
+        } else if (key === 'p') {
+          e.preventDefault();
+          void bindings?.onPrintPage?.(activeTabId);
+        } else if (key === 's') {
+          e.preventDefault();
+          void bindings?.onSavePage?.(activeTabId);
+        } else if (e.key === '\\') {
+          e.preventDefault();
+          handleToggleSplitMode();
+        } else if (e.key === '=' || e.key === '+') {
+          e.preventDefault();
+          void bindings?.onSetZoom?.(activeTabId, 1.1);
+        } else if (e.key === '-') {
+          e.preventDefault();
+          void bindings?.onSetZoom?.(activeTabId, 0.9);
+        } else if (key === '0') {
+          e.preventDefault();
+          void bindings?.onSetZoom?.(activeTabId, 1.0);
         } else if (key === 'tab' && !tabSwitcherOpen) {
           e.preventDefault();
           revealDockNow();
           setSwitcherViaCtrlTab(true);
           setTabSwitcherOpen(true);
         }
+      } else if (e.key === 'F5') {
+        e.preventDefault();
+        handleRefresh();
+      } else if (e.altKey && e.key === 'ArrowLeft') {
+        e.preventDefault();
+        void bindings?.onHistoryAction?.(activeTabId, 'back');
+      } else if (e.altKey && e.key === 'ArrowRight') {
+        e.preventDefault();
+        void bindings?.onHistoryAction?.(activeTabId, 'forward');
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -2575,6 +2642,7 @@ export default function App({ bindings }: { bindings?: Unit6PublishingBindings }
   // ============================================================================
 
   const handleRefresh = () => {
+    void bindings?.onHistoryAction?.(activeTabId, 'reload');
     setIsLoadingPage(true);
     const tid = setTimeout(() => setIsLoadingPage(false), 550);
     timersRef.current.push(tid);
@@ -2597,18 +2665,21 @@ export default function App({ bindings }: { bindings?: Unit6PublishingBindings }
     setContextMenu(null);
     if (targetTabId) {
       if (targetTabId === leftTabId) return;
+      void bindings?.onToggleSplitView?.(true, targetTabId, splitRatio / 100);
       setSplitTabId(targetTabId);
       setFocusedPane('right');
       setTabSwitcherOpen(false);
       return;
     }
     if (splitTabId) {
+      void bindings?.onToggleSplitView?.(false);
       setSplitTabId(null);
       setFocusedPane('left');
       return;
     }
     const candidate = tabs.find((t) => t.id !== leftTabId);
     if (candidate) {
+      void bindings?.onToggleSplitView?.(true, candidate.id, splitRatio / 100);
       setSplitTabId(candidate.id);
       setFocusedPane('right');
     }
@@ -2624,12 +2695,14 @@ export default function App({ bindings }: { bindings?: Unit6PublishingBindings }
 
   const handleCloseSplitPane = (pane) => {
     if (!splitTabId) return;
+    void bindings?.onToggleSplitView?.(false);
     if (pane === 'left') setLeftTabId(splitTabId);
     setSplitTabId(null);
     setFocusedPane('left');
   };
 
   const handleNewTab = (preset = null) => {
+    void bindings?.onCreateTab?.(preset?.url);
     const id = `tab-${Date.now()}`;
     const nextTab = preset
       ? {
@@ -2674,9 +2747,9 @@ export default function App({ bindings }: { bindings?: Unit6PublishingBindings }
   };
 
   const handleCloseTab = (tabId) => {
-    void bindings?.onCloseTab?.(tabId);
     const target = tabs.find((t) => t.id === tabId);
     if (!target || target.pinned) return;
+    void bindings?.onCloseTab?.(tabId);
 
     const remaining = tabs.filter((t) => t.id !== tabId);
     setClosedTabs((prev) => [target, ...prev].slice(0, 10));
@@ -3763,6 +3836,22 @@ export default function App({ bindings }: { bindings?: Unit6PublishingBindings }
             <MessageSquare className="w-3.5 h-3.5" strokeWidth={1.5} />
             <span>AI에게 묻기</span>
           </button>
+        )}
+
+        {bindings?.errorByTab?.[tab.id] && (
+          <div
+            data-testid="tab-error-fallback"
+            className="mx-4 mt-3 flex items-center justify-between gap-3 rounded-xl border border-red-200 bg-red-50 px-4 py-2.5 text-xs text-red-800 dark:border-red-900/50 dark:bg-red-950/40 dark:text-red-200"
+          >
+            <span>{bindings.errorByTab[tab.id]}</span>
+            <button
+              type="button"
+              onClick={() => handleRefresh()}
+              className="shrink-0 rounded-lg bg-red-700 px-3 py-1 font-medium text-white hover:bg-red-600"
+            >
+              다시 시도
+            </button>
+          </div>
         )}
 
         {isReaderOpenHere ? (

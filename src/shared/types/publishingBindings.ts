@@ -20,6 +20,7 @@ export interface ClearBrowsingDataOptions {
  * 비침습적으로 바인딩하기 위한 선택적 어댑터 인터페이스.
  */
 export interface Unit6PublishingBindings {
+  isTauri?: boolean;
   viewportRef?: MutableRefObject<HTMLElement | null>;
   onActiveUrlChange?: (url: string | undefined) => void;
   onOverlayOpenChange?: (open: boolean) => void;
@@ -34,6 +35,11 @@ export interface Unit6PublishingBindings {
   onHistoryAction?: (tabId: string, action: HistoryActionType) => Promise<void> | void;
   onToggleSplitView?: (enabled: boolean, splitTabId?: string, splitRatio?: number) => Promise<void> | void;
   onToggleAlwaysOnTop?: (pinned: boolean) => Promise<void> | void;
+  onFindInPage?: (tabId: string, query: string, forward?: boolean) => Promise<void> | void;
+  onSetZoom?: (tabId: string, zoomFactor: number) => Promise<void> | void;
+  onPrintPage?: (tabId: string) => Promise<void> | void;
+  onSavePage?: (tabId: string) => Promise<void> | void;
+  onClosePreview?: () => Promise<void> | void;
   onGetAutocomplete?: (
     query: string,
   ) => Promise<{ inlineSuggestion?: string; items: AutocompleteItemDto[] }> | void;
@@ -57,6 +63,7 @@ export interface Unit6PublishingBindings {
   onOpenDownload?: (downloadId: string) => Promise<void> | void;
   onOpenDownloadFolder?: (downloadId: string) => Promise<void> | void;
   onRemoveDownload?: (downloadId: string) => Promise<void> | void;
+  onClearDownloadHistory?: () => Promise<void> | void;
   dockDownloadProgress?: number | null;
   resolvedTheme?: ResolvedTheme;
   errorByTab?: Record<string, string | undefined>;

@@ -69,6 +69,35 @@ describe('settings feature', () => {
       clearCache: false,
       clearHistory: true,
     });
+
+    const domainInvoker = vi.fn().mockResolvedValue({
+      item: {
+        id: 'bd-1',
+        domainPattern: 'ads.example.com',
+        isEnabled: true,
+        createdAt: '2026-12-17T00:00:00Z',
+      },
+    });
+    const bdRes = await settingsApi.upsertBlockedDomain(
+      { domainPattern: 'ads.example.com', isEnabled: true },
+      { invoker: domainInvoker },
+    );
+    expect(bdRes.item.domainPattern).toBe('ads.example.com');
+
+    const permInvoker = vi.fn().mockResolvedValue({
+      item: {
+        id: 'perm-1',
+        domain: 'meet.example.com',
+        permissionType: 'camera',
+        decision: 'allow',
+        updatedAt: '2026-12-17T00:00:00Z',
+      },
+    });
+    const permRes = await settingsApi.upsertSitePermission(
+      { domain: 'meet.example.com', permissionType: 'camera', decision: 'allow' },
+      { invoker: permInvoker },
+    );
+    expect(permRes.item.decision).toBe('allow');
   });
 
   it('연결 테스트 실패 시 MODAL/TOAST 에러 분기가 동작한다', async () => {

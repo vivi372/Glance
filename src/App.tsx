@@ -8,7 +8,6 @@ import { isTauriRuntime } from '@shared/utils/runtime';
 import GlancePublishing from './components/GlancePublishing';
 import { browserApi } from './features/browser/api/browserApi';
 import { useBrowserShellLifecycle } from './features/browser/containers/BrowserShellContainer';
-import { useBrowserShortcuts } from './features/browser/hooks/useBrowserShortcuts';
 import { useDockNavigation } from './features/browser/hooks/useDockNavigation';
 import { useTabSwitcher } from './features/browser/hooks/useTabSwitcher';
 import { useBrowserStore } from './features/browser/store/browserStore';
@@ -39,7 +38,6 @@ export function App() {
   const [isOverlayOpen, setIsOverlayOpen] = useState(false);
 
   const tabs = useBrowserStore((s) => s.tabs);
-  const activeTabId = useBrowserStore((s) => s.activeTabId);
   const errorByTab = useBrowserStore((s) => s.errorByTab);
   const setInternalModalOpen = useBrowserStore((s) => s.setInternalModalOpen);
 
@@ -53,35 +51,6 @@ export function App() {
   const generalSettings = useGeneralSettings();
   const providerSettings = useProviderSettings();
   const privacySettings = usePrivacyBoostsSettings();
-
-  useBrowserShortcuts(
-    {
-      onNewTab: () => guardTauri(() => tabSwitcher.createTab()),
-      onCloseTab: () => {
-        if (activeTabId) guardTauri(() => tabSwitcher.closeTab(activeTabId));
-      },
-      onReopenClosedTab: () => guardTauri(() => tabSwitcher.reopenClosedTab()),
-      onReload: () => {
-        if (activeTabId) guardTauri(() => dockNav.runHistoryAction('reload', activeTabId));
-      },
-      onHistoryBack: () => {
-        if (activeTabId) guardTauri(() => dockNav.runHistoryAction('back', activeTabId));
-      },
-      onHistoryForward: () => {
-        if (activeTabId) guardTauri(() => dockNav.runHistoryAction('forward', activeTabId));
-      },
-      onOpenDownloads: () => {
-        if (activeTabId) guardTauri(() => dockNav.navigate('glance://downloads', activeTabId));
-      },
-      onPrint: () => {
-        if (activeTabId) guardTauri(() => browserApi.printPage(activeTabId));
-      },
-      onSavePage: () => {
-        if (activeTabId) guardTauri(() => browserApi.savePage(activeTabId, 'page'));
-      },
-    },
-    isTauriRuntime(),
-  );
 
   useEffect(() => {
     let unlisten: (() => void) | undefined;
@@ -107,6 +76,7 @@ export function App() {
 
   const bindings: Unit6PublishingBindings = useMemo(
     () => ({
+      isTauri: isTauriRuntime(),
       viewportRef,
       onActiveUrlChange: setActiveUrl,
       onOverlayOpenChange: setIsOverlayOpen,
@@ -122,6 +92,12 @@ export function App() {
       onToggleSplitView: (enabled, splitTabId, splitRatio) =>
         guardTauri(() => dockNav.toggleSplitView(enabled, splitTabId, undefined, splitRatio)),
       onToggleAlwaysOnTop: (pinned) => guardTauri(() => dockNav.toggleAlwaysOnTop(pinned)),
+      onFindInPage: (tabId, query, forward) =>
+        guardTauri(() => browserApi.findInPage(tabId, query, forward)),
+      onSetZoom: (tabId, zoomFactor) => guardTauri(() => dockNav.setZoom(zoomFactor, tabId)),
+      onPrintPage: (tabId) => guardTauri(() => browserApi.printPage(tabId)),
+      onSavePage: (tabId) => guardTauri(() => browserApi.savePage(tabId, 'page')),
+      onClosePreview: () => guardTauri(() => browserApi.closePreview()),
       onGetAutocomplete: async (query) => {
         if (!isTauriRuntime()) {
           return { items: [] };
@@ -139,6 +115,7 @@ export function App() {
       onOpenDownload: (downloadId) => guardTauri(() => downloads.openFile(downloadId)),
       onOpenDownloadFolder: (downloadId) => guardTauri(() => downloads.openFolder(downloadId)),
       onRemoveDownload: (downloadId) => guardTauri(() => downloads.clearHistory(downloadId)),
+      onClearDownloadHistory: () => guardTauri(() => downloads.clearHistory()),
       dockDownloadProgress: downloads.dockProgress,
       resolvedTheme: generalSettings.resolvedTheme,
       errorByTab,
