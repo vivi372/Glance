@@ -16,6 +16,30 @@ export function SettingsBoostsSection({
   onDeleteBoost,
   showToast,
 }: any) {
+  const handleToggleBoost = (boost: any, nextEnabled: boolean) => {
+    const trimmedPattern = String(boost.domainPattern || '').trim();
+    if (!trimmedPattern) return;
+    onUpsertBoost?.({
+      id: boost.id,
+      domainPattern: trimmedPattern,
+      customCss: boost.customCss,
+      customJs: boost.customJs,
+      isEnabled: nextEnabled,
+    });
+    setBoosts((prev: any) =>
+      prev.map((item: any) => (item.id === boost.id ? { ...item, isEnabled: nextEnabled } : item)),
+    );
+    showToast(`${trimmedPattern} Boost가 ${nextEnabled ? '활성화' : '비활성화'}되었습니다.`);
+  };
+
+  const handleSaveSelectedBoost = () => {
+    if (!selectedBoost) return;
+    const trimmedPattern = String(selectedBoost.domainPattern || '').trim();
+    if (!trimmedPattern) return;
+    onUpsertBoost?.({ ...selectedBoost, domainPattern: trimmedPattern });
+    showToast(`${trimmedPattern} Boost를 저장했습니다.`);
+  };
+
   return (
             <div className="space-y-5">
               <div className="flex items-center justify-between">
@@ -55,26 +79,10 @@ export function SettingsBoostsSection({
                       <input
                         type="checkbox"
                         checked={b.isEnabled}
+                        disabled={!String(b.domainPattern || '').trim()}
                         onClick={(e) => e.stopPropagation()}
-                        onChange={(e) => {
-                          const nextEnabled = e.target.checked;
-                          onUpsertBoost?.({
-                            id: b.id,
-                            domainPattern: b.domainPattern,
-                            customCss: b.customCss,
-                            customJs: b.customJs,
-                            isEnabled: nextEnabled,
-                          });
-                          setBoosts((prev: any) =>
-                            prev.map((item: any) =>
-                              item.id === b.id ? { ...item, isEnabled: nextEnabled } : item
-                            )
-                          );
-                          showToast(
-                            `${b.domainPattern} Boost가 ${nextEnabled ? '활성화' : '비활성화'}되었습니다.`
-                          );
-                        }}
-                        className="w-4 h-4 accent-[var(--text-primary)] shrink-0"
+                        onChange={(e) => handleToggleBoost(b, e.target.checked)}
+                        className="w-4 h-4 accent-[var(--text-primary)] shrink-0 disabled:opacity-35"
                       />
                     </div>
                   ))}
@@ -92,12 +100,7 @@ export function SettingsBoostsSection({
                       />
                       <button
                         disabled={!selectedBoost.domainPattern.trim()}
-                        onClick={() => {
-                          const trimmedPattern = selectedBoost.domainPattern.trim();
-                          if (!trimmedPattern) return;
-                          onUpsertBoost?.({ ...selectedBoost, domainPattern: trimmedPattern });
-                          showToast(`${trimmedPattern} Boost를 저장했습니다.`);
-                        }}
+                        onClick={handleSaveSelectedBoost}
                         className="h-8 px-3 rounded-lg bg-[var(--bg-dock)] text-[var(--text-on-dock)] text-[12px] font-medium shrink-0 disabled:opacity-35"
                       >
                         저장

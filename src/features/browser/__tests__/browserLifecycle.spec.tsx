@@ -391,11 +391,24 @@ describe('browser lifecycle & GlancePublishing DOM integration', () => {
       ],
       syncedTabs: [
         {
+          id: 'tab-other-active',
+          url: 'https://active.example.com',
+          title: '다른 활성 탭',
+          orderIndex: 0,
+          isActive: true,
+          isSleeping: false,
+          isPinned: false,
+          isMuted: false,
+          lastActiveAt: '2026-12-17T06:00:00Z',
+          createdAt: '2026-12-17T00:00:00Z',
+          updatedAt: '2026-12-17T06:00:00Z',
+        },
+        {
           id: 'tab-old',
           groupId: 'grp-research',
           url: 'https://old.example.com',
           title: '오래된 리서치 탭',
-          orderIndex: 0,
+          orderIndex: 1,
           isActive: false,
           isSleeping: false,
           isPinned: false,
@@ -409,8 +422,8 @@ describe('browser lifecycle & GlancePublishing DOM integration', () => {
           groupId: 'grp-research',
           url: 'https://latest.example.com',
           title: '최신 리서치 대표 탭',
-          orderIndex: 1,
-          isActive: true,
+          orderIndex: 2,
+          isActive: false,
           isSleeping: false,
           isPinned: false,
           isMuted: false,
@@ -432,7 +445,10 @@ describe('browser lifecycle & GlancePublishing DOM integration', () => {
     expect(container.textContent).toContain('최신 리서치 대표 탭');
     expect(container.textContent).not.toContain('오래된 리서치 탭');
 
-    // Ctrl+ArrowDown -> 그룹 세로 펼침으로 두 멤버 탭 모두 노출
+    // ArrowLeft로 접힌 그룹 스택(인덱스 0)에 포커스 이동 후 Ctrl+ArrowDown -> 그룹 세로 펼침으로 두 멤버 탭 모두 노출
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }));
+    });
     await act(async () => {
       window.dispatchEvent(
         new KeyboardEvent('keydown', { key: 'ArrowDown', ctrlKey: true, bubbles: true }),

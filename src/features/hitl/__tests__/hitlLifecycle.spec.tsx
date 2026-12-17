@@ -94,6 +94,25 @@ describe('hitl lifecycle integration', () => {
     expect(useHitlStore.getState().cursor).toBeNull();
     expect(useHitlStore.getState().lastAbortedTrigger).toBe('webview_crashed');
 
+    // Acting(광학 글로우) 상태에서 해당 탭 크래시 시 webviewState가 Idle로 정리되고 타 탭 크래시는 격리된다
+    await act(async () => {
+      handlers['ai:status_changed']?.({
+        taskId: 'task-3',
+        sessionId: 'sess-1',
+        tabId: 'tab-acting',
+        overlayState: 'StatusBar',
+        webviewState: 'Acting',
+      });
+      handlers['browser:webview_crashed']?.({ tabId: 'tab-other', reason: 'crash' });
+    });
+    expect(useHitlStore.getState().webviewState).toBe('Acting');
+
+    await act(async () => {
+      handlers['browser:webview_crashed']?.({ tabId: 'tab-acting', reason: 'crash' });
+    });
+    expect(useHitlStore.getState().webviewState).toBe('Idle');
+    expect(useHitlStore.getState().activeTabId).toBeNull();
+
     await act(async () => {
       root.unmount();
     });

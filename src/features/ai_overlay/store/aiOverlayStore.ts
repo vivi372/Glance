@@ -25,6 +25,7 @@ export interface AiOverlayState {
   isConfigured: boolean;
   isAutonomous: boolean;
   activeTaskId: string | null;
+  activeTabId: string | null;
   overlayState: OverlayState;
   webviewState: WebviewActingState;
   protectionReason: string | null;
@@ -71,7 +72,7 @@ export interface AiOverlayState {
   applyStreamChunk: (taskId: string, messageId: string, delta: string) => void;
   applyToolStep: (payload: AiToolStepPayload) => void;
   applyTaskFinished: (payload: AiTaskFinishedPayload) => void;
-  applyWebviewCrashed: () => void;
+  applyWebviewCrashed: (tabId: string) => void;
   resetTurnBeforeSend: () => void;
   clearTaskForNewConversation: (nextSession: ChatSessionDto) => void;
   reset: () => void;
@@ -82,6 +83,7 @@ export const useAiOverlayStore = create<AiOverlayState>((set) => ({
   isConfigured: true,
   isAutonomous: false,
   activeTaskId: null,
+  activeTabId: null,
   overlayState: 'Idle',
   webviewState: 'Idle',
   protectionReason: null,
@@ -127,6 +129,7 @@ export const useAiOverlayStore = create<AiOverlayState>((set) => ({
   applyStatusChanged: (payload) =>
     set({
       activeTaskId: payload.taskId,
+      activeTabId: payload.tabId,
       overlayState: payload.overlayState,
       webviewState: payload.webviewState,
       protectionReason: payload.protectionReason ?? null,
@@ -188,32 +191,38 @@ export const useAiOverlayStore = create<AiOverlayState>((set) => ({
     }),
 
   applyTaskFinished: (payload) =>
-    set((state) => ({
-      activeTaskId: payload.taskId,
-      activeMessageId: payload.messageId,
-      lastOutcome: payload.outcome,
-      stoppedStepId: payload.stoppedStepId ?? null,
-      inlineError: payload.inlineError ?? null,
-      overlayState:
-        payload.outcome === 'completed'
-          ? 'StreamingOverlay'
-          : 'ErrorOrAborted',
-      webviewState: 'Idle',
-      // 부분 응답과 플랜 단계 상태는 그대로 보존한다
-      streamText: state.streamText,
-      planStepStatuses: state.planStepStatuses,
-    })),
-
-  applyWebviewCrashed: () =>
     set((state) => {
-      const isActiveOverlay =
-        Boolean(state.activeTaskId) ||
+      const keepCrashError =
+        state.inlineError?.code === 'BROWSER_MODAL_WEBVIEW_CRASH' &&
+        payload.outcome === 'aborted' &&
+        !payload.inlineError;
+      return {
+        activeTaskId: payload.taskId,
+        activeTabId: null,
+        activeMessageId: payload.messageId,
+        lastOutcome: payload.outcome,
+        stoppedStepId: payload.stoppedStepId ?? state.stoppedStepId ?? null,
+        inlineError: keepCrashError ? state.inlineError : (payload.inlineError ?? null),
+        overlayState:
+          payload.outcome === 'completed'
+            ? 'StreamingOverlay'
+            : 'ErrorOrAborted',
+        webviewState: 'Idle',
+        // 부분 응답과 플랜 단계 상태는 그대로 보존한다
+        streamText: state.streamText,
+        planStepStatuses: state.planStepStatuses,
+      };
+    }),
+
+  applyWebviewCrashed: (tabId) =>
+    set((state) => {
+      const isRunningState =
         state.overlayState === 'StatusBar' ||
         state.overlayState === 'Collecting' ||
         state.overlayState === 'Planning' ||
         state.overlayState === 'Interviewing' ||
         state.overlayState === 'StreamingOverlay';
-      if (!isActiveOverlay) {
+      if (state.activeTabId !== tabId || !isRunningState || state.lastOutcome !== null) {
         return state;
       }
       const nextStatuses = { ...state.planStepStatuses };
@@ -227,6 +236,7 @@ export const useAiOverlayStore = create<AiOverlayState>((set) => ({
         }
       }
       return {
+        activeTabId: null,
         overlayState: 'ErrorOrAborted',
         webviewState: 'Idle',
         lastOutcome: 'aborted',
@@ -263,6 +273,7 @@ export const useAiOverlayStore = create<AiOverlayState>((set) => ({
     set({
       session: nextSession,
       activeTaskId: null,
+      activeTabId: null,
       overlayState: 'Launcher',
       webviewState: 'Idle',
       protectionReason: null,
@@ -292,6 +303,7 @@ export const useAiOverlayStore = create<AiOverlayState>((set) => ({
       isConfigured: true,
       isAutonomous: false,
       activeTaskId: null,
+      activeTabId: null,
       overlayState: 'Idle',
       webviewState: 'Idle',
       protectionReason: null,

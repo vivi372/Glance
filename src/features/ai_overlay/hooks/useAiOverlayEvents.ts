@@ -59,8 +59,8 @@ export function useAiOverlayEvents(): void {
         ),
         listenEvent<AiToolStepPayload>('ai:tool_step', (p) => applyToolStep(p)),
         listenEvent<AiTaskFinishedPayload>('ai:task_finished', (p) => applyTaskFinished(p)),
-        listenEvent<BrowserWebviewCrashedPayload>('browser:webview_crashed', () =>
-          applyWebviewCrashed(),
+        listenEvent<BrowserWebviewCrashedPayload>('browser:webview_crashed', (p) =>
+          applyWebviewCrashed(p.tabId),
         ),
       ]);
 

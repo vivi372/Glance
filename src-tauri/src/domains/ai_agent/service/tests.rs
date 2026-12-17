@@ -1533,3 +1533,36 @@ async fn 단일액션_및_wait_for_타임아웃과_read_page_text_보안을_검�
         .map(|v| v.last().is_some_and(|s| s.overlay_state == "Protected"))
         .unwrap_or(false));
 }
+
+#[tokio::test]
+async fn abort_tasks_for_tab_호출시_크래시_탭의_작업만_중단하고_정상_탭은_유지한다() {
+    let Some(h) = setup_ai_harness(0).await else {
+        panic!("AI 테스트 하네스 생성 실패");
+    };
+
+    let (tx_crash, mut rx_crash) = tokio::sync::watch::channel(false);
+    let (tx_healthy, rx_healthy) = tokio::sync::watch::channel(false);
+
+    if let Ok(mut senders) = h.service.controls.cancel_senders.lock() {
+        senders.insert("task-crash".to_string(), tx_crash);
+        senders.insert("task-healthy".to_string(), tx_healthy);
+    }
+    if let Ok(mut tabs) = h.service.controls.active_tab_by_task.lock() {
+        tabs.insert("task-crash".to_string(), "tab-crash".to_string());
+        tabs.insert("task-healthy".to_string(), "tab-healthy".to_string());
+    }
+
+    let aborted = h.service.abort_tasks_for_tab("tab-crash").await;
+    assert_eq!(aborted, vec!["task-crash".to_string()]);
+    assert!(*rx_crash.borrow_and_update());
+    assert!(!*rx_healthy.borrow());
+
+    let remaining_has_healthy = h
+        .service
+        .controls
+        .cancel_senders
+        .lock()
+        .map(|g| g.contains_key("task-healthy") && !g.contains_key("task-crash"))
+        .unwrap_or(false);
+    assert!(remaining_has_healthy);
+}

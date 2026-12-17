@@ -102,8 +102,15 @@ describe('ai_overlay lifecycle integration', () => {
       { suppressAutoFeedback: true },
     );
 
-    // browser:webview_crashed 수신 시 실행 중 플랜 단계를 aborted로 전환하고 부분 응답을 보존한다
+    // browser:webview_crashed 수신 시 실행 중 플랜 단계를 aborted로 전환하고 부분 응답을 보존하며 타 탭 크래시는 격리한다
     await act(async () => {
+      handlers['ai:status_changed']?.({
+        taskId: 'task-1',
+        sessionId: 'sess-1',
+        tabId: 'tab-1',
+        overlayState: 'StatusBar',
+        webviewState: 'Acting',
+      });
       handlers['ai:plan_proposed']?.({
         taskId: 'task-1',
         steps: [
@@ -116,7 +123,20 @@ describe('ai_overlay lifecycle integration', () => {
         stepId: 'step-2',
         status: 'running',
       });
+      // 다른 탭 크래시는 현재 AI 작업에 영향을 주지 않는다
+      handlers['browser:webview_crashed']?.({ tabId: 'tab-other', reason: 'oom' });
+    });
+    expect(useAiOverlayStore.getState().overlayState).toBe('Planning');
+
+    await act(async () => {
       handlers['browser:webview_crashed']?.({ tabId: 'tab-1', reason: 'oom' });
+      // 후속 ai:task_finished(aborted) 도착 시에도 크래시 인라인 오류를 보존한다
+      handlers['ai:task_finished']?.({
+        taskId: 'task-1',
+        sessionId: 'sess-1',
+        messageId: 'msg-1',
+        outcome: 'aborted',
+      });
     });
     expect(useAiOverlayStore.getState().overlayState).toBe('ErrorOrAborted');
     expect(useAiOverlayStore.getState().streamText).toBe('안녕하세요');

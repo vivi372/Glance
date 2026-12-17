@@ -124,11 +124,14 @@ describe('settings lifecycle integration', () => {
     const saveBtn = Array.from(container.querySelectorAll('button')).find(
       (b) => b.textContent?.trim() === '저장',
     ) as HTMLButtonElement | undefined;
+    const toggleInput = container.querySelector('input[type="checkbox"]') as HTMLInputElement | null;
     expect(saveBtn).toBeDefined();
     expect(saveBtn?.disabled).toBe(true);
+    expect(toggleInput?.disabled).toBe(true);
 
     await act(async () => {
       saveBtn?.click();
+      toggleInput?.click();
     });
     expect(onUpsertBoost).not.toHaveBeenCalled();
   });
