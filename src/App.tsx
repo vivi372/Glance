@@ -5,7 +5,7 @@ import type { AppErrorDto } from '@shared/types/ipc';
 import type { Unit6PublishingBindings } from '@shared/types/publishingBindings';
 import { FeedbackHost } from '@shared/ui/FeedbackHost';
 import { isTauriRuntime } from '@shared/utils/runtime';
-import GlancePublishing from './components/GlancePublishing';
+import { AppShell } from './AppShell';
 import { useAiOverlayLifecycle } from './features/ai_overlay/containers/AiOverlayContainer';
 import { useAiCommandBar } from './features/ai_overlay/hooks/useAiCommandBar';
 import { useAiPlanAndInterview } from './features/ai_overlay/hooks/useAiPlanAndInterview';
@@ -38,7 +38,7 @@ function guardTauri(fn: () => Promise<unknown>): void {
 
 /**
  * Glance 데스크톱 셸 루트 컴포넌트.
- * `browser`, `downloads`, `settings`, `ai_overlay`, `hitl` 피처의 상태/IPC 훅을 비침습 바인딩으로 `GlancePublishing`에 연결한다.
+ * `browser`, `downloads`, `settings`, `ai_overlay`, `hitl` 피처의 상태/IPC 훅을 최상위 `AppShell`에 연결한다.
  */
 export function App() {
   const viewportRef = useRef<HTMLElement | null>(null);
@@ -303,7 +303,7 @@ export function App() {
 
   return (
     <main data-testid="glance-shell-root" className="h-screen w-screen overflow-hidden">
-      <GlancePublishing bindings={bindings} />
+      <AppShell bindings={bindings} />
       <FeedbackHost onModalOpenChange={setInternalModalOpen} />
     </main>
   );

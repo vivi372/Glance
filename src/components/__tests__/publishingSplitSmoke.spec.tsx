@@ -2,7 +2,7 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import GlancePublishing from '../GlancePublishing';
+import { AppShell } from '../../AppShell';
 import { DownloadsInternalPage } from '../../features/downloads/components/DownloadsInternalPage';
 import { SettingsInternalPage } from '../../features/settings/components/SettingsInternalPage';
 
@@ -78,9 +78,9 @@ describe('publishing split components smoke tests', () => {
     expect(container.textContent).toContain('다운로드 기록이 없습니다.');
   });
 
-  it('GlancePublishing이 새 탭(GlanceLogo), Ctrl+J(다운로드), 우클릭 컨텍스트 메뉴(Save/ImageIcon), Ctrl+K AI 오버레이를 크래시 없이 렌더링한다', async () => {
+  it('AppShell이 새 탭(GlanceLogo), Ctrl+J(다운로드), 우클릭 컨텍스트 메뉴(Save/ImageIcon), Ctrl+K AI 오버레이를 크래시 없이 렌더링한다', async () => {
     await act(async () => {
-      root.render(<GlancePublishing />);
+      root.render(<AppShell />);
     });
 
     // 우클릭 컨텍스트 메뉴 오픈 확인 (Save / ImageIcon 렌더링)

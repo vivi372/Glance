@@ -1,0 +1,477 @@
+import type { Unit6PublishingBindings } from './shared/types/publishingBindings';
+import { ToastBanner } from './shared/components/ToastBanner';
+import { useGlobalShellShortcuts } from './shared/hooks/useGlobalShellShortcuts';
+import { INTERVIEW_QUESTIONS } from './shared/constants/publishingMockData';
+import { TabSwitcherOverlay } from './features/browser/components/TabSwitcherOverlay';
+import { MiniPopupPreviewOverlay } from './features/browser/components/MiniPopupPreviewOverlay';
+import { FloatingDock } from './features/browser/components/FloatingDock';
+import { useBrowserShellSync } from './features/browser/hooks/useBrowserShellSync';
+import { useBrowserShellActions } from './features/browser/hooks/useBrowserShellActions';
+import { useBrowserPaneInteractions } from './features/browser/hooks/useBrowserPaneInteractions';
+import { useTabSwitcherActions } from './features/browser/hooks/useTabSwitcherActions';
+import { AiFloatingOverlay } from './features/ai_overlay/components/AiFloatingOverlay';
+import { useAiRichEditor } from './features/ai_overlay/hooks/useAiRichEditor';
+import { useAiOverlaySync } from './features/ai_overlay/hooks/useAiOverlaySync';
+import { useAiOverlayDemo } from './features/ai_overlay/hooks/useAiOverlayDemo';
+import { HitlInlineOverlay } from './features/hitl/components/HitlInlineOverlay';
+import { useHitlSync } from './features/hitl/hooks/useHitlSync';
+import { useAppShellState } from './hooks/useAppShellState';
+import { useAppShellSlots } from './hooks/useAppShellSlots';
+import { useShellCommandSearch } from './hooks/useShellCommandSearch';
+
+/**
+ * Glance 최상위 UI 조립 Shell (`browser`, `downloads`, `settings`, `ai_overlay`, `hitl` 통합).
+ */
+export function AppShell({ bindings }: { bindings?: Unit6PublishingBindings } = {}) {
+  const st = useAppShellState(bindings);
+
+  const handleClearCapturedClip = () => st.setCapturedClip((prev: any) => (prev ? null : prev));
+
+  const richEditor = useAiRichEditor({
+    aiStage: st.aiStage,
+    cmdAiMode: st.cmdAiMode,
+    tabs: st.tabs,
+    setCmdAiMode: st.setCmdAiMode,
+    setAiSweepKey: st.setAiSweepKey,
+    onClearCapturedClip: handleClearCapturedClip,
+  });
+
+  useAiOverlaySync({
+    bindings,
+    resultFocused: st.resultFocused,
+    insertInlineChip: richEditor.insertInlineChip,
+    setApiConfigured: st.setApiConfigured,
+    setAiStage: st.setAiStage,
+    setCmdAiMode: st.setCmdAiMode,
+    setProtectedOneTimeAllowed: st.setProtectedOneTimeAllowed,
+    setInterviewAnswers: st.setInterviewAnswers,
+    setResultContent: st.setResultContent,
+    setErrorOrAborted: st.setErrorOrAborted,
+    setIsRunningPlan: st.setIsRunningPlan,
+    setPlanSteps: st.setPlanSteps,
+    setCapturedClip: st.setCapturedClip,
+    setStatusStep: st.setStatusStep,
+  });
+
+  useHitlSync({
+    isTauri: bindings?.isTauri,
+    hitl: bindings?.hitl,
+    setAiCursor: st.setAiCursor,
+    setInlineApproval: st.setInlineApproval,
+  });
+
+  const { autocompleteData } = useBrowserShellSync({
+    bindings,
+    mainStageRef: st.mainStageRef,
+    activeTab: st.activeTab,
+    activeTabId: st.activeTabId,
+    tabs: st.tabs,
+    dockExpanded: st.dockExpanded,
+    addressDraft: st.addressDraft,
+    tabSwitcherOpen: st.tabSwitcherOpen,
+    miniPreview: st.miniPreview,
+    readerTabId: st.readerTabId,
+    dockMoreOpen: st.dockMoreOpen,
+    contextMenu: st.contextMenu,
+    setDarkMode: st.setDarkMode,
+    setDockAutoHide: st.setDockAutoHide,
+    setPinned: st.setPinned,
+    setDistractionFreeEnabled: st.setDistractionFreeEnabled,
+    setDownloads: st.setDownloads,
+    setGroups: st.setGroups,
+    setTabs: st.setTabs,
+    setLeftTabId: st.setLeftTabId,
+    setSplitTabId: st.setSplitTabId,
+    setFocusedPane: st.setFocusedPane,
+    setSplitRatio: st.setSplitRatio,
+    setMiniPreview: st.setMiniPreview,
+    setReaderTabId: st.setReaderTabId,
+    setPrimaryProvider: st.setPrimaryProvider,
+    setApiConfigured: st.setApiConfigured,
+    setTabThumbnails: st.setTabThumbnails,
+    setBoosts: st.setBoosts,
+  });
+
+  const browserActions = useBrowserShellActions({
+    bindings,
+    tabs: st.tabs,
+    closedTabs: st.closedTabs,
+    leftTabId: st.leftTabId,
+    splitTabId: st.splitTabId,
+    focusedPane: st.focusedPane,
+    activeTab: st.activeTab,
+    activeTabId: st.activeTabId,
+    splitRatio: st.splitRatio,
+    readerTabId: st.readerTabId,
+    addressInputRef: st.addressInputRef,
+    timersRef: st.timersRef,
+    revealDockNow: st.revealDockNow,
+    showToast: st.showToast,
+    setTabs: st.setTabs,
+    setClosedTabs: st.setClosedTabs,
+    setLeftTabId: st.setLeftTabId,
+    setSplitTabId: st.setSplitTabId,
+    setFocusedPane: st.setFocusedPane,
+    setReaderTabId: st.setReaderTabId,
+    setIsLoadingPage: st.setIsLoadingPage,
+    setDockMoreOpen: st.setDockMoreOpen,
+    setContextMenu: st.setContextMenu,
+    setTabSwitcherOpen: st.setTabSwitcherOpen,
+    setDockExpanded: st.setDockExpanded,
+    setAddressDraft: st.setAddressDraft,
+    setDownloads: st.setDownloads,
+  });
+
+  const paneInteractions = useBrowserPaneInteractions({
+    bindings,
+    splitTabId: st.splitTabId,
+    splitRatio: st.splitRatio,
+    isSplitResizing: st.isSplitResizing,
+    capturePane: st.capturePane,
+    mainStageRef: st.mainStageRef,
+    leftPaneRef: st.leftPaneRef,
+    rightPaneRef: st.rightPaneRef,
+    activateAiMode: richEditor.activateAiMode,
+    insertInlineChip: richEditor.insertInlineChip,
+    setFocusedPane: st.setFocusedPane,
+    setSplitRatio: st.setSplitRatio,
+    setIsSplitResizing: st.setIsSplitResizing,
+    setContextMenu: st.setContextMenu,
+    setSelectionPopup: st.setSelectionPopup,
+    setCapturePane: st.setCapturePane,
+    setCaptureRect: st.setCaptureRect,
+    setCapturedClip: st.setCapturedClip,
+    setAiStage: st.setAiStage,
+    setSplitBubblePos: st.setSplitBubblePos,
+    setDraggingBubblePane: st.setDraggingBubblePane,
+  });
+
+  const aiDemo = useAiOverlayDemo({
+    bindings,
+    activeTab: st.activeTab,
+    activeTabId: st.activeTabId,
+    apiConfigured: st.apiConfigured,
+    visionAutoSwitch: st.visionAutoSwitch,
+    protectedOneTimeAllowed: st.protectedOneTimeAllowed,
+    capturedClip: st.capturedClip,
+    aiStage: st.aiStage,
+    statusStep: st.statusStep,
+    isRunningPlan: st.isRunningPlan,
+    inlineApproval: st.inlineApproval,
+    timersRef: st.timersRef,
+    rafRef: st.rafRef,
+    targetEmailRef: st.targetEmailRef,
+    targetSelectRef: st.targetSelectRef,
+    clearTimers: st.clearTimers,
+    assignActivePaneTab: browserActions.assignActivePaneTab,
+    parseRichEditor: richEditor.parseRichEditor,
+    clearRichEditor: richEditor.clearRichEditor,
+    activateAiMode: richEditor.activateAiMode,
+    showToast: st.showToast,
+    setAiStage: st.setAiStage,
+    setAiCursor: st.setAiCursor,
+    setInlineApproval: st.setInlineApproval,
+    setResultContent: st.setResultContent,
+    setErrorOrAborted: st.setErrorOrAborted,
+    setCapturedClip: st.setCapturedClip,
+    setIsRunningPlan: st.setIsRunningPlan,
+    setStatusChecklistOpen: st.setStatusChecklistOpen,
+    setPlanPrompt: st.setPlanPrompt,
+    setPlanSteps: st.setPlanSteps,
+    setStatusStep: st.setStatusStep,
+    setResultFocused: st.setResultFocused,
+    setProtectedOneTimeAllowed: st.setProtectedOneTimeAllowed,
+    setInterviewPrompt: st.setInterviewPrompt,
+    setInterviewAnswers: st.setInterviewAnswers,
+    setMockEmail: st.setMockEmail,
+    setMockFrequency: st.setMockFrequency,
+  });
+
+  const { commandSearchItems, handleExecuteCommandItem, handleDragAiStart } = useShellCommandSearch({
+    bindings,
+    cmdAiMode: st.cmdAiMode,
+    cmdQuery: st.cmdQuery,
+    tabs: st.tabs,
+    activeTab: st.activeTab,
+    activeTabId: st.activeTabId,
+    readerTabId: st.readerTabId,
+    distractionExceptions: st.distractionExceptions,
+    aiContainerRef: st.aiContainerRef,
+    setCmdSelectedIdx: st.setCmdSelectedIdx,
+    setAiStage: st.setAiStage,
+    setReaderTabId: st.setReaderTabId,
+    setDistractionExceptions: st.setDistractionExceptions,
+    setIsDraggingAi: st.setIsDraggingAi,
+    setAiPos: st.setAiPos,
+    assignActivePaneTab: browserActions.assignActivePaneTab,
+    navigateToUrl: browserActions.navigateToUrl,
+    handleToggleTranslate: browserActions.handleToggleTranslate,
+    handleToggleSplitMode: () => browserActions.handleToggleSplitMode(),
+    openInternalTab: browserActions.openInternalTab,
+    showToast: st.showToast,
+  });
+
+  const switcherActions = useTabSwitcherActions({
+    bindings,
+    groups: st.groups,
+    assignActivePaneTab: browserActions.assignActivePaneTab,
+    setTabSwitcherOpen: st.setTabSwitcherOpen,
+    setSwitcherViaCtrlTab: st.setSwitcherViaCtrlTab,
+    setTabs: st.setTabs,
+    setGroups: st.setGroups,
+  });
+
+  useGlobalShellShortcuts({
+    bindings,
+    activeTab: st.activeTab,
+    activeTabId: st.activeTabId,
+    tabSwitcherOpen: st.tabSwitcherOpen,
+    miniPreview: st.miniPreview,
+    findBarOpen: st.findBarOpen,
+    inlineApproval: st.inlineApproval,
+    mentionMenuOpen: richEditor.mentionMenuOpen,
+    aiStage: st.aiStage,
+    readerTabId: st.readerTabId,
+    capturePane: st.capturePane,
+    contextMenu: st.contextMenu,
+    dockExpanded: st.dockExpanded,
+    dockMoreOpen: st.dockMoreOpen,
+    addressInputRef: st.addressInputRef,
+    setMiniPreview: st.setMiniPreview,
+    setFindBarOpen: st.setFindBarOpen,
+    setMentionMenuOpen: richEditor.setMentionMenuOpen,
+    setAiStage: st.setAiStage,
+    setCmdAiMode: st.setCmdAiMode,
+    setCmdQuery: st.setCmdQuery,
+    setReaderTabId: st.setReaderTabId,
+    setCapturePane: st.setCapturePane,
+    setCaptureRect: st.setCaptureRect,
+    setContextMenu: st.setContextMenu,
+    setDockExpanded: st.setDockExpanded,
+    setDockMoreOpen: st.setDockMoreOpen,
+    setSwitcherViaCtrlTab: st.setSwitcherViaCtrlTab,
+    setTabSwitcherOpen: st.setTabSwitcherOpen,
+    revealDockNow: st.revealDockNow,
+    handleAbortAi: aiDemo.handleAbortAi,
+    handleCloseTab: browserActions.handleCloseTab,
+    handleReopenClosedTab: browserActions.handleReopenClosedTab,
+    handleNewTab: browserActions.handleNewTab,
+    openInternalTab: browserActions.openInternalTab,
+    handleRefresh: browserActions.handleRefresh,
+    handleToggleSplitMode: browserActions.handleToggleSplitMode,
+  });
+
+  const {
+    renderPane,
+    themeVars,
+    dockVisible,
+    activeBoostCss,
+    allInterviewAnswered,
+    aiContainerWidth,
+    aiPositionStyle,
+    isResultReceded,
+    handleRootClick,
+    handleCloseMiniPreview,
+    handlePromoteMiniPreview,
+  } = useAppShellSlots(
+    st,
+    bindings,
+    browserActions,
+    paneInteractions,
+    richEditor,
+    aiDemo,
+    switcherActions,
+  );
+
+  return (
+    <div
+      style={{ ...themeVars, fontFamily: '"Pretendard Variable", "Inter", -apple-system, sans-serif' }}
+      onClick={handleRootClick}
+      className="h-screen w-screen overflow-hidden flex flex-col bg-[var(--bg-frame)] text-[var(--text-primary)] select-none"
+    >
+      {activeBoostCss && <style>{activeBoostCss}</style>}
+
+      <div ref={st.mainStageRef} className="glance-root flex-1 flex min-h-0 relative">
+        {st.splitTabId && st.rightTab ? (
+          <>
+            {renderPane('left', st.leftTab, { width: `${st.splitRatio}%`, flexShrink: 0 })}
+            <div
+              onMouseDown={() => st.setIsSplitResizing(true)}
+              title="드래그하여 분할 비율 조절"
+              className="w-1.5 bg-[var(--bg-frame)] flex items-center justify-center cursor-col-resize group shrink-0"
+            >
+              <div
+                className={`w-[2px] h-10 rounded-full transition-all ${
+                  st.isSplitResizing ? 'h-20 bg-[var(--accent-signal)]' : 'bg-transparent group-hover:bg-[var(--text-muted)]/50'
+                }`}
+              />
+            </div>
+            {renderPane('right', st.rightTab, { flex: 1 })}
+          </>
+        ) : (
+          renderPane('left', st.leftTab, { flex: 1 })
+        )}
+
+        {st.tabSwitcherOpen && (
+          <TabSwitcherOverlay
+            tabs={st.tabs}
+            groups={st.groups}
+            closedTabs={st.closedTabs}
+            activeTabId={st.activeTabId}
+            splitTabId={st.splitTabId}
+            thumbnails={st.tabThumbnails}
+            openedViaCtrlTab={st.switcherViaCtrlTab}
+            onSelectTab={switcherActions.onSelectTab}
+            onOpenInSplit={(id: string) => browserActions.handleToggleSplitMode(id)}
+            onCloseTab={browserActions.handleCloseTab}
+            onTogglePinTab={switcherActions.onTogglePinTab}
+            onToggleMuteTab={switcherActions.onToggleMuteTab}
+            onAssignTabGroup={switcherActions.onAssignTabGroup}
+            onCreateGroup={switcherActions.onCreateGroup}
+            onUpdateGroup={switcherActions.onUpdateGroup}
+            onDeleteGroup={switcherActions.onDeleteGroup}
+            onToggleGroupCollapse={switcherActions.onToggleGroupCollapse}
+            onReopenClosedTab={browserActions.handleReopenClosedTab}
+            onNewTab={() => browserActions.handleNewTab()}
+            onDismiss={switcherActions.onDismiss}
+          />
+        )}
+
+        {st.dockAutoHide && !st.tabSwitcherOpen && (
+          <div onMouseEnter={st.revealDockNow} className="absolute bottom-0 left-0 right-0 h-4 z-30" />
+        )}
+
+        <FloatingDock
+          activeDownload={st.activeDownload}
+          activeTab={st.activeTab}
+          activeTabId={st.activeTabId}
+          addressDraft={st.addressDraft}
+          addressInputRef={st.addressInputRef}
+          assignActivePaneTab={browserActions.assignActivePaneTab}
+          autocompleteData={autocompleteData}
+          bindings={bindings}
+          dockExpanded={st.dockExpanded}
+          dockMoreOpen={st.dockMoreOpen}
+          dockVisible={dockVisible}
+          domainHovered={st.domainHovered}
+          findBarOpen={st.findBarOpen}
+          findQuery={st.findQuery}
+          handleNewTab={browserActions.handleNewTab}
+          handleRefresh={browserActions.handleRefresh}
+          handleReopenClosedTab={browserActions.handleReopenClosedTab}
+          handleToggleSplitMode={browserActions.handleToggleSplitMode}
+          handleToggleTranslate={browserActions.handleToggleTranslate}
+          isLoadingPage={st.isLoadingPage}
+          navigateToUrl={browserActions.navigateToUrl}
+          openInternalTab={browserActions.openInternalTab}
+          pinned={st.pinned}
+          revealDockNow={st.revealDockNow}
+          scheduleDockHide={st.scheduleDockHide}
+          setAddressDraft={st.setAddressDraft}
+          setAiStage={st.setAiStage}
+          setCmdAiMode={st.setCmdAiMode}
+          setDockExpanded={st.setDockExpanded}
+          setDockMoreOpen={st.setDockMoreOpen}
+          setDomainHovered={st.setDomainHovered}
+          setFindBarOpen={st.setFindBarOpen}
+          setFindQuery={st.setFindQuery}
+          setIsLoadingPage={st.setIsLoadingPage}
+          setPinned={st.setPinned}
+          setSuggestionIdx={st.setSuggestionIdx}
+          setSwitcherViaCtrlTab={st.setSwitcherViaCtrlTab}
+          setTabSwitcherOpen={st.setTabSwitcherOpen}
+          showToast={st.showToast}
+          splitTabId={st.splitTabId}
+          suggestionIdx={st.suggestionIdx}
+          tabs={st.tabs}
+        />
+      </div>
+
+      <AiFloatingOverlay
+        activeTabId={st.activeTabId}
+        bindings={bindings}
+        allInterviewAnswered={allInterviewAnswered}
+        setInterviewAnswers={st.setInterviewAnswers}
+        executeResultFlow={aiDemo.executeResultFlow}
+        INTERVIEW_QUESTIONS={INTERVIEW_QUESTIONS}
+        activateAiMode={richEditor.activateAiMode}
+        activeTab={st.activeTab}
+        aiContainerRef={st.aiContainerRef}
+        aiContainerWidth={aiContainerWidth}
+        aiPos={st.aiPos}
+        aiPositionStyle={aiPositionStyle}
+        aiStage={st.aiStage}
+        aiSweepKey={st.aiSweepKey}
+        apiConfigured={st.apiConfigured}
+        clearRichEditor={richEditor.clearRichEditor}
+        cmdAiMode={st.cmdAiMode}
+        cmdInputRef={richEditor.cmdInputRef}
+        cmdQuery={st.cmdQuery}
+        cmdSelectedIdx={st.cmdSelectedIdx}
+        commandSearchItems={commandSearchItems}
+        editorHasContent={richEditor.editorHasContent}
+        errorOrAborted={st.errorOrAborted}
+        focusedPane={st.focusedPane}
+        handleAbortAi={aiDemo.handleAbortAi}
+        handleDragAiStart={handleDragAiStart}
+        handleExecuteCommandItem={handleExecuteCommandItem}
+        handleResetAiConversation={aiDemo.handleResetAiConversation}
+        handleRichEditorInput={richEditor.handleRichEditorInput}
+        handleSubmitAiPrompt={aiDemo.handleSubmitAiPrompt}
+        insertInlineChip={richEditor.insertInlineChip}
+        interviewAnswers={st.interviewAnswers}
+        interviewPrompt={st.interviewPrompt}
+        isDraggingAi={st.isDraggingAi}
+        isProtectedActive={st.isProtectedActive}
+        isResultReceded={isResultReceded}
+        isRunningPlan={st.isRunningPlan}
+        lastRunRef={aiDemo.lastRunRef}
+        mentionItems={richEditor.mentionItems}
+        mentionMenuOpen={richEditor.mentionMenuOpen}
+        mentionSelectedIdx={richEditor.mentionSelectedIdx}
+        openInternalTab={browserActions.openInternalTab}
+        planPrompt={st.planPrompt}
+        planSteps={st.planSteps}
+        primaryProvider={st.primaryProvider}
+        protectedOneTimeAllowed={st.protectedOneTimeAllowed}
+        resultContent={st.resultContent}
+        richEditorRef={richEditor.richEditorRef}
+        setAiStage={st.setAiStage}
+        setCapturePane={st.setCapturePane}
+        setCmdAiMode={st.setCmdAiMode}
+        setCmdQuery={st.setCmdQuery}
+        setCmdSelectedIdx={st.setCmdSelectedIdx}
+        setErrorOrAborted={st.setErrorOrAborted}
+        setMentionFilter={richEditor.setMentionFilter}
+        setMentionMenuOpen={richEditor.setMentionMenuOpen}
+        setMentionSelectedIdx={richEditor.setMentionSelectedIdx}
+        setPlanSteps={st.setPlanSteps}
+        setProtectedOneTimeAllowed={st.setProtectedOneTimeAllowed}
+        setResultFocused={st.setResultFocused}
+        setStatusChecklistOpen={st.setStatusChecklistOpen}
+        showToast={st.showToast}
+        simulateErrorFlow={aiDemo.simulateErrorFlow}
+        splitTabId={st.splitTabId}
+        startCursorActionFlow={aiDemo.startCursorActionFlow}
+        statusChecklistOpen={st.statusChecklistOpen}
+        statusStep={st.statusStep}
+        syncEditorState={richEditor.syncEditorState}
+      />
+      <HitlInlineOverlay
+        aiCursor={st.aiCursor}
+        handleAbortAi={aiDemo.handleAbortAi}
+        handleApproveInlineAction={aiDemo.handleApproveInlineAction}
+        handleRejectInlineAction={aiDemo.handleRejectInlineAction}
+        inlineApproval={st.inlineApproval}
+        setInlineApproval={st.setInlineApproval}
+      />
+      <MiniPopupPreviewOverlay
+        preview={st.miniPreview}
+        onClose={handleCloseMiniPreview}
+        onPromoteToTab={handlePromoteMiniPreview}
+      />
+      <ToastBanner toast={st.toast} onDismiss={() => st.setToast(null)} />
+    </div>
+  );
+}
+export default AppShell;

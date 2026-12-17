@@ -6,7 +6,7 @@ import * as tauriClient from '../../../shared/api/tauriClient';
 import { useFeedbackStore } from '../../../shared/api/feedbackStore';
 import type { Unit6PublishingBindings } from '../../../shared/types/publishingBindings';
 import * as runtimeUtils from '../../../shared/utils/runtime';
-import GlancePublishing from '../../../components/GlancePublishing';
+import { AppShell } from '../../../AppShell';
 import { browserApi } from '../api/browserApi';
 import { useBrowserEvents } from '../hooks/useBrowserEvents';
 import { useViewportSync } from '../hooks/useViewportSync';
@@ -31,7 +31,7 @@ function EventsHarness() {
   return null;
 }
 
-describe('browser lifecycle & GlancePublishing DOM integration', () => {
+describe('browser lifecycle & AppShell DOM integration', () => {
   let container: HTMLDivElement;
   let root: Root;
 
@@ -200,7 +200,7 @@ describe('browser lifecycle & GlancePublishing DOM integration', () => {
     }
   });
 
-  it('GlancePublishing이 errorByTab [다시 시도], dockDownloadProgress 링, Ctrl+F 인라인 찾기 및 findResult를 렌더링한다', async () => {
+  it('AppShell이 errorByTab [다시 시도], dockDownloadProgress 링, Ctrl+F 인라인 찾기 및 findResult를 렌더링한다', async () => {
     const onHistoryAction = vi.fn();
     const onFindInPage = vi.fn();
 
@@ -214,7 +214,7 @@ describe('browser lifecycle & GlancePublishing DOM integration', () => {
     };
 
     await act(async () => {
-      root.render(<GlancePublishing bindings={bindings} />);
+      root.render(<AppShell bindings={bindings} />);
     });
 
     const fallback = container.querySelector('[data-testid="tab-error-fallback"]');
@@ -259,7 +259,7 @@ describe('browser lifecycle & GlancePublishing DOM integration', () => {
     };
 
     await act(async () => {
-      root.render(<GlancePublishing bindings={bindings} />);
+      root.render(<AppShell bindings={bindings} />);
     });
 
     // Ctrl+Tab 으로 스위처 오픈 -> 썸네일 조회 및 렌더링 확인
@@ -345,7 +345,7 @@ describe('browser lifecycle & GlancePublishing DOM integration', () => {
     };
 
     await act(async () => {
-      root.render(<GlancePublishing bindings={bindings} />);
+      root.render(<AppShell bindings={bindings} />);
     });
 
     const originalBtn = Array.from(container.querySelectorAll('button')).find(
@@ -435,7 +435,7 @@ describe('browser lifecycle & GlancePublishing DOM integration', () => {
     };
 
     await act(async () => {
-      root.render(<GlancePublishing bindings={bindings} />);
+      root.render(<AppShell bindings={bindings} />);
     });
 
     // Ctrl+Tab 으로 스위처 오픈 -> 접힌 그룹의 대표 탭(lastActiveAt 최신: 최신 리서치 대표 탭)만 렌더링 확인
