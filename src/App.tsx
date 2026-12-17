@@ -44,6 +44,7 @@ export function App() {
   const translatedByTab = useBrowserStore((s) => s.translatedByTab);
   const audibleByTab = useBrowserStore((s) => s.audibleByTab);
   const zoomByTab = useBrowserStore((s) => s.zoomByTab);
+  const findResult = useBrowserStore((s) => s.findResult);
   const setInternalModalOpen = useBrowserStore((s) => s.setInternalModalOpen);
 
   useBrowserShellLifecycle({ viewportRef, activeUrl, isOverlayOpen });
@@ -102,7 +103,24 @@ export function App() {
       onSetZoom: (tabId, zoomFactor) => guardTauri(() => dockNav.setZoom(zoomFactor, tabId)),
       onPrintPage: (tabId) => guardTauri(() => browserApi.printPage(tabId)),
       onSavePage: (tabId) => guardTauri(() => browserApi.savePage(tabId, 'page')),
+      onOpenPreview: (url) =>
+        guardTauri(async () => {
+          const res = await browserApi.openPreview(url);
+          useBrowserStore.getState().setMiniPreview({ previewId: res.previewId, url: res.url });
+        }),
       onClosePreview: () => guardTauri(() => browserApi.closePreview()),
+      onPromotePreview: () => guardTauri(() => browserApi.promotePreview()),
+      onOpenReader: (tabId) =>
+        guardTauri(async () => {
+          const content = await browserApi.getReaderContent(tabId);
+          useBrowserStore.getState().setReaderView(tabId, content);
+        }),
+      onUpsertGroup: (req) => guardTauri(() => tabSwitcher.upsertGroup(req)),
+      onDeleteGroup: (groupId) => guardTauri(() => tabSwitcher.deleteGroup(groupId)),
+      onAssignTabGroup: (tabId, groupId) =>
+        guardTauri(() => tabSwitcher.assignTabGroup(tabId, groupId)),
+      onUpsertBoost: (req) => guardTauri(() => browserApi.upsertBoost(req)),
+      onDeleteBoost: (id) => guardTauri(() => browserApi.deleteBoost(id)),
       onGetAutocomplete: async (query) => {
         if (!isTauriRuntime()) {
           return { items: [] };
@@ -127,6 +145,7 @@ export function App() {
       translatedByTab,
       audibleByTab,
       zoomByTab,
+      findResult,
       syncedTabs: tabs,
       syncedGroups: groups,
       syncedSplitState: splitState,
@@ -138,6 +157,7 @@ export function App() {
       dockNav,
       downloads,
       errorByTab,
+      findResult,
       generalSettings,
       groups,
       privacySettings,

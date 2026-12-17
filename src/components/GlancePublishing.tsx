@@ -1764,6 +1764,7 @@ const DownloadsInternalPage = ({
   onOpenDownload,
   onOpenFolder,
   onRemoveDownload,
+  onClearAll,
   onClosePage,
 }) => (
   <div className="relative h-full overflow-y-auto bg-[var(--bg-surface)] text-[var(--text-primary)] p-8 md:p-10 pb-24">
@@ -1779,12 +1780,22 @@ const DownloadsInternalPage = ({
     <div className="max-w-2xl mx-auto space-y-6 pt-4">
       <div className="flex items-center justify-between">
         <h1 className="text-[16px] font-semibold tracking-[-0.02em]">다운로드</h1>
-        <button
-          onClick={onTriggerSampleDownload}
-          className="h-8 px-3.5 rounded-lg bg-[var(--bg-dock)] text-[var(--text-on-dock)] text-[12px] font-medium active:scale-[0.98] transition-transform"
-        >
-          샘플 다운로드 시작
-        </button>
+        <div className="flex items-center gap-2">
+          {downloads.length > 0 && onClearAll && (
+            <button
+              onClick={onClearAll}
+              className="h-8 px-3 rounded-lg bg-[var(--bg-subtle)] text-[var(--text-primary)] text-[12px] font-medium hover:opacity-80"
+            >
+              목록 비우기
+            </button>
+          )}
+          <button
+            onClick={onTriggerSampleDownload}
+            className="h-8 px-3.5 rounded-lg bg-[var(--bg-dock)] text-[var(--text-on-dock)] text-[12px] font-medium active:scale-[0.98] transition-transform"
+          >
+            샘플 다운로드 시작
+          </button>
+        </div>
       </div>
 
       {downloads.length === 0 ? (
@@ -1909,8 +1920,11 @@ export default function App({ bindings }: { bindings?: Unit6PublishingBindings }
   const [dockRevealed, setDockRevealed] = useState(true);
   const dockHideTimerRef = useRef(null);
 
-  // --- 다운로드 ---
+  // --- 다운로드 & 찾기 & 자동완성 ---
   const [downloads, setDownloads] = useState(INITIAL_DOWNLOADS);
+  const [findBarOpen, setFindBarOpen] = useState(false);
+  const [findQuery, setFindQuery] = useState('');
+  const [remoteAutocomplete, setRemoteAutocomplete] = useState(null);
 
   // --- 우클릭 메뉴, 영역 캡처, 텍스트 선택 ---
   const [contextMenu, setContextMenu] = useState(null);
@@ -2162,23 +2176,33 @@ export default function App({ bindings }: { bindings?: Unit6PublishingBindings }
     dockHideTimerRef.current = setTimeout(() => setDockRevealed(false), 400);
   }, [dockAutoHide, dockExpanded, dockMoreOpen]);
 
-  // 2분할 경계선 리사이즈
+  // 2분할 경계선 리사이즈 (320px 최소 폭 가드 + mouseup 시 백엔드 동기화)
   useEffect(() => {
     if (!isSplitResizing) return;
+    let latestRatio = splitRatio;
     const onMove = (e) => {
       if (!mainStageRef.current) return;
       const rect = mainStageRef.current.getBoundingClientRect();
+      if (rect.width <= 0) return;
+      const minPct = rect.width >= 640 ? (320 / rect.width) * 100 : 25;
+      const maxPct = 100 - minPct;
       const pct = ((e.clientX - rect.left) / rect.width) * 100;
-      setSplitRatio(Math.min(75, Math.max(25, pct)));
+      latestRatio = Math.min(maxPct, Math.max(minPct, pct));
+      setSplitRatio(latestRatio);
     };
-    const onUp = () => setIsSplitResizing(false);
+    const onUp = () => {
+      setIsSplitResizing(false);
+      if (splitTabId) {
+        void bindings?.onToggleSplitView?.(true, splitTabId, latestRatio / 100);
+      }
+    };
     window.addEventListener('mousemove', onMove);
     window.addEventListener('mouseup', onUp);
     return () => {
       window.removeEventListener('mousemove', onMove);
       window.removeEventListener('mouseup', onUp);
     };
-  }, [isSplitResizing]);
+  }, [isSplitResizing, splitTabId, splitRatio, bindings]);
 
   // ============================================================================
   // 9. 인라인 칩 리치 에디터(contentEditable) 유틸리티
@@ -2425,6 +2449,31 @@ export default function App({ bindings }: { bindings?: Unit6PublishingBindings }
 
   const autocompleteData = useMemo(() => {
     const raw = addressDraft.trim().toLowerCase();
+    if (bindings?.isTauri && raw && remoteAutocomplete) {
+      const mapped = (remoteAutocomplete.items || []).map((item, idx) => ({
+        id: `remote-ac-${idx}`,
+        title: item.title || item.url,
+        url: item.url,
+        domain: (() => {
+          try {
+            return new URL(item.url).hostname.replace(/^www\./, '');
+          } catch {
+            return item.url;
+          }
+        })(),
+        kind:
+          item.kind === 'tab'
+            ? '열린 탭'
+            : item.kind === 'bookmark'
+              ? '북마크'
+              : item.kind === 'history'
+                ? '방문 기록'
+                : '검색',
+      }));
+      const inline = remoteAutocomplete.inlineSuggestion || '';
+      const ghostSuffix = inline.toLowerCase().startsWith(raw) ? inline.slice(raw.length) : '';
+      return { list: mapped.slice(0, 5), ghostSuffix };
+    }
     const candidates = [
       ...tabs
         .filter((t) => t.url.startsWith('http'))
@@ -2485,11 +2534,22 @@ export default function App({ bindings }: { bindings?: Unit6PublishingBindings }
     }
 
     return { list: list.slice(0, 5), ghostSuffix };
-  }, [addressDraft, tabs]);
+  }, [addressDraft, tabs, bindings?.isTauri, remoteAutocomplete]);
 
   useEffect(() => {
-    if (!bindings?.isTauri || !dockExpanded || !addressDraft.trim()) return;
-    void bindings?.onGetAutocomplete?.(addressDraft.trim());
+    if (!bindings?.isTauri || !dockExpanded || !addressDraft.trim()) {
+      setRemoteAutocomplete(null);
+      return;
+    }
+    let cancelled = false;
+    void Promise.resolve(bindings?.onGetAutocomplete?.(addressDraft.trim())).then((res) => {
+      if (!cancelled && res) {
+        setRemoteAutocomplete(res);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
   }, [bindings, dockExpanded, addressDraft]);
 
   useEffect(() => {
@@ -2623,15 +2683,10 @@ export default function App({ bindings }: { bindings?: Unit6PublishingBindings }
           if (!activeTab.pinned) handleCloseTab(activeTabId);
         } else if (key === 'j') {
           e.preventDefault();
-          if (bindings?.isTauri) {
-            void bindings?.onNavigate?.(activeTabId, 'glance://downloads');
-          } else {
-            openInternalTab('downloads');
-          }
+          openInternalTab('downloads');
         } else if (key === 'f') {
           e.preventDefault();
-          const query = window.prompt('페이지 내 찾기');
-          if (query) void bindings?.onFindInPage?.(activeTabId, query, true);
+          setFindBarOpen((prev) => !prev);
         } else if (key === 'r') {
           e.preventDefault();
           handleRefresh();
@@ -3580,6 +3635,7 @@ export default function App({ bindings }: { bindings?: Unit6PublishingBindings }
         handleToggleTranslate(activeTabId);
         setAiStage('closed');
       } else if (id === 'reader') {
+        if (!readerTabId) void bindings?.onOpenReader?.(activeTabId);
         setReaderTabId((prev) => (prev ? null : activeTabId));
         setAiStage('closed');
       } else if (id === 'split') {
@@ -3940,15 +3996,7 @@ export default function App({ bindings }: { bindings?: Unit6PublishingBindings }
                   setPrimaryProvider(val);
                 }}
                 apiConfigured={apiConfigured}
-                setApiConfigured={(val) => {
-                  if (val) {
-                    void bindings?.onTestProviderConnection?.({
-                      providerType: 'openai_compat',
-                      model: primaryProvider,
-                    });
-                  }
-                  setApiConfigured(val);
-                }}
+                setApiConfigured={setApiConfigured}
                 visionAutoSwitch={visionAutoSwitch}
                 setVisionAutoSwitch={(val) => {
                   void bindings?.onUpdateSettings?.({ autoSwitchVision: val });
@@ -3961,10 +4009,9 @@ export default function App({ bindings }: { bindings?: Unit6PublishingBindings }
                 }}
                 distractionExceptions={distractionExceptions}
                 setDistractionExceptions={(val) => {
-                  if (Array.isArray(val)) {
-                    void bindings?.onUpdateSettings?.({ adblockExceptions: val });
-                  }
-                  setDistractionExceptions(val);
+                  const nextList = typeof val === 'function' ? val(distractionExceptions) : val;
+                  void bindings?.onUpdateSettings?.({ adblockExceptions: nextList });
+                  setDistractionExceptions(nextList);
                 }}
                 boosts={boosts}
                 setBoosts={setBoosts}
@@ -4010,6 +4057,11 @@ export default function App({ bindings }: { bindings?: Unit6PublishingBindings }
                 onRemoveDownload={(id) => {
                   void bindings?.onRemoveDownload?.(id);
                   setDownloads((prev) => prev.filter((d) => d.id !== id));
+                }}
+                onClearAll={() => {
+                  void bindings?.onClearDownloadHistory?.();
+                  setDownloads((prev) => prev.filter((d) => d.status === 'downloading'));
+                  showToast('완료된 다운로드 기록을 비웠습니다.');
                 }}
                 onClosePage={() => handleCloseTab(tab.id)}
               />
@@ -4756,34 +4808,48 @@ export default function App({ bindings }: { bindings?: Unit6PublishingBindings }
               void bindings?.onToggleMuteTab?.(id);
               setTabs((prev) => prev.map((t) => (t.id === id ? { ...t, muted: !t.muted } : t)));
             }}
-            onAssignTabGroup={(tabId, groupId) =>
-              setTabs((prev) => prev.map((t) => (t.id === tabId ? { ...t, groupId } : t)))
-            }
+            onAssignTabGroup={(tabId, groupId) => {
+              void bindings?.onAssignTabGroup?.(tabId, groupId);
+              setTabs((prev) => prev.map((t) => (t.id === tabId ? { ...t, groupId } : t)));
+            }}
             onCreateGroup={() => {
               const id = `grp-${Date.now()}`;
+              const nextName = `새 그룹 ${groups.length + 1}`;
+              void bindings?.onUpsertGroup?.({ name: nextName, color: '#D97706' });
               setGroups((prev) => [
                 ...prev,
                 {
                   id,
-                  name: `새 그룹 ${prev.length + 1}`,
+                  name: nextName,
                   color: '#D97706',
                   isCollapsed: false,
                   lastActiveTabId: null,
                 },
               ]);
             }}
-            onUpdateGroup={(id, name, color) =>
-              setGroups((prev) => prev.map((g) => (g.id === id ? { ...g, name, color } : g)))
-            }
+            onUpdateGroup={(id, name, color) => {
+              void bindings?.onUpsertGroup?.({ id, name, color });
+              setGroups((prev) => prev.map((g) => (g.id === id ? { ...g, name, color } : g)));
+            }}
             onDeleteGroup={(id) => {
+              void bindings?.onDeleteGroup?.(id);
               setGroups((prev) => prev.filter((g) => g.id !== id));
               setTabs((prev) => prev.map((t) => (t.groupId === id ? { ...t, groupId: null } : t)));
             }}
-            onToggleGroupCollapse={(id) =>
+            onToggleGroupCollapse={(id) => {
+              const target = groups.find((g) => g.id === id);
+              if (target) {
+                void bindings?.onUpsertGroup?.({
+                  id,
+                  name: target.name,
+                  color: target.color,
+                  isCollapsed: !target.isCollapsed,
+                });
+              }
               setGroups((prev) =>
                 prev.map((g) => (g.id === id ? { ...g, isCollapsed: !g.isCollapsed } : g))
-              )
-            }
+              );
+            }}
             onReopenClosedTab={handleReopenClosedTab}
             onNewTab={() => handleNewTab()}
             onDismiss={() => {
@@ -4954,20 +5020,72 @@ export default function App({ bindings }: { bindings?: Unit6PublishingBindings }
             </div>
           )}
 
+          {/* 페이지 내 찾기 (Ctrl+F) 인라인 바 */}
+          {findBarOpen && (
+            <div
+              data-testid="find-in-page-bar"
+              className="mb-2 flex items-center gap-2 rounded-full bg-[var(--bg-dock)] px-3 py-1.5 text-xs text-[var(--text-on-dock)] shadow-lg"
+            >
+              <input
+                type="text"
+                value={findQuery}
+                onChange={(e) => {
+                  const q = e.target.value;
+                  setFindQuery(q);
+                  if (q.trim()) void bindings?.onFindInPage?.(activeTabId, q, true);
+                }}
+                placeholder="페이지 내 찾기..."
+                className="w-40 bg-transparent text-xs outline-none placeholder:text-white/50"
+              />
+              {bindings?.findResult && (
+                <span className="text-[11px] opacity-80">
+                  {bindings.findResult.activeMatch}/{bindings.findResult.totalMatches}
+                </span>
+              )}
+              <button
+                type="button"
+                onClick={() => void bindings?.onFindInPage?.(activeTabId, findQuery, false)}
+                className="rounded px-1.5 py-0.5 hover:bg-white/10"
+              >
+                이전
+              </button>
+              <button
+                type="button"
+                onClick={() => void bindings?.onFindInPage?.(activeTabId, findQuery, true)}
+                className="rounded px-1.5 py-0.5 hover:bg-white/10"
+              >
+                다음
+              </button>
+              <button
+                type="button"
+                onClick={() => setFindBarOpen(false)}
+                className="rounded px-1.5 py-0.5 hover:bg-white/10"
+              >
+                닫기
+              </button>
+            </div>
+          )}
+
           {/* 반전 고대비 알약형 독 */}
           <div
             onClick={(e) => e.stopPropagation()}
             className="h-10 px-2 rounded-full bg-[var(--bg-dock)] text-[var(--text-on-dock)] shadow-xl flex items-center gap-1"
           >
             <button
-              onClick={() => showToast('이전 기록이 없습니다.')}
+              onClick={() => {
+                if (bindings?.isTauri) void bindings?.onHistoryAction?.(activeTabId, 'back');
+                else showToast('이전 기록이 없습니다.');
+              }}
               className="w-7 h-7 rounded-full flex items-center justify-center opacity-70 hover:opacity-100"
               title="뒤로"
             >
               <ArrowLeft className="w-3.5 h-3.5" strokeWidth={1.5} />
             </button>
             <button
-              onClick={() => showToast('다음 기록이 없습니다.')}
+              onClick={() => {
+                if (bindings?.isTauri) void bindings?.onHistoryAction?.(activeTabId, 'forward');
+                else showToast('다음 기록이 없습니다.');
+              }}
               className="w-7 h-7 rounded-full flex items-center justify-center opacity-70 hover:opacity-100"
               title="앞으로"
             >

@@ -2,6 +2,7 @@ import type { MutableRefObject } from 'react';
 import type {
   AppSettingsDto,
   AutocompleteItemDto,
+  BrowserFindResultPayload,
   DownloadDto,
   HistoryActionType,
   ProviderType,
@@ -41,7 +42,27 @@ export interface Unit6PublishingBindings {
   onSetZoom?: (tabId: string, zoomFactor: number) => Promise<void> | void;
   onPrintPage?: (tabId: string) => Promise<void> | void;
   onSavePage?: (tabId: string) => Promise<void> | void;
+  onOpenPreview?: (url: string) => Promise<void> | void;
   onClosePreview?: () => Promise<void> | void;
+  onPromotePreview?: () => Promise<void> | void;
+  onOpenReader?: (tabId: string) => Promise<void> | void;
+  onUpsertGroup?: (req: {
+    id?: string;
+    name: string;
+    color: string;
+    isCollapsed?: boolean;
+  }) => Promise<void> | void;
+  onDeleteGroup?: (groupId: string) => Promise<void> | void;
+  onAssignTabGroup?: (tabId: string, groupId: string | null) => Promise<void> | void;
+  onUpsertBoost?: (req: {
+    id?: string;
+    domainPattern: string;
+    customCss: string;
+    customJs: string;
+    isEnabled: boolean;
+  }) => Promise<void> | void;
+  onDeleteBoost?: (id: string) => Promise<void> | void;
+  findResult?: BrowserFindResultPayload | null;
   onGetAutocomplete?: (
     query: string,
   ) => Promise<{ inlineSuggestion?: string; items: AutocompleteItemDto[] }> | void;
