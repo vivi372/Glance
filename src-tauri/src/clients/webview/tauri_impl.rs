@@ -589,15 +589,6 @@ impl WebviewController for TauriWebviewController {
 
         let click_through = opacity.is_some_and(|val| val <= 0.15);
         let _ = overlay.set_ignore_cursor_events(click_through);
-        #[cfg(windows)]
-        if let Some(main_wv) = self.app_handle.get_webview_window("main") {
-            use windows_sys::Win32::UI::WindowsAndMessaging::{SetWindowLongPtrW, GWLP_HWNDPARENT};
-            if let (Ok(main_hwnd), Ok(ov_hwnd)) = (main_wv.hwnd(), overlay.hwnd()) {
-                unsafe {
-                    SetWindowLongPtrW(ov_hwnd.0 as _, GWLP_HWNDPARENT, main_hwnd.0 as isize);
-                }
-            }
-        }
         if let Ok(main_win) = self.main_window() {
             if let (Ok(main_pos), Ok(main_size), Ok(ov_size), Ok(scale)) = (
                 main_win.inner_position(),
@@ -615,6 +606,40 @@ impl WebviewController for TauriWebviewController {
         overlay
             .show()
             .map_err(|_| AppError::internal_toast("오버레이 창을 표시할 수 없습니다."))?;
+        #[cfg(windows)]
+        if let Ok(main_win) = self.main_window() {
+            if let (Ok(main_hwnd), Ok(ov_hwnd)) = (main_win.hwnd(), overlay.hwnd()) {
+                let main_raw = main_hwnd.0 as isize;
+                let ov_raw = ov_hwnd.0 as isize;
+                let _ = self.app_handle.run_on_main_thread(move || {
+                    use windows_sys::Win32::UI::WindowsAndMessaging::{
+                        GetWindow, SetWindowLongPtrW, SetWindowPos, GWLP_HWNDPARENT, GW_OWNER,
+                        HWND_TOP, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+                    };
+                    unsafe {
+                        let prev = SetWindowLongPtrW(ov_raw as _, GWLP_HWNDPARENT, main_raw);
+                        let err = std::io::Error::last_os_error();
+                        SetWindowPos(
+                            ov_raw as _,
+                            HWND_TOP,
+                            0,
+                            0,
+                            0,
+                            0,
+                            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+                        );
+                        let owner_after = GetWindow(ov_raw as _, GW_OWNER) as isize;
+                        log_info(
+                            "overlay",
+                            "clients::webview",
+                            &format!(
+                                "Win32 소유 창 바인딩 main={main_raw} ov={ov_raw} prev={prev} ownerAfter={owner_after} err={err}"
+                            ),
+                        );
+                    }
+                });
+            }
+        }
         if !click_through {
             let _ = overlay.set_focus();
         }

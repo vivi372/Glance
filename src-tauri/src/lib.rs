@@ -286,6 +286,35 @@ pub fn run() {
                 path_guard,
             });
 
+            #[cfg(windows)]
+            if let (Some(main_win), Some(overlay)) = (
+                app.get_window("main"),
+                app.get_webview_window("ai_overlay"),
+            ) {
+                if let (Ok(main_hwnd), Ok(ov_hwnd)) = (main_win.hwnd(), overlay.hwnd()) {
+                    use windows_sys::Win32::UI::WindowsAndMessaging::{
+                        SetWindowLongPtrW, SetWindowPos, GWLP_HWNDPARENT, SWP_FRAMECHANGED,
+                        SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
+                    };
+                    unsafe {
+                        SetWindowLongPtrW(ov_hwnd.0 as _, GWLP_HWNDPARENT, main_hwnd.0 as isize);
+                        SetWindowPos(
+                            ov_hwnd.0 as _,
+                            std::ptr::null_mut(),
+                            0,
+                            0,
+                            0,
+                            0,
+                            SWP_NOMOVE
+                                | SWP_NOSIZE
+                                | SWP_NOZORDER
+                                | SWP_NOACTIVATE
+                                | SWP_FRAMECHANGED,
+                        );
+                    }
+                }
+            }
+
             log_info(&trace_id, "app::setup", "Glance 백엔드 초기화가 완료되었습니다.");
             Ok(())
         })

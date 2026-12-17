@@ -24,15 +24,36 @@ describe('Glance Desktop E2E Smoke', () => {
     let testPageUrl = '';
 
     const switchToMainWindow = async () => {
-        const handles = await browser.getWindowHandles();
-        for (const h of handles) {
-            await browser.switchToWindow(h);
-            const title = await browser.getTitle();
-            if (title === 'Glance') {
-                return h;
-            }
+        let matched: string | undefined;
+        let lastSeen = '';
+        try {
+            await browser.waitUntil(
+                async () => {
+                    const handles = await browser.getWindowHandles();
+                    const seen: string[] = [];
+                    for (const h of handles) {
+                        try {
+                            await browser.switchToWindow(h);
+                            const title = await browser.getTitle();
+                            const url = await browser.getUrl();
+                            seen.push(`${h}:${title}:${url}`);
+                            if (title === 'Glance' || (url.includes('tauri.localhost') && !url.includes('ai_overlay'))) {
+                                matched = h;
+                                return true;
+                            }
+                        } catch (e) {
+                            seen.push(`${h}:ERR(${String(e)})`);
+                        }
+                    }
+                    lastSeen = seen.join(' | ');
+                    return false;
+                },
+                { timeout: 10000 },
+            );
+        } catch {
+            throw new Error(`Glance 메인 창을 찾지 못했습니다. seen=${lastSeen}`);
         }
-        return handles[0];
+        return matched!;
     };
 
     before(async () => {
@@ -221,15 +242,16 @@ describe('Glance Desktop E2E Smoke', () => {
                 );
                 foundOverlayUi = true;
 
-                // 외부 앱(notepad.exe) 포커스 전환 시 Win32 Z-Order상 Notepad가 Glance Overlay 위에 위치하는지 검증
+                // 외부 앱(notepad.exe) 포커스 전환 시 Win32 Z-Order상 Notepad가 Glance Overlay 위에 위치하고,
+                // 다시 Glance 메인 창으로 포커스 전환 시 Glance Overlay가 메인 창 위에 유지되는지 검증
                 const notepad = spawn('notepad.exe', [], { detached: false });
-                await new Promise((r) => setTimeout(r, 800));
+                await new Promise((r) => setTimeout(r, 1000));
                 const zOrderResult = execFileSync(
                     'powershell',
                     [
                         '-NoProfile',
                         '-Command',
-                        `Add-Type -Namespace Win32 -Name ZOrder -MemberDefinition '[DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr GetTopWindow(IntPtr hWnd); [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr GetWindow(IntPtr hWnd, uint uCmd); [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindow(string cls, string title); [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow(); [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowText(IntPtr hWnd, System.Text.StringBuilder sb, int maxCount);'; $ov = [Win32.ZOrder]::FindWindow($null, 'Glance Overlay'); $fg = [Win32.ZOrder]::GetForegroundWindow(); $cur = [Win32.ZOrder]::GetTopWindow([IntPtr]::Zero); $idx = 0; $ovIdx = -1; $fgIdx = -1; while ($cur -ne [IntPtr]::Zero -and $idx -lt 2000) { if ($ov -eq [IntPtr]::Zero) { $sb = New-Object System.Text.StringBuilder 256; [void][Win32.ZOrder]::GetWindowText($cur, $sb, 256); if ($sb.ToString() -eq 'Glance Overlay') { $ov = $cur } }; if ($cur -eq $ov) { $ovIdx = $idx }; if ($cur -eq $fg) { $fgIdx = $idx }; $cur = [Win32.ZOrder]::GetWindow($cur, 2); $idx++ }; "$ov,$fgIdx,$ovIdx"`,
+                        `Add-Type -Namespace Win32 -Name ZOrder -MemberDefinition '[DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr GetTopWindow(IntPtr hWnd); [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr GetWindow(IntPtr hWnd, uint uCmd); [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd); [DllImport("user32.dll")] public static extern bool BringWindowToTop(IntPtr hWnd); [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hWnd); [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint pid); [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowText(IntPtr hWnd, System.Text.StringBuilder sb, int maxCount);'; $glanceProc = Get-Process -Name glance -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 } | Select-Object -First 1; $gPid = [uint32]$glanceProc.Id; $main = $glanceProc.MainWindowHandle; $npProc = Get-Process -Name Notepad -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 } | Select-Object -First 1; $np = if ($npProc) { $npProc.MainWindowHandle } else { [IntPtr]::Zero }; if ($np -ne [IntPtr]::Zero) { [void][Win32.ZOrder]::BringWindowToTop($np); [void][Win32.ZOrder]::SetForegroundWindow($np); Start-Sleep -Milliseconds 300 }; $cur = [Win32.ZOrder]::GetTopWindow([IntPtr]::Zero); $idx = 0; $ov = [IntPtr]::Zero; $ovIdx = -1; $npIdx = -1; while ($cur -ne [IntPtr]::Zero -and $idx -lt 2000) { if ($ov -eq [IntPtr]::Zero -and [Win32.ZOrder]::IsWindowVisible($cur)) { [uint32]$wpid = 0; [void][Win32.ZOrder]::GetWindowThreadProcessId($cur, [ref]$wpid); if ($wpid -eq $gPid) { $sb = New-Object System.Text.StringBuilder 256; [void][Win32.ZOrder]::GetWindowText($cur, $sb, 256); if ($sb.ToString() -eq 'Glance Overlay') { $ov = $cur } } }; if ($cur -eq $ov) { $ovIdx = $idx }; if ($cur -eq $np) { $npIdx = $idx }; $cur = [Win32.ZOrder]::GetWindow($cur, 2); $idx++ }; $owner = [Win32.ZOrder]::GetWindow($ov, 4); [void][Win32.ZOrder]::BringWindowToTop($main); [void][Win32.ZOrder]::SetForegroundWindow($main); Start-Sleep -Milliseconds 300; $cur2 = [Win32.ZOrder]::GetTopWindow([IntPtr]::Zero); $idx2 = 0; $ovIdx2 = -1; $mainIdx2 = -1; while ($cur2 -ne [IntPtr]::Zero -and $idx2 -lt 2000) { if ($cur2 -eq $ov) { $ovIdx2 = $idx2 }; if ($cur2 -eq $main) { $mainIdx2 = $idx2 }; $cur2 = [Win32.ZOrder]::GetWindow($cur2, 2); $idx2++ }; "$ov,$main,$owner,$npIdx,$ovIdx,$ovIdx2,$mainIdx2"`,
                     ],
                     { encoding: 'utf8' },
                 ).trim();
@@ -238,10 +260,15 @@ describe('Glance Desktop E2E Smoke', () => {
                 } catch {
                     // 무시
                 }
-                const [ovHandle, fgIdx, ovIdx] = zOrderResult.split(',').map((n) => Number(n));
+                const [ovHandle, mainHandle, ownerHandle, npIdx, ovIdx, ovIdxAfterMain, mainIdxAfterMain] =
+                    zOrderResult.split(',').map((n) => Number(n));
                 expect(ovHandle).toBeGreaterThan(0);
-                expect(fgIdx).toBeGreaterThanOrEqual(0);
-                expect(ovIdx).toBeGreaterThan(fgIdx);
+                expect(mainHandle).toBeGreaterThan(0);
+                expect(ownerHandle).toBe(mainHandle);
+                expect(npIdx).toBeGreaterThanOrEqual(0);
+                expect(ovIdx).toBeGreaterThan(npIdx);
+                expect(ovIdxAfterMain).toBeGreaterThanOrEqual(0);
+                expect(ovIdxAfterMain).toBeLessThan(mainIdxAfterMain);
 
                 await browser.execute(() => {
                     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
