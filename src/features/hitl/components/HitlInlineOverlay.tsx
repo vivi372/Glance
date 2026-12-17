@@ -62,9 +62,17 @@ export function HitlInlineOverlay({
                   <div className="text-[12px] font-semibold text-[var(--text-primary)] leading-snug">
                     {inlineApproval.summary}
                   </div>
-                  {inlineApproval.fieldLabel && (
-                    <div className="text-[10.5px] text-[var(--text-muted)]">
-                      대상 요소: {inlineApproval.fieldLabel}
+                  {(inlineApproval.fieldLabel || inlineApproval.targetTag) && (
+                    <div className="text-[10.5px] text-[var(--text-muted)] truncate">
+                      대상 요소: {inlineApproval.fieldLabel || inlineApproval.targetTag}
+                      {inlineApproval.fieldLabel && inlineApproval.targetTag
+                        ? ` (${inlineApproval.targetTag})`
+                        : ''}
+                    </div>
+                  )}
+                  {inlineApproval.forcedBySecurity && (
+                    <div className="inline-block px-1.5 py-0.5 rounded bg-[var(--status-danger)]/15 text-[var(--status-danger)] text-[10px] font-medium">
+                      보안 정책 강제 승인
                     </div>
                   )}
                 </div>

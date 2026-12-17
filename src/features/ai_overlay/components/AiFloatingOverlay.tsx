@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import {
   X,
   Settings,
@@ -24,6 +25,8 @@ export function AiFloatingOverlay({
   allInterviewAnswered,
   setInterviewAnswers,
   executeResultFlow,
+  activeTabId,
+  bindings,
   INTERVIEW_QUESTIONS,
   activateAiMode,
   activeTab,
@@ -88,6 +91,151 @@ export function AiFloatingOverlay({
   statusStep,
   syncEditorState,
 }: any) {
+  const [planReviseOpen, setPlanReviseOpen] = useState(false);
+  const [planRevisePrompt, setPlanRevisePrompt] = useState('');
+
+  const isTauriAi = Boolean(bindings?.isTauri && bindings?.aiOverlay);
+  const activeInterviewQuestions =
+    isTauriAi && bindings.aiOverlay.interviewQuestions?.length > 0
+      ? bindings.aiOverlay.interviewQuestions
+      : INTERVIEW_QUESTIONS;
+  const isInterviewReady = isTauriAi
+    ? activeInterviewQuestions.every((q: any) => Boolean(interviewAnswers[q.id]))
+    : allInterviewAnswered;
+  const showProtectedBadge =
+    Boolean(activeTab?.isProtected) ||
+    (isTauriAi && bindings.aiOverlay.overlayState === 'Protected');
+
+  const interviewHeaderText = isTauriAi && bindings.aiOverlay.interviewReason
+    ? bindings.aiOverlay.interviewReason === 'unexpected_blocker'
+      ? '추가 확인이 필요합니다 — 모든 항목을 선택하면 실행할 수 있습니다'
+      : '세부 조건을 확인해 주세요 — 모든 항목을 선택하면 실행할 수 있습니다'
+    : `"${interviewPrompt}" — 모든 항목을 선택하면 실행할 수 있습니다`;
+
+  const handleCloseResultClick = () => {
+    setErrorOrAborted(null);
+    setAiStage('closed');
+    if (isTauriAi) {
+      bindings.aiOverlay.onSetOverlayState('Idle');
+    }
+  };
+
+  const handleRetryClick = () => {
+    setErrorOrAborted(null);
+    if (isTauriAi) {
+      void bindings.aiOverlay.onRetryLastMessage();
+    } else if (lastRunRef.current) {
+      lastRunRef.current();
+    } else {
+      setAiStage('command');
+    }
+  };
+
+  const handleOpenSettingsClick = () => {
+    setErrorOrAborted(null);
+    setAiStage('closed');
+    if (isTauriAi) {
+      bindings.aiOverlay.onSetOverlayState('Idle');
+      bindings.aiOverlay.onOpenSettings();
+    } else {
+      openInternalTab('settings');
+    }
+  };
+
+  const handleBannerOpenSettingsClick = () => {
+    setAiStage('closed');
+    if (isTauriAi) {
+      bindings.aiOverlay.onSetOverlayState('Idle');
+      bindings.aiOverlay.onOpenSettings();
+    } else {
+      openInternalTab('settings');
+    }
+  };
+
+  const handleToggleMentionMenuClick = (e: any) => {
+    e.stopPropagation();
+    setMentionMenuOpen((v: any) => !v);
+    setMentionFilter('');
+    richEditorRef.current?.focus();
+  };
+
+  const handleGrantProtectedOverrideClick = () => {
+    if (isTauriAi) {
+      void bindings.aiOverlay.onGrantSensitiveOverride(activeTabId);
+    }
+    setProtectedOneTimeAllowed(true);
+  };
+
+  const handleToggleAutonomousClick = () => {
+    if (isTauriAi) {
+      void bindings.aiOverlay.onSetAutonomousMode(!bindings.aiOverlay.isAutonomous);
+    }
+  };
+
+  const handleQuickPlanDemoClick = () => {
+    clearRichEditor();
+    insertInlineChip('plan', 'plan');
+    if (richEditorRef.current) {
+      richEditorRef.current.appendChild(
+        document.createTextNode('이메일 입력 및 수신 주기 선택해줘'),
+      );
+    }
+    syncEditorState();
+  };
+
+  const handleRevisePlanClick = () => {
+    if (isTauriAi) {
+      setPlanReviseOpen((v) => !v);
+      return;
+    }
+    setAiStage('command');
+    setTimeout(() => richEditorRef.current?.focus(), 30);
+  };
+
+  const handleSubmitPlanRevision = () => {
+    const trimmed = planRevisePrompt.trim();
+    if (!trimmed || !isTauriAi) return;
+    void bindings.aiOverlay.onResolvePlan('revise', undefined, trimmed);
+    setPlanReviseOpen(false);
+    setPlanRevisePrompt('');
+  };
+
+  const handleCancelPlanClick = () => {
+    setPlanReviseOpen(false);
+    setPlanRevisePrompt('');
+    if (isTauriAi) {
+      void bindings.aiOverlay.onResolvePlan('cancel');
+    }
+  };
+
+  const handleExecutePlanClick = () => {
+    clearRichEditor();
+    if (isTauriAi) {
+      const selectedStepIds = planSteps
+        .filter((s: any) => s.enabled)
+        .map((s: any) => s.id);
+      void bindings.aiOverlay.onResolvePlan('execute', selectedStepIds);
+      return;
+    }
+    startCursorActionFlow(true);
+  };
+
+  const handleSkipInterviewClick = () => {
+    if (isTauriAi) {
+      void bindings.aiOverlay.onSubmitInterview({});
+      return;
+    }
+    executeResultFlow(interviewPrompt, null);
+  };
+
+  const handleSubmitInterviewClick = () => {
+    if (isTauriAi) {
+      void bindings.aiOverlay.onSubmitInterview(interviewAnswers);
+      return;
+    }
+    executeResultFlow(interviewPrompt, interviewAnswers);
+  };
+
   return (
     <>
       {aiStage !== 'closed' && (
@@ -235,10 +383,7 @@ export function AiFloatingOverlay({
                     새 대화
                   </button>
                   <button
-                    onClick={() => {
-                      setErrorOrAborted(null);
-                      setAiStage('closed');
-                    }}
+                    onClick={handleCloseResultClick}
                     title="닫기"
                     className="w-6 h-6 rounded-md flex items-center justify-center text-[var(--text-muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
                   >
@@ -344,11 +489,7 @@ export function AiFloatingOverlay({
                     <div className="flex items-center justify-end gap-1.5">
                       {(errorOrAborted.kind === 'transient' || errorOrAborted.kind === 'aborted') && (
                         <button
-                          onClick={() => {
-                            setErrorOrAborted(null);
-                            if (lastRunRef.current) lastRunRef.current();
-                            else setAiStage('command');
-                          }}
+                          onClick={handleRetryClick}
                           className="h-7 px-3 rounded-full bg-[var(--bg-dock)] text-[var(--text-on-dock)] text-[11.5px] font-medium inline-flex items-center gap-1"
                         >
                           <RefreshCw className="w-3 h-3" strokeWidth={1.75} />
@@ -358,11 +499,7 @@ export function AiFloatingOverlay({
 
                       {errorOrAborted.kind === 'auth_401' && (
                         <button
-                          onClick={() => {
-                            setErrorOrAborted(null);
-                            setAiStage('closed');
-                            openInternalTab('settings');
-                          }}
+                          onClick={handleOpenSettingsClick}
                           className="h-7 px-3 rounded-full bg-[var(--bg-dock)] text-[var(--text-on-dock)] text-[11.5px] font-medium inline-flex items-center gap-1"
                         >
                           <Settings className="w-3 h-3" strokeWidth={1.75} />
@@ -411,10 +548,7 @@ export function AiFloatingOverlay({
                       API 키가 설정되지 않았습니다.
                     </span>
                     <button
-                      onClick={() => {
-                        openInternalTab('settings');
-                        setAiStage('closed');
-                      }}
+                      onClick={handleBannerOpenSettingsClick}
                       className="h-6 px-2.5 rounded-md bg-[var(--bg-dock)] text-[var(--text-on-dock)] text-[11px] font-medium"
                     >
                       설정 열기
@@ -533,7 +667,7 @@ export function AiFloatingOverlay({
                             if (e.key === 'Enter' || e.key === 'Tab') {
                               e.preventDefault();
                               const picked = mentionItems[mentionSelectedIdx];
-                              if (picked) insertInlineChip(picked.kind, picked.label);
+                              if (picked) insertInlineChip(picked.kind, picked.label, picked.tabId || '');
                               return;
                             }
                           }
@@ -565,7 +699,7 @@ export function AiFloatingOverlay({
                             <button
                               key={m.id}
                               onMouseEnter={() => setMentionSelectedIdx(idx)}
-                              onClick={() => insertInlineChip(m.kind, m.label)}
+                              onClick={() => insertInlineChip(m.kind, m.label, m.tabId || '')}
                               className={`w-full px-2.5 py-1.5 rounded-lg flex items-center justify-between gap-2 text-left transition-colors ${
                                 idx === mentionSelectedIdx
                                   ? 'bg-[var(--bg-subtle)] text-[var(--text-primary)]'
@@ -607,16 +741,7 @@ export function AiFloatingOverlay({
                     {aiStage === 'command' && !editorHasContent && (
                       <div className="px-3.5 pb-2.5 flex flex-wrap gap-1.5">
                         <button
-                          onClick={() => {
-                            clearRichEditor();
-                            insertInlineChip('plan', 'plan');
-                            if (richEditorRef.current) {
-                              richEditorRef.current.appendChild(
-                                document.createTextNode('이메일 입력 및 수신 주기 선택해줘')
-                              );
-                            }
-                            syncEditorState();
-                          }}
+                          onClick={handleQuickPlanDemoClick}
                           className="h-6 px-2.5 rounded-full bg-[var(--bg-sidebar)] ring-1 ring-inset ring-[var(--ring-subtle)] hover:bg-[var(--bg-subtle)] text-[11px] font-medium text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-colors"
                         >
                           플랜 모드: 이메일 입력 및 옵션 선택
@@ -669,12 +794,7 @@ export function AiFloatingOverlay({
                           <span>영역 캡처</span>
                         </button>
                         <button
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setMentionMenuOpen((v: any) => !v);
-                            setMentionFilter('');
-                            richEditorRef.current?.focus();
-                          }}
+                          onClick={handleToggleMentionMenuClick}
                           className="h-7 px-2 rounded-lg text-[11.5px] font-medium text-[var(--text-muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)] inline-flex items-center gap-1"
                         >
                           <AtSign className="w-3.5 h-3.5" strokeWidth={1.5} />
@@ -689,15 +809,27 @@ export function AiFloatingOverlay({
                       </div>
 
                       <div className="flex items-center gap-2 shrink-0">
-                        {activeTab.isProtected && (
-                          <div className="inline-flex items-center gap-1.5 pl-2 pr-1 h-7 rounded-full bg-[var(--bg-subtle)] text-[11px]">
+                        {isTauriAi && (
+                          <button
+                            onClick={handleToggleAutonomousClick}
+                            title="실행 모드 전환"
+                            className="h-7 px-2.5 rounded-full bg-[var(--bg-subtle)] hover:bg-[var(--ring-subtle)] text-[11px] font-medium text-[var(--text-primary)]"
+                          >
+                            {bindings.aiOverlay.isAutonomous ? '자율 실행' : '확인 후 실행'}
+                          </button>
+                        )}
+                        {showProtectedBadge && (
+                          <div
+                            title={bindings?.aiOverlay?.protectionReason || '보안 보호 모드'}
+                            className="inline-flex items-center gap-1.5 pl-2 pr-1 h-7 rounded-full bg-[var(--bg-subtle)] text-[11px]"
+                          >
                             <Shield className="w-3 h-3 text-[var(--text-muted)]" strokeWidth={1.5} />
                             <span className="font-medium">
                               {protectedOneTimeAllowed ? '1회 허용됨' : '보안 보호 모드'}
                             </span>
                             {!protectedOneTimeAllowed && (
                               <button
-                                onClick={() => setProtectedOneTimeAllowed(true)}
+                                onClick={handleGrantProtectedOverrideClick}
                                 className="h-5 px-2 rounded-full bg-[var(--bg-dock)] text-[var(--text-on-dock)] text-[10.5px] font-medium"
                               >
                                 1회 허용
@@ -761,22 +893,41 @@ export function AiFloatingOverlay({
                       ))}
                     </div>
 
+                    {isTauriAi && planReviseOpen && (
+                      <div className="flex items-center gap-2 pt-1">
+                        <input
+                          type="text"
+                          value={planRevisePrompt}
+                          onChange={(e) => setPlanRevisePrompt(e.target.value)}
+                          placeholder="수정할 계획 내용을 입력하세요..."
+                          className="flex-1 h-7 px-2.5 rounded-lg bg-[var(--bg-surface)] ring-1 ring-inset ring-[var(--ring-subtle)] text-[12px] focus:outline-none"
+                        />
+                        <button
+                          onClick={handleSubmitPlanRevision}
+                          disabled={!planRevisePrompt.trim()}
+                          className="h-7 px-3 rounded-full bg-[var(--bg-dock)] text-[var(--text-on-dock)] text-[11px] font-medium disabled:opacity-35"
+                        >
+                          수정 요청
+                        </button>
+                        <button
+                          onClick={handleCancelPlanClick}
+                          className="h-7 px-2.5 rounded-full text-[11px] text-[var(--text-muted)] hover:bg-[var(--bg-subtle)]"
+                        >
+                          계획 취소
+                        </button>
+                      </div>
+                    )}
+
                     <div className="flex items-center justify-end gap-2 pt-1">
                       <button
-                        onClick={() => {
-                          setAiStage('command');
-                          setTimeout(() => richEditorRef.current?.focus(), 30);
-                        }}
+                        onClick={handleRevisePlanClick}
                         className="h-7 px-3 rounded-full text-[11.5px] font-medium text-[var(--text-muted)] hover:bg-[var(--bg-subtle)]"
                       >
                         계획 수정
                       </button>
                       <button
                         disabled={!planSteps.some((s: any) => s.enabled)}
-                        onClick={() => {
-                          clearRichEditor();
-                          startCursorActionFlow(true);
-                        }}
+                        onClick={handleExecutePlanClick}
                         className="h-7 px-3.5 rounded-full bg-[var(--bg-dock)] text-[var(--text-on-dock)] text-[11.5px] font-medium inline-flex items-center gap-1 disabled:opacity-35"
                       >
                         <span>이대로 실행</span>
@@ -790,21 +941,23 @@ export function AiFloatingOverlay({
                 {aiStage === 'interview' && (
                   <div className="px-4 py-3.5 border-t border-[var(--ring-subtle)] bg-[var(--bg-sidebar)]/60 rounded-b-[10.5px] space-y-3.5">
                     <div className="text-[12px] font-semibold text-[var(--text-primary)]">
-                      "{interviewPrompt}" — 모든 항목을 선택하면 실행할 수 있습니다
+                      {interviewHeaderText}
                     </div>
 
-                    {INTERVIEW_QUESTIONS.map((q: any, qIdx: any) => (
+                    {activeInterviewQuestions.map((q: any, qIdx: any) => (
                       <div key={q.id} className="space-y-1.5">
-                        <div className="text-[11.5px] text-[var(--text-muted)]">{q.question}</div>
+                        <div className="text-[11.5px] text-[var(--text-muted)]">{q.prompt ?? q.question}</div>
                         <div className="flex flex-wrap gap-1.5">
                           {q.options.map((opt: any, oIdx: any) => {
-                            const selected = interviewAnswers[q.id] === opt;
+                            const optValue = typeof opt === 'string' ? opt : opt.value;
+                            const optLabel = typeof opt === 'string' ? opt : opt.label;
+                            const selected = interviewAnswers[q.id] === optValue;
                             return (
                               <button
-                                key={opt}
+                                key={optValue}
                                 style={{ animationDelay: `${(qIdx * 3 + oIdx) * 60}ms` }}
                                 onClick={() =>
-                                  setInterviewAnswers((prev: any) => ({ ...prev, [q.id]: opt }))
+                                  setInterviewAnswers((prev: any) => ({ ...prev, [q.id]: optValue }))
                                 }
                                 className={`h-7 px-3 rounded-full text-[11.5px] font-medium transition-colors glance-chip-cascade ${
                                   selected
@@ -812,7 +965,7 @@ export function AiFloatingOverlay({
                                     : 'bg-[var(--bg-surface)] ring-1 ring-inset ring-[var(--ring-subtle)] text-[var(--text-primary)] hover:bg-[var(--bg-subtle)]'
                                 }`}
                               >
-                                {opt}
+                                {optLabel}
                               </button>
                             );
                           })}
@@ -822,14 +975,14 @@ export function AiFloatingOverlay({
 
                     <div className="pt-1 flex items-center justify-end gap-2">
                       <button
-                        onClick={() => executeResultFlow(interviewPrompt, null)}
+                        onClick={handleSkipInterviewClick}
                         className="h-7 px-3 rounded-full text-[11.5px] font-medium text-[var(--text-muted)] hover:bg-[var(--bg-subtle)]"
                       >
                         바로 진행
                       </button>
                       <button
-                        disabled={!allInterviewAnswered}
-                        onClick={() => executeResultFlow(interviewPrompt, interviewAnswers)}
+                        disabled={!isInterviewReady}
+                        onClick={handleSubmitInterviewClick}
                         className="h-7 px-3.5 rounded-full bg-[var(--bg-dock)] text-[var(--text-on-dock)] text-[11.5px] font-medium inline-flex items-center gap-1 disabled:opacity-30"
                       >
                         <span>실행</span>

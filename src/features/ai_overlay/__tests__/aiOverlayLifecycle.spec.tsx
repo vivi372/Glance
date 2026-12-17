@@ -1,0 +1,456 @@
+// @vitest-environment jsdom
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import * as tauriClient from '../../../shared/api/tauriClient';
+import * as runtimeUtils from '../../../shared/utils/runtime';
+import { aiOverlayApi } from '../api/aiOverlayApi';
+import { useAiOverlayEvents } from '../hooks/useAiOverlayEvents';
+import { useAiOverlayWindow } from '../hooks/useAiOverlayWindow';
+import { useAiCommandBar } from '../hooks/useAiCommandBar';
+import { useAiPlanAndInterview } from '../hooks/useAiPlanAndInterview';
+import { AiFloatingOverlay } from '../components/AiFloatingOverlay';
+import { useAiOverlayLifecycle } from '../containers/AiOverlayContainer';
+import { useAiOverlayStore } from '../store/aiOverlayStore';
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+function AiOverlayHarness() {
+  useAiOverlayLifecycle();
+  return null;
+}
+
+describe('ai_overlay lifecycle integration', () => {
+  let container: HTMLDivElement;
+  let root: Root;
+
+  beforeEach(() => {
+    useAiOverlayStore.getState().reset();
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+  });
+
+  afterEach(async () => {
+    await act(async () => {
+      root.unmount();
+    });
+    container.remove();
+    vi.restoreAllMocks();
+  });
+
+  it('실시간 이벤트 구독(selection/region/stream/plan/status), 오버레이 불투명도 동기화 및 언마운트 해제를 검증한다', async () => {
+    vi.spyOn(runtimeUtils, 'isTauriRuntime').mockReturnValue(true);
+    vi.spyOn(aiOverlayApi, 'getActiveSession').mockResolvedValue({
+      session: {
+        id: 'sess-1',
+        title: '새 대화',
+        createdAt: '2026-12-17T00:00:00Z',
+        updatedAt: '2026-12-17T00:00:00Z',
+      },
+      isConfigured: true,
+      isAutonomous: false,
+    });
+    const windowSpy = vi
+      .spyOn(aiOverlayApi, 'setOverlayWindow')
+      .mockResolvedValue({ success: true });
+
+    const handlers: Record<string, (payload: unknown) => void> = {};
+    const unlistenFns = Array.from({ length: 9 }, () => vi.fn<() => void>());
+    let idx = 0;
+
+    vi.spyOn(tauriClient, 'listenEvent').mockImplementation(async (name, handler) => {
+      handlers[name] = handler as (payload: unknown) => void;
+      return unlistenFns[idx++] ?? vi.fn<() => void>();
+    });
+
+    await act(async () => {
+      root.render(<AiOverlayHarness />);
+    });
+
+    // 드래그 인용 이벤트 -> quoteText 저장 및 Launcher 오픈
+    await act(async () => {
+      handlers['browser:selection_asked']?.({ tabId: 'tab-1', selectedText: '인용 문장' });
+    });
+    expect(useAiOverlayStore.getState().quoteText).toBe('인용 문장');
+    expect(useAiOverlayStore.getState().overlayState).toBe('Launcher');
+    expect(windowSpy).toHaveBeenLastCalledWith(
+      { mode: 'command_bar', opacity: 0.85 },
+      { suppressAutoFeedback: true },
+    );
+
+    // 첫 스트리밍 청크 수신 -> StreamingOverlay 전환 및 포커스 해제 시 0.1 투시 전환
+    await act(async () => {
+      handlers['ai:stream_chunk']?.({
+        taskId: 'task-1',
+        sessionId: 'sess-1',
+        messageId: 'msg-1',
+        delta: '안녕하세요',
+      });
+    });
+    expect(useAiOverlayStore.getState().overlayState).toBe('StreamingOverlay');
+    expect(windowSpy).toHaveBeenLastCalledWith(
+      { mode: 'markdown_overlay', opacity: 0.85 },
+      { suppressAutoFeedback: true },
+    );
+
+    await act(async () => {
+      useAiOverlayStore.getState().setOverlayFocused(false);
+    });
+    expect(windowSpy).toHaveBeenLastCalledWith(
+      { mode: 'markdown_overlay', opacity: 0.1 },
+      { suppressAutoFeedback: true },
+    );
+
+    // 언마운트 시 9개 리스너 모두 해제 확인
+    await act(async () => {
+      root.unmount();
+    });
+    for (const fn of unlistenFns) {
+      expect(fn).toHaveBeenCalledTimes(1);
+    }
+  });
+
+  it('browser:region_captured 수신 시 regionCropBase64를 저장하고 Launcher로 전환한다', async () => {
+    vi.spyOn(runtimeUtils, 'isTauriRuntime').mockReturnValue(true);
+    const handlers: Record<string, (payload: unknown) => void> = {};
+    vi.spyOn(tauriClient, 'listenEvent').mockImplementation(async (eventName, handler) => {
+      handlers[eventName] = handler as (payload: unknown) => void;
+      return vi.fn<() => void>();
+    });
+    vi.spyOn(aiOverlayApi, 'setOverlayWindow').mockResolvedValue({ success: true });
+
+    function Harness() {
+      useAiOverlayEvents();
+      useAiOverlayWindow();
+      return null;
+    }
+
+    const container = document.createElement('div');
+    const root = createRoot(container);
+    await act(async () => {
+      root.render(<Harness />);
+    });
+
+    await act(async () => {
+      handlers['browser:region_captured']?.({ tabId: 'tab-1', cropImageBase64: 'data:image/png;base64,abc' });
+    });
+
+    expect(useAiOverlayStore.getState().regionCropBase64).toBe('data:image/png;base64,abc');
+    expect(useAiOverlayStore.getState().overlayState).toBe('Launcher');
+
+    await act(async () => {
+      root.unmount();
+    });
+  });
+
+  it('useAiCommandBar와 useAiPlanAndInterview 훅이 IPC 호출 및 상태 갱신을 정상 수행한다', async () => {
+    useAiOverlayStore.getState().hydrateSession(
+      {
+        id: 'sess-1',
+        title: '새 대화',
+        createdAt: '2026-12-17T00:00:00Z',
+        updatedAt: '2026-12-17T00:00:00Z',
+      },
+      true,
+      false,
+    );
+    const sendSpy = vi.spyOn(aiOverlayApi, 'sendMessage').mockResolvedValue({
+      taskId: 'task-9',
+      userMessageId: 'msg-user-1',
+    });
+    const resetSpy = vi.spyOn(aiOverlayApi, 'resetSession').mockResolvedValue({
+      session: {
+        id: 'sess-2',
+        title: '새 대화',
+        createdAt: '2026-12-17T00:01:00Z',
+        updatedAt: '2026-12-17T00:01:00Z',
+      },
+    });
+    const overrideSpy = vi.spyOn(aiOverlayApi, 'grantSensitiveOverride').mockResolvedValue({ granted: true });
+    const autoSpy = vi.spyOn(aiOverlayApi, 'setAutonomousMode').mockResolvedValue({ enabled: true });
+    const interviewSpy = vi.spyOn(aiOverlayApi, 'submitInterview').mockResolvedValue({ accepted: true });
+    const planSpy = vi.spyOn(aiOverlayApi, 'resolvePlan').mockResolvedValue({ accepted: true });
+    const abortSpy = vi.spyOn(aiOverlayApi, 'abortTask').mockResolvedValue({ aborted: true });
+
+    let bar!: ReturnType<typeof useAiCommandBar>;
+    let planHook!: ReturnType<typeof useAiPlanAndInterview>;
+    function HookHarness() {
+      bar = useAiCommandBar();
+      planHook = useAiPlanAndInterview();
+      return null;
+    }
+
+    const container = document.createElement('div');
+    const root = createRoot(container);
+    await act(async () => {
+      root.render(<HookHarness />);
+    });
+
+    await act(async () => {
+      await bar.sendMessage({ tabId: 'tab-1', text: '요약해줘', mentionedTabIds: ['tab-2'] });
+    });
+    expect(sendSpy).toHaveBeenCalledWith(expect.objectContaining({ sessionId: 'sess-1', text: '요약해줘' }));
+    expect(useAiOverlayStore.getState().activeTaskId).toBe('task-9');
+
+    await act(async () => {
+      await bar.setAutonomousMode(true);
+      await bar.grantSensitiveOverride('tab-1');
+      await planHook.submitInterview({ q1: 'A' });
+      await planHook.executePlan(['step-1']);
+      await planHook.revisePlan('2단계 제외');
+      await bar.abortTask();
+      await bar.resetSession();
+    });
+    expect(autoSpy).toHaveBeenCalledWith({ enabled: true });
+    expect(overrideSpy).toHaveBeenCalledWith({ tabId: 'tab-1' });
+    expect(interviewSpy).toHaveBeenCalledWith({ taskId: 'task-9', answers: { q1: 'A' } });
+    expect(planSpy).toHaveBeenCalledWith({
+      taskId: 'task-9',
+      action: 'execute',
+      selectedStepIds: ['step-1'],
+    });
+    expect(planSpy).toHaveBeenCalledWith({
+      taskId: 'task-9',
+      action: 'revise',
+      revisionPrompt: '2단계 제외',
+    });
+    expect(abortSpy).toHaveBeenCalledWith({ taskId: 'task-9' });
+    expect(resetSpy).toHaveBeenCalledTimes(1);
+    expect(useAiOverlayStore.getState().lastSentRequest).toBeNull();
+
+    await act(async () => {
+      root.unmount();
+    });
+  });
+
+  it('AiFloatingOverlay DOM에서 Tauri bindings(결과 블록, 오류 복구, Protected 1회 허용, 자율 실행 토글, 플랜 수정)이 동작한다', async () => {
+    const onOpenSettings = vi.fn();
+    const onRetryLastMessage = vi.fn();
+    const onGrantSensitiveOverride = vi.fn();
+    const onSetAutonomousMode = vi.fn();
+    const onResolvePlan = vi.fn();
+    const onSetOverlayState = vi.fn();
+
+    const baseBindings = {
+      isTauri: true,
+      aiOverlay: {
+        activeTaskId: 'task-1',
+        isConfigured: true,
+        isAutonomous: false,
+        overlayState: 'Protected' as const,
+        protectionReason: '금융 사이트',
+        switchedModel: { model: 'vision-pro', reason: 'DOM 부족' },
+        quoteText: null,
+        regionCropBase64: null,
+        interviewReason: null,
+        interviewQuestions: [],
+        planSteps: [{ id: 's1', order: 1, title: '페이지 분석', included: true }],
+        planStepStatuses: {},
+        toolSteps: [],
+        streamText: '첫 번째 문단\n\n두 번째 문단',
+        stoppedStepId: null,
+        inlineError: null,
+        isOverlayFocused: true,
+        onSendMessage: vi.fn(),
+        onSubmitInterview: vi.fn(),
+        onResolvePlan,
+        onGrantSensitiveOverride,
+        onResetSession: vi.fn(),
+        onSetAutonomousMode,
+        onAbortTask: vi.fn(),
+        onRetryLastMessage,
+        onSetOverlayFocused: vi.fn(),
+        onSetOverlayState,
+        onOpenSettings,
+      },
+    };
+
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = createRoot(container);
+
+    const commonProps = {
+      allInterviewAnswered: false,
+      setInterviewAnswers: vi.fn(),
+      executeResultFlow: vi.fn(),
+      activeTabId: 'tab-1',
+      bindings: baseBindings,
+      INTERVIEW_QUESTIONS: [],
+      activateAiMode: vi.fn(),
+      activeTab: { id: 'tab-1', isProtected: false },
+      aiContainerRef: { current: null },
+      aiContainerWidth: 540,
+      aiPos: null,
+      aiPositionStyle: {},
+      aiSweepKey: 1,
+      apiConfigured: true,
+      clearRichEditor: vi.fn(),
+      cmdAiMode: true,
+      cmdInputRef: { current: null },
+      cmdQuery: '',
+      cmdSelectedIdx: 0,
+      commandSearchItems: [],
+      editorHasContent: false,
+      focusedPane: 'left',
+      handleAbortAi: vi.fn(),
+      handleDragAiStart: vi.fn(),
+      handleExecuteCommandItem: vi.fn(),
+      handleResetAiConversation: vi.fn(),
+      handleRichEditorInput: vi.fn(),
+      handleSubmitAiPrompt: vi.fn(),
+      insertInlineChip: vi.fn(),
+      interviewAnswers: {},
+      interviewPrompt: '',
+      isDraggingAi: false,
+      isProtectedActive: true,
+      isResultReceded: false,
+      isRunningPlan: false,
+      lastRunRef: { current: null },
+      mentionItems: [],
+      mentionMenuOpen: false,
+      mentionSelectedIdx: 0,
+      openInternalTab: vi.fn(),
+      planPrompt: '테스트',
+      planSteps: [{ id: 's1', label: '페이지 분석', enabled: true, status: 'pending' }],
+      primaryProvider: null,
+      protectedOneTimeAllowed: false,
+      resultContent: {
+        title: 'AI 응답',
+        visionSwitched: 'vision-pro (DOM 부족)',
+        blocks: ['첫 번째 문단', '두 번째 문단'],
+      },
+      richEditorRef: { current: null },
+      setAiStage: vi.fn(),
+      setCapturePane: vi.fn(),
+      setCmdAiMode: vi.fn(),
+      setCmdQuery: vi.fn(),
+      setCmdSelectedIdx: vi.fn(),
+      setErrorOrAborted: vi.fn(),
+      setMentionFilter: vi.fn(),
+      setMentionMenuOpen: vi.fn(),
+      setMentionSelectedIdx: vi.fn(),
+      setPlanSteps: vi.fn(),
+      setProtectedOneTimeAllowed: vi.fn(),
+      setResultFocused: vi.fn(),
+      setStatusChecklistOpen: vi.fn(),
+      showToast: vi.fn(),
+      simulateErrorFlow: vi.fn(),
+      splitTabId: null,
+      startCursorActionFlow: vi.fn(),
+      statusChecklistOpen: false,
+      statusStep: { key: 1, text: '대기 중' },
+      syncEditorState: vi.fn(),
+    };
+
+    await act(async () => {
+      root.render(<AiFloatingOverlay {...commonProps} aiStage="command" errorOrAborted={null} />);
+    });
+    expect(container.textContent).toContain('보안 보호 모드');
+    expect(container.textContent).toContain('확인 후 실행');
+    const autoBtn = Array.from(container.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('확인 후 실행'),
+    );
+    const overrideBtn = Array.from(container.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('1회 허용'),
+    );
+    await act(async () => {
+      autoBtn?.click();
+      overrideBtn?.click();
+    });
+    expect(onSetAutonomousMode).toHaveBeenCalledWith(true);
+    expect(onGrantSensitiveOverride).toHaveBeenCalledWith('tab-1');
+
+    await act(async () => {
+      root.render(
+        <AiFloatingOverlay
+          {...commonProps}
+          aiStage="result"
+          errorOrAborted={{ kind: 'auth_401', reason: '인증 오류', stoppedStepId: null, stoppedStepLabel: '작업 단계' }}
+        />,
+      );
+    });
+    expect(container.textContent).toContain('첫 번째 문단');
+    expect(container.textContent).toContain('화면 분석 모드로 전환됨');
+    const settingsBtn = Array.from(container.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('설정 열기'),
+    );
+    await act(async () => {
+      settingsBtn?.click();
+    });
+    expect(onOpenSettings).toHaveBeenCalledTimes(1);
+    expect(onSetOverlayState).toHaveBeenCalledWith('Idle');
+
+    // 4) Interview 상태: AiInterviewQuestionDto(prompt, { value, label }[]) 및 내부 용어 미노출 검증
+    const onSubmitInterview = vi.fn();
+    const interviewBindings = {
+      ...baseBindings,
+      aiOverlay: {
+        ...baseBindings.aiOverlay,
+        overlayState: 'Interviewing' as const,
+        interviewReason: 'clarification' as const,
+        interviewQuestions: [
+          {
+            id: 'q1',
+            prompt: '요약 길이를 선택해 주세요',
+            options: [
+              { value: 'short', label: '핵심 3줄' },
+              { value: 'full', label: '전체 정리' },
+            ],
+          },
+        ],
+        onSubmitInterview,
+      },
+    };
+    await act(async () => {
+      root.render(
+        <AiFloatingOverlay
+          {...commonProps}
+          bindings={interviewBindings}
+          aiStage="interview"
+          interviewAnswers={{ q1: 'short' }}
+          errorOrAborted={null}
+        />,
+      );
+    });
+    expect(container.textContent).not.toContain('clarification');
+    expect(container.textContent).toContain('세부 조건을 확인해 주세요');
+    expect(container.textContent).toContain('요약 길이를 선택해 주세요');
+    expect(container.textContent).toContain('핵심 3줄');
+
+    const skipBtn = Array.from(container.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('바로 진행'),
+    );
+    const submitInterviewBtn = Array.from(container.querySelectorAll('button'))
+      .reverse()
+      .find((b) => b.textContent?.trim() === '실행');
+    await act(async () => {
+      skipBtn?.click();
+      submitInterviewBtn?.click();
+    });
+    expect(onSubmitInterview).toHaveBeenCalledWith({});
+    expect(onSubmitInterview).toHaveBeenCalledWith({ q1: 'short' });
+
+    await act(async () => {
+      root.render(<AiFloatingOverlay {...commonProps} aiStage="plan" errorOrAborted={null} />);
+    });
+    const reviseBtn = Array.from(container.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('계획 수정'),
+    );
+    await act(async () => {
+      reviseBtn?.click();
+    });
+    const cancelPlanBtn = Array.from(container.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('계획 취소'),
+    );
+    await act(async () => {
+      cancelPlanBtn?.click();
+    });
+    expect(onResolvePlan).toHaveBeenCalledWith('cancel');
+
+    await act(async () => {
+      root.unmount();
+    });
+    container.remove();
+  });
+});
