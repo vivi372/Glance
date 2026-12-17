@@ -185,6 +185,37 @@ describe('Glance Desktop E2E Smoke', () => {
         });
 
         await browser.execute(() => {
+            window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+        });
+
+        await browser.execute(() => {
+            const moreBtn = document.querySelector('button[title="더보기"]') as HTMLButtonElement | null;
+            moreBtn?.click();
+        });
+        await browser.waitUntil(
+            async () =>
+                browser.execute(() => {
+                    const btns = Array.from(document.querySelectorAll('button'));
+                    const settingsBtn = btns.find((b) => b.textContent?.trim() === '설정');
+                    if (settingsBtn) {
+                        settingsBtn.click();
+                        return true;
+                    }
+                    return false;
+                }),
+            { timeout: 3000, timeoutMsg: '더보기 메뉴에서 설정 버튼을 찾지 못했습니다.' },
+        );
+        await browser.waitUntil(
+            async () =>
+                browser.execute(
+                    () =>
+                        document.body.innerText.includes('AI 모델') &&
+                        document.body.innerText.includes('프라이버시'),
+                ),
+            { timeout: 5000, timeoutMsg: 'glance://settings 내부 페이지가 열리지 않았습니다.' },
+        );
+
+        await browser.execute(() => {
             window.dispatchEvent(new KeyboardEvent('keydown', { key: 'j', ctrlKey: true, bubbles: true }));
         });
         await browser.waitUntil(

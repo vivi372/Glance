@@ -268,11 +268,15 @@ export function useBrowserShellActions({
         assignActivePaneTab(existing.id);
         return;
       }
-      const id = `tab-${kind}-${Date.now()}`;
       const meta =
         kind === 'settings'
           ? { title: '설정', domain: 'glance://settings', url: 'glance://settings' }
           : { title: '다운로드', domain: 'glance://downloads', url: 'glance://downloads' };
+      if (bindings?.isTauri && bindings?.onCreateTab) {
+        void bindings.onCreateTab(meta.url);
+        return;
+      }
+      const id = `tab-${kind}-${Date.now()}`;
       setTabs((prev: any[]) => [
         ...prev,
         {
@@ -289,8 +293,7 @@ export function useBrowserShellActions({
           previewAccent: '#141413',
         },
       ]);
-      void bindings?.onCreateTab?.(meta.url);
-      assignActivePaneTab(id, Boolean(bindings?.isTauri));
+      assignActivePaneTab(id, false);
     },
     [assignActivePaneTab, bindings, setContextMenu, setDockMoreOpen, setTabs, tabs],
   );

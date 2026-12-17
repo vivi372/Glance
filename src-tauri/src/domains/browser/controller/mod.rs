@@ -9,7 +9,7 @@ use crate::domains::browser::repository::{
 };
 use crate::domains::browser::service::{FocusedPane, SplitStateDto};
 use crate::shared::error::{AppError, AppResult};
-use crate::shared::logger::{log_error, log_info, log_ipc_err, log_ipc_ok};
+use crate::shared::logger::{log_ipc_err, log_ipc_ok};
 use crate::AppState;
 
 #[derive(Debug, Serialize)]
@@ -142,14 +142,6 @@ pub struct CursorListResponse<T> {
     pub next_cursor: Option<String>,
 }
 
-pub(super) fn log_cmd_err(trace_id: &str, cmd: &str, err: &AppError) {
-    log_error(
-        trace_id,
-        "browser::controller",
-        &format!("{cmd} 실패 [{}]: {}", err.code, err.message),
-    );
-}
-
 #[tauri::command]
 pub async fn browser_create_tab(
     state: State<'_, AppState>,
@@ -159,30 +151,28 @@ pub async fn browser_create_tab(
 ) -> AppResult<ActivateTabResponse> {
     let trace_id = Uuid::new_v4().to_string();
     let started = Instant::now();
-    log_info(
-        &trace_id,
-        "browser::controller",
-        &format!(
-            "browser_create_tab 호출 params={{url:{:?},groupId:{:?},activate:{:?}}}",
-            url, group_id, activate
-        ),
-    );
+    let params = format!("url={url:?},groupId={group_id:?},activate={activate:?}");
     match state.browser.create_tab(url, group_id, activate).await {
         Ok(tab) => {
-            log_info(
+            log_ipc_ok(
                 &trace_id,
                 "browser::controller",
-                &format!(
-                    "browser_create_tab 완료 elapsedMs={} result={{tabId:{},url:{}}}",
-                    started.elapsed().as_millis(),
-                    tab.id,
-                    tab.url
-                ),
+                "browser_create_tab",
+                &params,
+                &format!("tabId={},url={}", tab.id, tab.url),
+                started.elapsed().as_millis(),
             );
             Ok(ActivateTabResponse { tab })
         }
         Err(err) => {
-            log_cmd_err(&trace_id, "browser_create_tab", &err);
+            log_ipc_err(
+                &trace_id,
+                "browser::controller",
+                "browser_create_tab",
+                &params,
+                &err,
+                started.elapsed().as_millis(),
+            );
             Err(err)
         }
     }
@@ -195,27 +185,28 @@ pub async fn browser_activate_tab(
 ) -> AppResult<ActivateTabResponse> {
     let trace_id = Uuid::new_v4().to_string();
     let started = Instant::now();
-    log_info(
-        &trace_id,
-        "browser::controller",
-        &format!("browser_activate_tab 호출 params={{tabId:{}}}", tab_id),
-    );
+    let params = format!("tabId={tab_id}");
     match state.browser.activate_tab(&tab_id).await {
         Ok(tab) => {
-            log_info(
+            log_ipc_ok(
                 &trace_id,
                 "browser::controller",
-                &format!(
-                    "browser_activate_tab 완료 elapsedMs={} result={{tabId:{},url:{}}}",
-                    started.elapsed().as_millis(),
-                    tab.id,
-                    tab.url
-                ),
+                "browser_activate_tab",
+                &params,
+                &format!("tabId={},url={}", tab.id, tab.url),
+                started.elapsed().as_millis(),
             );
             Ok(ActivateTabResponse { tab })
         }
         Err(err) => {
-            log_cmd_err(&trace_id, "browser_activate_tab", &err);
+            log_ipc_err(
+                &trace_id,
+                "browser::controller",
+                "browser_activate_tab",
+                &params,
+                &err,
+                started.elapsed().as_millis(),
+            );
             Err(err)
         }
     }
@@ -229,29 +220,28 @@ pub async fn browser_navigate(
 ) -> AppResult<NavigateResponse> {
     let trace_id = Uuid::new_v4().to_string();
     let started = Instant::now();
-    log_info(
-        &trace_id,
-        "browser::controller",
-        &format!(
-            "browser_navigate 호출 params={{tabId:{},input:{}}}",
-            tab_id, input
-        ),
-    );
+    let params = format!("tabId={tab_id},input={input}");
     match state.browser.navigate(&tab_id, &input).await {
         Ok(resolved_url) => {
-            log_info(
+            log_ipc_ok(
                 &trace_id,
                 "browser::controller",
-                &format!(
-                    "browser_navigate 완료 elapsedMs={} result={{resolvedUrl:{}}}",
-                    started.elapsed().as_millis(),
-                    resolved_url
-                ),
+                "browser_navigate",
+                &params,
+                &format!("resolvedUrl={resolved_url}"),
+                started.elapsed().as_millis(),
             );
             Ok(NavigateResponse { resolved_url })
         }
         Err(err) => {
-            log_cmd_err(&trace_id, "browser_navigate", &err);
+            log_ipc_err(
+                &trace_id,
+                "browser::controller",
+                "browser_navigate",
+                &params,
+                &err,
+                started.elapsed().as_millis(),
+            );
             Err(err)
         }
     }
@@ -520,18 +510,15 @@ pub(super) fn parse_positive_limit(limit: i64) -> AppResult<usize> {
 pub async fn browser_get_tabs(state: State<'_, AppState>) -> AppResult<GetTabsResponse> {
     let trace_id = Uuid::new_v4().to_string();
     let started = Instant::now();
-    log_info(&trace_id, "browser::controller", "browser_get_tabs 호출");
     match state.browser.get_tabs().await {
         Ok((tabs, groups, split_state)) => {
-            log_info(
+            log_ipc_ok(
                 &trace_id,
                 "browser::controller",
-                &format!(
-                    "browser_get_tabs 완료 elapsedMs={} result={{tabCount:{},groupCount:{}}}",
-                    started.elapsed().as_millis(),
-                    tabs.len(),
-                    groups.len()
-                ),
+                "browser_get_tabs",
+                "{}",
+                &format!("tabCount={},groupCount={}", tabs.len(), groups.len()),
+                started.elapsed().as_millis(),
             );
             Ok(GetTabsResponse {
                 tabs,
@@ -540,7 +527,14 @@ pub async fn browser_get_tabs(state: State<'_, AppState>) -> AppResult<GetTabsRe
             })
         }
         Err(err) => {
-            log_cmd_err(&trace_id, "browser_get_tabs", &err);
+            log_ipc_err(
+                &trace_id,
+                "browser::controller",
+                "browser_get_tabs",
+                "{}",
+                &err,
+                started.elapsed().as_millis(),
+            );
             Err(err)
         }
     }

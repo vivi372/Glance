@@ -164,6 +164,7 @@ pub trait WebviewRuntimeHooks: Send + Sync {
 
 #[async_trait]
 pub trait WebviewController: Send + Sync {
+    /// 탭용 자식 웹뷰를 보장합니다. 신규 생성 시 `Ok(true)`, 기존 웹뷰 재사용 시 `Ok(false)`를 반환합니다.
     async fn ensure_tab_webview(
         &self,
         webview_id: &str,

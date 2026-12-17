@@ -1045,6 +1045,7 @@ impl WebviewRuntimeHooks for BrowserService {
 }
 
 /// 입력 문자열을 `glance://*`, 유효한 `http(s)` URL, 또는 기본 검색엔진 검색 URL로 판별합니다.
+/// 사용자 입력 주소를 `about:blank`, `glance://` 내부 URL, `http(s)` URL 또는 기본 검색엔진 URL로 정규화한다.
 pub fn resolve_navigation_input(input: &str, default_search_engine: &str) -> AppResult<String> {
     let trimmed = input.trim();
     if trimmed.is_empty() {
@@ -1095,8 +1096,10 @@ pub fn resolve_navigation_input(input: &str, default_search_engine: &str) -> App
     Ok(search_url.to_string())
 }
 
+/// `glance://` 내부 페이지 또는 `about:blank` 빈 새 탭처럼 셸 UI가 직접 렌더링하는 URL인지 판별한다.
 fn is_internal_glance_url(url: &str) -> bool {
-    url.trim().to_ascii_lowercase().starts_with("glance://")
+    let normalized = url.trim().to_ascii_lowercase();
+    normalized.starts_with("glance://") || normalized == "about:blank"
 }
 
 fn clamp_split_ratio(ratio: f64, total_width: f64) -> f64 {

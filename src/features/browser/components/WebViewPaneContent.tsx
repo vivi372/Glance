@@ -48,7 +48,7 @@ interface WebViewPaneContentProps {
 }
 
 /**
- * 단일/2분할 웹뷰 패널(포커스 버블, 선택 인용, 오류 폴백, 리더/설정/다운로드/데모 페이지, 캡처 오버레이, 우클릭 메뉴)을 렌더링한다.
+ * 단일/2분할 웹뷰 패널(포커스 버블, 선택 인용, 오류 폴백, 리더/설정/다운로드/새 탭 페이지, 캡처 오버레이, 우클릭 메뉴)을 렌더링한다.
  */
 export function WebViewPaneContent({
   pane,

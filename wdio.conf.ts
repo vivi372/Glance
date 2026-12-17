@@ -9,9 +9,9 @@ const candidateBinaries = [
     process.env.CARGO_TARGET_DIR
         ? path.join(process.env.CARGO_TARGET_DIR, 'debug/glance.exe')
         : undefined,
+    path.resolve(process.cwd(), 'src-tauri/target/debug/glance.exe'),
     path.join(os.tmpdir(), 'cargo-target/debug/glance.exe'),
     'C:/cargo-target/glance/debug/glance.exe',
-    path.resolve(process.cwd(), 'src-tauri/target/debug/glance.exe'),
 ].filter((p): p is string => Boolean(p));
 const defaultAppBinary =
     candidateBinaries.find((p) => fs.existsSync(p)) ??

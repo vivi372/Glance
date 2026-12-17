@@ -65,7 +65,11 @@ export function resolveInternalPage(url: string | undefined): InternalGlancePage
   if (normalized.startsWith('glance://downloads')) {
     return 'downloads';
   }
-  if (normalized.startsWith('glance://newtab') || normalized.startsWith('glance://home')) {
+  if (
+    normalized === 'about:blank' ||
+    normalized.startsWith('glance://newtab') ||
+    normalized.startsWith('glance://home')
+  ) {
     return 'newtab';
   }
   return null;
