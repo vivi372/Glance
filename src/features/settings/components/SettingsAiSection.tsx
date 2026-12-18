@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ProviderType, SettingsTestConnectionResponse } from '../../../shared/types/ipc';
 
 const MODEL_PRESETS: Record<ProviderType, string[]> = {
@@ -36,14 +36,17 @@ export function SettingsAiSection({
   const [isSaving, setIsSaving] = useState<boolean>(false);
   const [testResult, setTestResult] = useState<SettingsTestConnectionResponse | null>(null);
 
+  const initializedFromSavedRef = useRef(false);
+
   useEffect(() => {
-    if (!activeSaved) return;
+    if (!activeSaved || initializedFromSavedRef.current) return;
+    initializedFromSavedRef.current = true;
     setProviderType((activeSaved.providerType as ProviderType) || 'openai_compat');
     setBaseUrl(activeSaved.baseUrl || '');
     setModel(activeSaved.model || primaryProvider || 'K-EXAONE 2.5');
   }, [activeSaved, primaryProvider]);
 
-  const selectedSaved = syncedProviders.find((p: any) => p.providerType === providerType) ?? activeSaved;
+  const selectedSaved = syncedProviders.find((p: any) => p.providerType === providerType);
   const hasSavedKey = Boolean(selectedSaved?.hasApiKey || (selectedSaved?.isActive && apiConfigured));
   const canSave = Boolean(model.trim()) && (providerType === 'ollama' || Boolean(apiKey.trim()) || hasSavedKey);
 

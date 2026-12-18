@@ -996,6 +996,14 @@ impl BrowserService {
 
     /// 활성 웹뷰 화면을 캡처해 인메모리 썸네일(`data:image/jpeg;base64,...`)로 캐싱합니다.
     pub async fn capture_and_cache_thumbnail(&self, tab_id: &str) {
+        let is_visible_active = self.state.lock().ok().is_some_and(|g| {
+            g.webview_visible
+                && (g.active_tab_id.as_deref() == Some(tab_id)
+                    || g.split_tab_id.as_deref() == Some(tab_id))
+        });
+        if !is_visible_active {
+            return;
+        }
         let Ok(Some(tab)) = self.repo.get_tab(tab_id).await else {
             return;
         };

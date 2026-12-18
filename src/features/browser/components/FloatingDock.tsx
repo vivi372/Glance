@@ -96,6 +96,12 @@ export function FloatingDock({
     }
   };
 
+  const handleAddressBlur = () => {
+    if (!floatingWindowMode) {
+      setDockExpanded(false);
+    }
+  };
+
   return (
         <div
           onMouseEnter={revealDockNow}
@@ -367,11 +373,7 @@ export function FloatingDock({
                     onFocus={(e) => {
                       e.currentTarget.select();
                     }}
-                    onBlur={() => {
-                      if (!floatingWindowMode) {
-                        setDockExpanded(false);
-                      }
-                    }}
+                    onBlur={handleAddressBlur}
                     placeholder="URL 입력 또는 검색"
                     className="relative z-10 w-full bg-transparent text-[12px] tracking-[-0.01em] text-[var(--text-on-dock)] placeholder:opacity-50 focus:outline-none select-text"
                   />
