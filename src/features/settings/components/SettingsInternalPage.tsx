@@ -38,6 +38,7 @@ const SettingsInternalPage = ({
   setBoosts,
   onClearBrowsingData,
   onTestConnection,
+  onSaveProvider,
   onUpsertBoost,
   onDeleteBoost,
   syncedProviders = [],
@@ -144,6 +145,7 @@ const SettingsInternalPage = ({
               apiConfigured={apiConfigured}
               setApiConfigured={setApiConfigured}
               onTestConnection={onTestConnection}
+              onSaveProvider={onSaveProvider}
               visionAutoSwitch={visionAutoSwitch}
               setVisionAutoSwitch={setVisionAutoSwitch}
             />

@@ -1,1 +1,1 @@
-{"default":{"identifier":"default","description":"Glance 기본 창 권한","local":true,"windows":["main","ai_overlay"],"permissions":["core:default","core:window:allow-start-dragging","core:window:allow-set-size"]}}
+{"default":{"identifier":"default","description":"Glance 기본 창 권한","local":true,"windows":["main","ai_overlay","dock"],"permissions":["core:default","core:window:allow-start-dragging","core:window:allow-set-size"]}}

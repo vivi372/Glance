@@ -133,6 +133,7 @@ impl WebviewController for TauriWebviewController {
 
         let hooks_for_load = Arc::clone(&self.hooks);
         let tab_for_load = webview_id.to_string();
+        let ctx_token_for_load = ctx_token.clone();
 
         let app_for_popup = self.app_handle.clone();
         let tab_for_popup = webview_id.to_string();
@@ -390,6 +391,29 @@ impl WebviewController for TauriWebviewController {
                                 }
                             }
                         }
+                    } else if nav_url.host_str() == Some("page-title") {
+                        let mut token: Option<String> = None;
+                        let mut title: Option<String> = None;
+                        let mut page_url: Option<String> = None;
+                        for (k, v) in nav_url.query_pairs() {
+                            match k.as_ref() {
+                                "token" => token = Some(v.into_owned()),
+                                "title" => title = Some(v.into_owned()),
+                                "url" => page_url = Some(v.into_owned()),
+                                _ => {}
+                            }
+                        }
+                        if token.as_deref() == Some(ctx_token.as_str()) {
+                            if let (Some(t), Ok(guard)) = (title, hooks_for_nav.read()) {
+                                if let Some(hooks) = guard.as_ref() {
+                                    hooks.on_page_title_updated(
+                                        &tab_for_nav,
+                                        page_url.as_deref().unwrap_or(""),
+                                        &t,
+                                    );
+                                }
+                            }
+                        }
                     }
                     return false;
                 }
@@ -414,13 +438,36 @@ impl WebviewController for TauriWebviewController {
                 );
                 true
             })
-            .on_page_load(move |_webview, payload| {
+            .on_page_load(move |webview, payload| {
                 if matches!(payload.event(), PageLoadEvent::Finished) {
                     if let Ok(guard) = hooks_for_load.read() {
                         if let Some(hooks) = guard.as_ref() {
                             hooks.on_navigation_finished(&tab_for_load, payload.url().as_str());
                         }
                     }
+                    let title_script = format!(
+                        r#"(function(){{
+  var tok = '{tok}';
+  var send = function(){{
+    var t = (document.title || '').trim();
+    if (!t) return;
+    if (window.__GLANCE_LAST_TITLE__ === t && window.__GLANCE_LAST_URL__ === window.location.href) return;
+    window.__GLANCE_LAST_TITLE__ = t;
+    window.__GLANCE_LAST_URL__ = window.location.href;
+    window.location.href = 'glance-cmd://page-title?token=' + encodeURIComponent(tok) + '&title=' + encodeURIComponent(t) + '&url=' + encodeURIComponent(window.location.href);
+  }};
+  send();
+  if (!window.__GLANCE_TITLE_OBS__) {{
+    window.__GLANCE_TITLE_OBS__ = true;
+    var target = document.querySelector('title') || document.head || document.documentElement;
+    if (target && typeof MutationObserver !== 'undefined') {{
+      new MutationObserver(function(){{ send(); }}).observe(target, {{ childList: true, subtree: true, characterData: true }});
+    }}
+  }}
+}})();"#,
+                        tok = ctx_token_for_load
+                    );
+                    let _ = webview.eval(&title_script);
                 }
             })
             .on_new_window(move |popup_url, _features| {
@@ -516,6 +563,18 @@ impl WebviewController for TauriWebviewController {
                 webview.hide()
             };
             res.map_err(|_| AppError::internal_toast("화면 표시 상태를 변경할 수 없습니다."))?;
+        }
+        Ok(())
+    }
+
+    async fn hide_all_webviews_except(&self, keep_ids: &[String]) -> AppResult<()> {
+        for (label, wv) in self.app_handle.webviews() {
+            if label == "main" || label == "ai_overlay" || label == "dock" {
+                continue;
+            }
+            if !keep_ids.iter().any(|keep| keep == &label) {
+                let _ = wv.hide();
+            }
         }
         Ok(())
     }
@@ -655,6 +714,66 @@ impl WebviewController for TauriWebviewController {
             "clients::webview",
             "투명 플로팅 오버레이 창 모드를 전환했습니다.",
         );
+        Ok(())
+    }
+
+    async fn sync_dock_window(&self, width: f64, height: f64, visible: bool) -> AppResult<()> {
+        let Some(dock) = self.app_handle.get_webview_window("dock") else {
+            return Ok(());
+        };
+        if !visible {
+            let _ = dock.hide();
+            return Ok(());
+        }
+        let safe_w = width.max(120.0).min(1000.0);
+        let safe_h = height.max(12.0).min(520.0);
+        let _ = dock.set_size(LogicalSize::new(safe_w, safe_h));
+        if let Ok(main_win) = self.main_window() {
+            if let (Ok(main_pos), Ok(main_size), Ok(scale)) = (
+                main_win.inner_position(),
+                main_win.inner_size(),
+                main_win.scale_factor(),
+            ) {
+                let phys_w = (safe_w * scale).round() as i32;
+                let phys_h = (safe_h * scale).round() as i32;
+                let x = main_pos.x + ((main_size.width as i32 - phys_w) / 2);
+                let y = main_pos.y + main_size.height as i32 - phys_h - (12.0 * scale) as i32;
+                let _ = dock.set_position(tauri::PhysicalPosition::new(x, y));
+            }
+        }
+        let was_visible = dock.is_visible().unwrap_or(false);
+        if !was_visible {
+            let _ = dock.set_always_on_top(false);
+            let _ = dock.show();
+        }
+        #[cfg(windows)]
+        if let Ok(main_win) = self.main_window() {
+            if let (Ok(main_hwnd), Ok(dock_hwnd)) = (main_win.hwnd(), dock.hwnd()) {
+                let main_raw = main_hwnd.0 as isize;
+                let dock_raw = dock_hwnd.0 as isize;
+                let _ = self.app_handle.run_on_main_thread(move || {
+                    use windows_sys::Win32::UI::WindowsAndMessaging::{
+                        GetWindow, SetWindowLongPtrW, SetWindowPos, GWLP_HWNDPARENT, GW_OWNER,
+                        HWND_TOP, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+                    };
+                    unsafe {
+                        let owner = GetWindow(dock_raw as _, GW_OWNER) as isize;
+                        if owner != main_raw {
+                            SetWindowLongPtrW(dock_raw as _, GWLP_HWNDPARENT, main_raw);
+                        }
+                        SetWindowPos(
+                            dock_raw as _,
+                            HWND_TOP,
+                            0,
+                            0,
+                            0,
+                            0,
+                            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+                        );
+                    }
+                });
+            }
+        }
         Ok(())
     }
 
@@ -1014,7 +1133,140 @@ async fn capture_webview_png_with_mask(
             tokio::time::sleep(std::time::Duration::from_millis(10)).await;
         }
     }
-    Vec::new()
+    #[cfg(windows)]
+    {
+        let Some(main_win) = app_handle.get_window("main") else {
+            return Vec::new();
+        };
+        let Ok(main_hwnd) = main_win.hwnd() else {
+            return Vec::new();
+        };
+        let scale = main_win.scale_factor().unwrap_or(1.0);
+        let crop_rect = app_handle.get_webview(webview_id).and_then(|wv| {
+            let pos = wv.position().ok()?;
+            let size = wv.size().ok()?;
+            Some((
+                pos.x.max(0) as u32,
+                pos.y.max(0) as u32,
+                size.width,
+                size.height,
+            ))
+        });
+        let hwnd_raw = main_hwnd.0 as isize;
+        let _ = scale;
+        return tokio::task::spawn_blocking(move || {
+            use std::io::Cursor;
+            use windows_sys::Win32::Foundation::RECT;
+            use windows_sys::Win32::Graphics::Gdi::{
+                BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject,
+                GetDC, GetDIBits, ReleaseDC, SelectObject, BITMAPINFO, BITMAPINFOHEADER,
+                BI_RGB, DIB_RGB_COLORS, SRCCOPY,
+            };
+            use windows_sys::Win32::UI::WindowsAndMessaging::GetClientRect;
+
+            #[link(name = "user32")]
+            extern "system" {
+                fn PrintWindow(hwnd: *mut core::ffi::c_void, hdc: *mut core::ffi::c_void, flags: u32) -> i32;
+            }
+
+            unsafe {
+                let hwnd = hwnd_raw as *mut core::ffi::c_void;
+                let mut rect = RECT {
+                    left: 0,
+                    top: 0,
+                    right: 0,
+                    bottom: 0,
+                };
+                if GetClientRect(hwnd as _, &mut rect) == 0 {
+                    return Vec::new();
+                }
+                let full_w = (rect.right - rect.left).max(1);
+                let full_h = (rect.bottom - rect.top).max(1);
+                let hdc_win = GetDC(hwnd as _);
+                if hdc_win.is_null() {
+                    return Vec::new();
+                }
+                let hdc_mem = CreateCompatibleDC(hdc_win);
+                let hbm = CreateCompatibleBitmap(hdc_win, full_w, full_h);
+                if hdc_mem.is_null() || hbm.is_null() {
+                    if !hbm.is_null() {
+                        DeleteObject(hbm);
+                    }
+                    if !hdc_mem.is_null() {
+                        DeleteDC(hdc_mem);
+                    }
+                    ReleaseDC(hwnd as _, hdc_win);
+                    return Vec::new();
+                }
+                let old_obj = SelectObject(hdc_mem, hbm);
+                // PW_RENDERFULLCONTENT(2)로 DirectComposition/WebView2 포함 전체 콘텐츠 캡처
+                let ok = PrintWindow(hwnd, hdc_mem as _, 2);
+                if ok == 0 {
+                    let _ = BitBlt(hdc_mem, 0, 0, full_w, full_h, hdc_win, 0, 0, SRCCOPY);
+                }
+                // GetDIBits 호출 전 반드시 DC에서 비트맵 선택 해제
+                SelectObject(hdc_mem, old_obj);
+
+                let mut bmi: BITMAPINFO = std::mem::zeroed();
+                bmi.bmiHeader.biSize = std::mem::size_of::<BITMAPINFOHEADER>() as u32;
+                bmi.bmiHeader.biWidth = full_w;
+                bmi.bmiHeader.biHeight = -full_h;
+                bmi.bmiHeader.biPlanes = 1;
+                bmi.bmiHeader.biBitCount = 32;
+                bmi.bmiHeader.biCompression = BI_RGB;
+                let mut bgra = vec![0u8; (full_w as usize) * (full_h as usize) * 4];
+                let lines = GetDIBits(
+                    hdc_mem,
+                    hbm,
+                    0,
+                    full_h as u32,
+                    bgra.as_mut_ptr() as *mut _,
+                    &mut bmi,
+                    DIB_RGB_COLORS,
+                );
+                DeleteObject(hbm);
+                DeleteDC(hdc_mem);
+                ReleaseDC(hwnd as _, hdc_win);
+                if lines == 0 {
+                    return Vec::new();
+                }
+
+                for px in bgra.chunks_exact_mut(4) {
+                    px.swap(0, 2);
+                    px[3] = 255;
+                }
+                let Some(img) =
+                    image::RgbaImage::from_raw(full_w as u32, full_h as u32, bgra)
+                else {
+                    return Vec::new();
+                };
+                let mut dyn_img = image::DynamicImage::ImageRgba8(img);
+                if let Some((cx, cy, cw, ch)) = crop_rect {
+                    let x = cx.min((full_w as u32).saturating_sub(1));
+                    let y = cy.min((full_h as u32).saturating_sub(1));
+                    let w = cw.min((full_w as u32).saturating_sub(x)).max(1);
+                    let h = ch.min((full_h as u32).saturating_sub(y)).max(1);
+                    dyn_img = dyn_img.crop_imm(x, y, w, h);
+                }
+                let mut png_out = Cursor::new(Vec::new());
+                if dyn_img
+                    .write_to(&mut png_out, image::ImageFormat::Png)
+                    .is_ok()
+                {
+                    png_out.into_inner()
+                } else {
+                    Vec::new()
+                }
+            }
+        })
+        .await
+        .unwrap_or_default();
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (app_handle, webview_id);
+        Vec::new()
+    }
 }
 
 pub fn crop_region_to_base64(

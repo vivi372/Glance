@@ -89,6 +89,7 @@ const TabSwitcherOverlay = ({
   const [verticalIdx, setVerticalIdx] = useState(0);
 
   const [dragOffsetX, setDragOffsetX] = useState(0);
+  const [dragOffsetY, setDragOffsetY] = useState(0);
   const [groupMenuTabId, setGroupMenuTabId] = useState<any>(null);
   const [editingGroupId, setEditingGroupId] = useState<any>(null);
   const [editGroupName, setEditGroupName] = useState('');
@@ -291,7 +292,12 @@ const TabSwitcherOverlay = ({
     const dy = e.clientY - start.y;
     start.dy = dy;
     if (Math.abs(dx) > 6) start.moved = true;
-    if (start.moved) setDragOffsetX(dx);
+    if (dy < -6 && start.item.kind === 'tab' && !start.item.tab.pinned && Math.abs(dy) >= Math.abs(dx)) {
+      setDragOffsetY(dy);
+    } else {
+      setDragOffsetY(0);
+    }
+    if (start.moved && Math.abs(dx) > Math.abs(dy)) setDragOffsetX(dx);
   };
 
   const finalizeDeckDrag = () => {
@@ -302,6 +308,7 @@ const TabSwitcherOverlay = ({
       onCloseTab(start.item.tab.id);
       pointerStartRef.current = null;
       setDragOffsetX(0);
+      setDragOffsetY(0);
       return;
     }
 
@@ -329,9 +336,16 @@ const TabSwitcherOverlay = ({
     }
     pointerStartRef.current = null;
     setDragOffsetX(0);
+    setDragOffsetY(0);
   };
 
   const CARD_STEP = 314;
+  const activeThumb = thumbnails[activeTabId];
+  const activeThumbSrc = activeThumb
+    ? activeThumb.startsWith('data:')
+      ? activeThumb
+      : `data:image/jpeg;base64,${activeThumb}`
+    : null;
 
   return (
     <div
@@ -341,6 +355,14 @@ const TabSwitcherOverlay = ({
       onMouseUp={handleBackdropMouseUp}
       className="absolute inset-0 z-40 bg-[var(--bg-frame)]/80 backdrop-blur-md flex flex-col items-center justify-center overflow-hidden select-none"
     >
+      {activeThumbSrc && (
+        <img
+          src={activeThumbSrc}
+          alt=""
+          aria-hidden="true"
+          className="absolute inset-0 w-full h-full object-cover scale-105 opacity-30 blur-xl pointer-events-none"
+        />
+      )}
       {/* 상단 탭 그룹 관리 바 */}
       <div
         onMouseDown={(e) => e.stopPropagation()}
@@ -625,14 +647,28 @@ const TabSwitcherOverlay = ({
 
           // 일반 / 고정 탭 카드
           const { tab, group } = item;
+          const isVerticalSwiping =
+            pointerStartRef.current?.item?.kind === 'tab' &&
+            pointerStartRef.current?.item?.tab?.id === tab.id &&
+            dragOffsetY < 0;
+          const cardTranslateY = isVerticalSwiping ? dragOffsetY : 0;
+          const cardOpacity = isVerticalSwiping
+            ? Math.max(0.2, 1 + dragOffsetY / 160)
+            : opacity;
+          const rawThumb = thumbnails[tab.id];
+          const thumbSrc = rawThumb
+            ? rawThumb.startsWith('data:')
+              ? rawThumb
+              : `data:image/jpeg;base64,${rawThumb}`
+            : null;
           return (
             <div
               key={tab.id}
               data-testid={`switcher-card-${tab.id}`}
               onMouseDown={(e) => handleCardMouseDown(e, item, idx)}
               style={{
-                transform: `translate3d(${translateX}px, 0, 0) scale(${scale})`,
-                opacity,
+                transform: `translate3d(${translateX}px, ${cardTranslateY}px, 0) scale(${scale})`,
+                opacity: cardOpacity,
                 zIndex: isCenter ? 20 : 10 - Math.abs(offsetFromCenter),
                 transition: pointerStartRef.current
                   ? 'none'
@@ -799,10 +835,10 @@ const TabSwitcherOverlay = ({
                       </span>
                     )}
                   </div>
-                  {thumbnails[tab.id] ? (
+                  {thumbSrc ? (
                     <div className="pt-2">
                       <img
-                        src={thumbnails[tab.id]}
+                        src={thumbSrc}
                         alt={tab.title}
                         className="h-24 w-full rounded-lg object-cover ring-1 ring-inset ring-[var(--ring-subtle)]"
                       />

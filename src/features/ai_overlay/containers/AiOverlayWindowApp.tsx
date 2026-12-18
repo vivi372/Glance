@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { getCurrentWindow, LogicalSize } from '@tauri-apps/api/window';
 import { invokeCommand, listenEvent } from '../../../shared/api/tauriClient';
 import { getThemeVars } from '../../../shared/constants/designTokens';
+import { logFrontend } from '../../../shared/utils/frontendLogger';
 import type { Unit6PublishingBindings } from '../../../shared/types/publishingBindings';
 import type { TabDto } from '../../../shared/types/ipc';
 import { aiOverlayApi } from '../api/aiOverlayApi';
@@ -89,8 +90,17 @@ export function AiOverlayWindowApp() {
 
     void listenEvent<{ mode?: string }>('ai:overlay_mode_changed', (payload) => {
       if (cancelled) return;
+      logFrontend('INFO', 'lifecycle::ai_overlay', `event=ai:overlay_mode_changed mode=${payload?.mode ?? ''}`);
       void refreshActiveTabs();
       if (payload?.mode === 'command_bar') {
+        void aiOverlayApi
+          .getActiveSession({ suppressAutoFeedback: true })
+          .then((res) => {
+            if (!cancelled && res) {
+              aiOverlayState.hydrateSession(res.session, res.isConfigured, res.isAutonomous);
+            }
+          })
+          .catch(() => {});
         aiOverlayState.setOverlayState('Launcher');
         setCmdAiMode(true);
         setAiStage('command');

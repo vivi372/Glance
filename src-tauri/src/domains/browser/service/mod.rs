@@ -245,11 +245,12 @@ pub struct BrowserService {
     download: Arc<dyn DownloadClient>,
     context_reader: Arc<ContextReaderService>,
     adblock_store: AdblockConfigStore,
-    state: Mutex<BrowserRuntimeState>,
+    state: Arc<Mutex<BrowserRuntimeState>>,
     timeout_tasks: Mutex<HashMap<String, JoinHandle<()>>>,
     closed_tabs: Mutex<Vec<ClosedTabSnapshot>>,
     recent_queries: Mutex<Vec<String>>,
     download_cancellations: Mutex<HashMap<String, Arc<AtomicBool>>>,
+    thumbnails: Arc<Mutex<HashMap<String, String>>>,
     hitl_resolve_cb: std::sync::RwLock<Option<HitlResolveCallback>>,
     hitl_abort_cb: std::sync::RwLock<Option<HitlAbortCallback>>,
     crash_hook: std::sync::RwLock<Option<WebviewCrashCallback>>,
@@ -286,11 +287,12 @@ impl BrowserService {
             download,
             context_reader,
             adblock_store,
-            state: Mutex::new(BrowserRuntimeState::default()),
+            state: Arc::new(Mutex::new(BrowserRuntimeState::default())),
             timeout_tasks: Mutex::new(HashMap::new()),
             closed_tabs: Mutex::new(Vec::new()),
             recent_queries: Mutex::new(Vec::new()),
             download_cancellations: Mutex::new(HashMap::new()),
+            thumbnails: Arc::new(Mutex::new(HashMap::new())),
             hitl_resolve_cb: std::sync::RwLock::new(None),
             hitl_abort_cb: std::sync::RwLock::new(None),
             crash_hook: std::sync::RwLock::new(None),
@@ -330,6 +332,10 @@ impl BrowserService {
         };
         let title = if resolved == "about:blank" {
             "새 탭".to_string()
+        } else if resolved == "glance://settings" {
+            "설정".to_string()
+        } else if resolved == "glance://downloads" {
+            "다운로드".to_string()
         } else {
             resolved.clone()
         };
@@ -440,6 +446,7 @@ impl BrowserService {
             .clone();
 
         if let Some(prev_id) = prev_active.filter(|id| id != tab_id) {
+            self.capture_and_cache_thumbnail(&prev_id).await;
             let _ = self.webview.set_webview_visible(&prev_id, false).await;
         }
 
@@ -468,7 +475,7 @@ impl BrowserService {
 
         let should_show = global_visible && !is_internal;
         if is_internal {
-            let _ = self.webview.set_webview_visible(&tab.id, false).await;
+            let _ = self.webview.hide_all_webviews_except(&[]).await;
         } else {
             self.webview
                 .ensure_tab_webview(&tab.id, &tab.url, bounds, should_show)
@@ -847,14 +854,23 @@ impl BrowserService {
             )
         };
 
+        if !visible {
+            self.webview.hide_all_webviews_except(&[]).await?;
+            return Ok(true);
+        }
+
+        let mut keep_ids = Vec::new();
         if let Some(lid) = left_id {
             let is_internal = self
                 .repo
                 .get_tab(&lid)
                 .await?
                 .is_some_and(|t| is_internal_glance_url(&t.url));
+            if !is_internal {
+                keep_ids.push(lid.clone());
+            }
             self.webview
-                .set_webview_visible(&lid, visible && !is_internal)
+                .set_webview_visible(&lid, !is_internal)
                 .await?;
         }
         if let Some(rid) = right_id {
@@ -863,13 +879,18 @@ impl BrowserService {
                 .get_tab(&rid)
                 .await?
                 .is_some_and(|t| is_internal_glance_url(&t.url));
+            if !is_internal {
+                keep_ids.push(rid.clone());
+            }
             self.webview
-                .set_webview_visible(&rid, visible && !is_internal)
+                .set_webview_visible(&rid, !is_internal)
                 .await?;
         }
         if let Some(pid) = preview_id {
-            self.webview.set_webview_visible(&pid, visible).await?;
+            keep_ids.push(pid.clone());
+            self.webview.set_webview_visible(&pid, true).await?;
         }
+        self.webview.hide_all_webviews_except(&keep_ids).await?;
 
         Ok(true)
     }
@@ -968,16 +989,130 @@ impl BrowserService {
         Ok(pinned)
     }
 
+    pub async fn sync_dock_window(&self, width: f64, height: f64, visible: bool) -> AppResult<bool> {
+        self.webview.sync_dock_window(width, height, visible).await?;
+        Ok(true)
+    }
+
+    /// 활성 웹뷰 화면을 캡처해 인메모리 썸네일(`data:image/jpeg;base64,...`)로 캐싱합니다.
+    pub async fn capture_and_cache_thumbnail(&self, tab_id: &str) {
+        let is_visible_active = self.state.lock().ok().is_some_and(|g| {
+            g.webview_visible
+                && (g.active_tab_id.as_deref() == Some(tab_id)
+                    || g.split_tab_id.as_deref() == Some(tab_id))
+        });
+        if !is_visible_active {
+            return;
+        }
+        let Ok(Some(tab)) = self.repo.get_tab(tab_id).await else {
+            return;
+        };
+        if is_internal_glance_url(&tab.url) || tab.is_sleeping {
+            return;
+        }
+        let Ok(png) = self.webview.capture_screenshot_png(tab_id, false).await else {
+            return;
+        };
+        if png.is_empty() {
+            return;
+        }
+        if let Ok(jpeg) = crate::shared::image_codec::resize_to_thumbnail_jpeg(&png) {
+            use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
+            let data_url = format!("data:image/jpeg;base64,{}", BASE64.encode(jpeg));
+            if let Ok(mut guard) = self.thumbnails.lock() {
+                guard.insert(tab_id.to_string(), data_url);
+            }
+        }
+    }
+
+    /// 열린 탭들의 인메모리 썸네일 맵(`tabId -> data URL`)을 반환합니다.
+    pub async fn get_tab_thumbnails(&self) -> AppResult<HashMap<String, String>> {
+        let tabs = self.repo.list_tabs().await?;
+        let mut result = HashMap::new();
+        if let Ok(guard) = self.thumbnails.lock() {
+            for tab in tabs {
+                if let Some(data_url) = guard.get(&tab.id) {
+                    result.insert(tab.id, data_url.clone());
+                }
+            }
+        }
+        Ok(result)
+    }
+
 }
 
 
 impl WebviewRuntimeHooks for BrowserService {
     fn on_navigation_finished(&self, tab_id: &str, url: &str) {
         self.mark_navigation_completed(tab_id);
+        let repo = self.repo.clone();
+        let tid = tab_id.to_string();
+        let url_owned = url.to_string();
+        tauri::async_runtime::spawn(async move {
+            let _ = repo.update_tab_url_and_title(&tid, &url_owned, None).await;
+        });
+        if !is_internal_glance_url(url) && url != "about:blank" {
+            let webview = Arc::clone(&self.webview);
+            let thumbs = Arc::clone(&self.thumbnails);
+            let state = Arc::clone(&self.state);
+            let tid_cap = tab_id.to_string();
+            tauri::async_runtime::spawn(async move {
+                tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+                let can_capture = state.lock().ok().is_some_and(|g| {
+                    g.webview_visible
+                        && (g.active_tab_id.as_deref() == Some(tid_cap.as_str())
+                            || g.split_tab_id.as_deref() == Some(tid_cap.as_str()))
+                });
+                if !can_capture {
+                    return;
+                }
+                if let Ok(png) = webview.capture_screenshot_png(&tid_cap, false).await {
+                    if !png.is_empty() {
+                        if let Ok(jpeg) = crate::shared::image_codec::resize_to_thumbnail_jpeg(&png) {
+                            use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
+                            let data_url = format!("data:image/jpeg;base64,{}", BASE64.encode(jpeg));
+                            if let Ok(mut guard) = thumbs.lock() {
+                                guard.insert(tid_cap, data_url);
+                            }
+                        }
+                    }
+                }
+            });
+        }
         self.emitter.emit_navigation_updated(NavigationUpdatedEvent {
             tab_id: tab_id.to_string(),
             url: url.to_string(),
             title: url.to_string(),
+            is_loading: false,
+            can_go_back: false,
+            can_go_forward: false,
+            is_translated: None,
+            error_message: None,
+        });
+    }
+
+    fn on_page_title_updated(&self, tab_id: &str, url: &str, title: &str) {
+        let trimmed_title = title.trim();
+        if trimmed_title.is_empty() {
+            return;
+        }
+        let repo = self.repo.clone();
+        let tid = tab_id.to_string();
+        let url_owned = url.to_string();
+        let title_owned = trimmed_title.to_string();
+        tauri::async_runtime::spawn(async move {
+            if url_owned.is_empty() {
+                let _ = repo.update_tab_title(&tid, &title_owned).await;
+            } else {
+                let _ = repo
+                    .update_tab_url_and_title(&tid, &url_owned, Some(&title_owned))
+                    .await;
+            }
+        });
+        self.emitter.emit_navigation_updated(NavigationUpdatedEvent {
+            tab_id: tab_id.to_string(),
+            url: url.to_string(),
+            title: trimmed_title.to_string(),
             is_loading: false,
             can_go_back: false,
             can_go_forward: false,

@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 
 export function FloatingDock({
+  floatingWindowMode = false,
   activeDownload,
   activeTab,
   activeTabId,
@@ -63,6 +64,44 @@ export function FloatingDock({
   suggestionIdx,
   tabs,
 }: any) {
+  const handleAddressKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if ((e.key === 'Tab' || e.key === 'ArrowRight') && autocompleteData.ghostSuffix) {
+      e.preventDefault();
+      setAddressDraft((v: any) => v + autocompleteData.ghostSuffix);
+      return;
+    }
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      setSuggestionIdx((i: any) => Math.min(autocompleteData.list.length - 1, i + 1));
+      return;
+    }
+    if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      setSuggestionIdx((i: any) => Math.max(-1, i - 1));
+      return;
+    }
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      if (suggestionIdx >= 0 && autocompleteData.list[suggestionIdx]) {
+        const pick = autocompleteData.list[suggestionIdx];
+        if (pick.tabId) {
+          assignActivePaneTab(pick.tabId);
+          setDockExpanded(false);
+        } else {
+          navigateToUrl(pick.url);
+        }
+      } else {
+        navigateToUrl(e.currentTarget.value + autocompleteData.ghostSuffix);
+      }
+    }
+  };
+
+  const handleAddressBlur = () => {
+    if (!floatingWindowMode) {
+      setDockExpanded(false);
+    }
+  };
+
   return (
         <div
           onMouseEnter={revealDockNow}
@@ -70,7 +109,11 @@ export function FloatingDock({
           style={{
             transition: 'transform 200ms cubic-bezier(0.22, 1, 0.36, 1), opacity 180ms ease-out',
           }}
-          className={`absolute bottom-4 left-1/2 -translate-x-1/2 z-30 flex flex-col items-center ${
+          className={`${
+            floatingWindowMode
+              ? 'relative flex flex-col items-center'
+              : 'absolute bottom-4 left-1/2 -translate-x-1/2 z-30 flex flex-col items-center'
+          } ${
             dockVisible
               ? 'translate-y-0 opacity-100 pointer-events-auto'
               : 'translate-y-[calc(100%+24px)] opacity-0 pointer-events-none'
@@ -326,23 +369,16 @@ export function FloatingDock({
                       setAddressDraft(e.target.value);
                       setSuggestionIdx(-1);
                     }}
-                    onKeyDown={(e) => {
-                      if ((e.key === 'Tab' || e.key === 'ArrowRight') && autocompleteData.ghostSuffix) {
-                        e.preventDefault();
-                        setAddressDraft((v: any) => v + autocompleteData.ghostSuffix);
-                      } else if (e.key === 'ArrowDown') {
-                        e.preventDefault();
-                        setSuggestionIdx((i: any) => Math.min(autocompleteData.list.length - 1, i + 1));
-                      } else if (e.key === 'ArrowUp') {
-                        e.preventDefault();
-                        setSuggestionIdx((i: any) => Math.max(-1, i - 1));
-                      }
+                    onKeyDown={handleAddressKeyDown}
+                    onFocus={(e) => {
+                      e.currentTarget.select();
                     }}
-                    onBlur={() => setDockExpanded(false)}
+                    onBlur={handleAddressBlur}
                     placeholder="URL 입력 또는 검색"
                     className="relative z-10 w-full bg-transparent text-[12px] tracking-[-0.01em] text-[var(--text-on-dock)] placeholder:opacity-50 focus:outline-none select-text"
                   />
                 </div>
+                <button type="submit" className="hidden" aria-hidden="true" tabIndex={-1} />
               </form>
             ) : (
               <div
@@ -358,7 +394,7 @@ export function FloatingDock({
                       addressInputRef.current?.select();
                     }, 20);
                   }}
-                  className="inline-flex items-center h-6 text-[12px] font-medium leading-none tracking-[-0.01em] max-w-[175px]"
+                  className="inline-flex items-center h-7 text-[12px] font-medium leading-tight tracking-[-0.01em] max-w-[175px]"
                 >
                   <span className="truncate">{activeTab.domain || 'URL 입력'}</span>
                 </button>

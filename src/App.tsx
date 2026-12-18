@@ -195,8 +195,14 @@ export function App() {
         guardTauri(() => generalSettings.openDefaultBrowserSettings()),
       onClearBrowsingData: (opts) => guardTauri(() => privacySettings.clearBrowsingData(opts)),
       onTestProviderConnection: (params) =>
-        guardTauri(() => providerSettings.testConnection(params)),
-      onSaveProvider: (params) => guardTauri(() => providerSettings.saveProvider(params)),
+        isTauriRuntime() ? providerSettings.testConnection(params).catch(() => undefined) : undefined,
+      onSaveProvider: (params) =>
+        isTauriRuntime()
+          ? providerSettings.saveProvider(params).then(async (res) => {
+              await aiCommandBar.refreshSession().catch(() => {});
+              return res;
+            })
+          : undefined,
       onCancelDownload: (downloadId) => guardTauri(() => downloads.cancelDownload(downloadId)),
       onOpenDownload: (downloadId) => guardTauri(() => downloads.openFile(downloadId)),
       onOpenDownloadFolder: (downloadId) => guardTauri(() => downloads.openFolder(downloadId)),

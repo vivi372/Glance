@@ -197,8 +197,10 @@ export function useBrowserShellActions({
   const handleCloseTab = useCallback(
     (tabId: string) => {
       const target = tabs.find((t) => t.id === tabId);
-      if (!target || target.pinned) return;
+      if (target?.pinned) return;
+      if (!target && !(bindings?.isTauri && tabId)) return;
       void bindings?.onCloseTab?.(tabId);
+      if (!target) return;
       const remaining = tabs.filter((t) => t.id !== tabId);
       setClosedTabs((prev: any[]) => [target, ...prev].slice(0, 10));
 

@@ -139,11 +139,34 @@ export function useAppShellSlots(
     st.setDistractionExceptions(nextList);
   };
 
-  const handleTestConnection = () => {
-    void bindings?.onTestProviderConnection?.({
-      providerType: resolveProviderType(st.primaryProvider),
-      model: st.primaryProvider,
-    });
+  const handleTestConnection = (params?: {
+    providerType: 'openai_compat' | 'ollama' | 'gemini';
+    baseUrl?: string;
+    model: string;
+    apiKey?: string;
+  }) => {
+    if (!bindings?.onTestProviderConnection) return undefined;
+    return bindings.onTestProviderConnection(
+      params ?? {
+        providerType: resolveProviderType(st.primaryProvider),
+        model: st.primaryProvider,
+      },
+    );
+  };
+
+  const handleSaveProvider = async (params: {
+    providerType: 'openai_compat' | 'ollama' | 'gemini';
+    baseUrl?: string;
+    model: string;
+    apiKey?: string;
+    setActive: boolean;
+  }) => {
+    await bindings?.onSaveProvider?.(params);
+    st.setPrimaryProvider(params.model);
+    if (params.apiKey?.trim()) {
+      st.setApiConfigured(true);
+    }
+    st.showToast('AI 모델 설정을 저장했습니다.');
   };
 
   const handleUpsertBlockedDomain = (domainPattern: string, isEnabled: boolean) => {
@@ -178,6 +201,7 @@ export function useAppShellSlots(
       setBoosts={st.setBoosts}
       onClearBrowsingData={handleClearData}
       onTestConnection={handleTestConnection}
+      onSaveProvider={handleSaveProvider}
       onUpsertBoost={(boost: any) => void bindings?.onUpsertBoost?.(boost)}
       onDeleteBoost={(id: string) => void bindings?.onDeleteBoost?.(id)}
       syncedProviders={bindings?.syncedProviders}

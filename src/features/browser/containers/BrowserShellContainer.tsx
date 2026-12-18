@@ -35,35 +35,33 @@ export function useBrowserShellLifecycle({
     let cancelled = false;
 
     const bootstrap = async () => {
-      const [tabsRes, bookmarksRes, boostsRes] = await Promise.allSettled([
-        browserApi.getTabs({ suppressAutoFeedback: true }),
-        browserApi.listBookmarks(50, undefined, { suppressAutoFeedback: true }),
-        browserApi.listBoosts({ suppressAutoFeedback: true }),
-      ]);
-      if (cancelled) {
-        return;
-      }
-      if (tabsRes.status === 'fulfilled') {
-        if (tabsRes.value.tabs.length > 0) {
-          hydrateTabs(tabsRes.value.tabs, tabsRes.value.groups, tabsRes.value.splitState);
-          const active = tabsRes.value.tabs.find((t) => t.isActive) ?? tabsRes.value.tabs[0];
+      try {
+        const tabsRes = await browserApi.getTabs({ suppressAutoFeedback: true });
+        if (cancelled) return;
+        if (tabsRes.tabs.length > 0) {
+          hydrateTabs(tabsRes.tabs, tabsRes.groups, tabsRes.splitState);
+          const active = tabsRes.tabs.find((t) => t.isActive) ?? tabsRes.tabs[0];
           if (active) {
             void browserApi.activateTab(active.id, { suppressAutoFeedback: true }).catch(() => {});
           }
         } else {
-          try {
-            const created = await browserApi.createTab(
-              { url: 'about:blank', activate: true },
-              { suppressAutoFeedback: true },
-            );
-            if (!cancelled) {
-              hydrateTabs([created.tab], tabsRes.value.groups, tabsRes.value.splitState);
-            }
-          } catch {
-            hydrateTabs(tabsRes.value.tabs, tabsRes.value.groups, tabsRes.value.splitState);
+          const created = await browserApi.createTab(
+            { url: 'about:blank', activate: true },
+            { suppressAutoFeedback: true },
+          );
+          if (!cancelled) {
+            hydrateTabs([created.tab], tabsRes.groups, tabsRes.splitState);
           }
         }
+      } catch {
+        // 초기 탭 로드 실패 시 다음 이벤트 동기화로 복구
       }
+
+      const [bookmarksRes, boostsRes] = await Promise.allSettled([
+        browserApi.listBookmarks(50, undefined, { suppressAutoFeedback: true }),
+        browserApi.listBoosts({ suppressAutoFeedback: true }),
+      ]);
+      if (cancelled) return;
       if (bookmarksRes.status === 'fulfilled') {
         setBookmarks(bookmarksRes.value.items);
       }

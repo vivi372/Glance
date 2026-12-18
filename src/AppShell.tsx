@@ -1,3 +1,6 @@
+import { useCallback, useEffect, useRef } from 'react';
+import { emitTo, listen } from '@tauri-apps/api/event';
+import { isTauriRuntime } from './shared/utils/runtime';
 import type { Unit6PublishingBindings } from './shared/types/publishingBindings';
 import { ToastBanner } from './shared/components/ToastBanner';
 import { useGlobalShellShortcuts } from './shared/hooks/useGlobalShellShortcuts';
@@ -242,6 +245,17 @@ export function AppShell({ bindings }: { bindings?: Unit6PublishingBindings } = 
     openInternalTab: browserActions.openInternalTab,
     handleRefresh: browserActions.handleRefresh,
     handleToggleSplitMode: browserActions.handleToggleSplitMode,
+    onRequestDockFocus: (kind: 'address' | 'find') => {
+      if (dockReadyRef.current) {
+        void emitTo(
+          'dock',
+          kind === 'address' ? 'browser:dock_focus_address' : 'browser:dock_focus_find',
+          {},
+        ).catch(() => {});
+      } else {
+        pendingDockFocusRef.current = kind;
+      }
+    },
   });
 
   const {
@@ -264,10 +278,139 @@ export function AppShell({ bindings }: { bindings?: Unit6PublishingBindings } = 
     richEditor,
   );
 
+  const isTauriEnv = Boolean(bindings?.isTauri) && isTauriRuntime();
+
+  useEffect(() => {
+    if (!isTauriEnv) return;
+    void emitTo('dock', 'browser:dock_state', {
+      tabs: st.tabs,
+      activeTabId: st.activeTabId,
+      splitTabId: st.splitTabId,
+      pinned: st.pinned,
+      darkMode: st.darkMode,
+      dockAutoHide: st.dockAutoHide,
+      dockVisible,
+      activeDownload: st.activeDownload ?? null,
+      isLoadingPage: st.isLoadingPage,
+      translatedByTab: bindings?.translatedByTab,
+      findResult: bindings?.findResult,
+      overlayState: bindings?.aiOverlay?.overlayState ?? 'Idle',
+    }).catch(() => {});
+  }, [
+    isTauriEnv,
+    st.tabs,
+    st.activeTabId,
+    st.splitTabId,
+    st.pinned,
+    st.darkMode,
+    st.dockAutoHide,
+    dockVisible,
+    st.activeDownload,
+    st.isLoadingPage,
+    bindings?.translatedByTab,
+    bindings?.findResult,
+    bindings?.aiOverlay?.overlayState,
+  ]);
+
+  const dockReadyRef = useRef(false);
+  const pendingDockFocusRef = useRef<'address' | 'find' | null>(null);
+  const dockSyncRef = useRef({
+    browserActions,
+    bindings,
+    dockVisible,
+    st,
+  });
+  dockSyncRef.current = {
+    browserActions,
+    bindings,
+    dockVisible,
+    st,
+  };
+
+  useEffect(() => {
+    if (!isTauriEnv) return;
+    let cancelled = false;
+    let unlistenCmd: (() => void) | undefined;
+    let unlistenReady: (() => void) | undefined;
+
+    const setup = async () => {
+      unlistenCmd = await listen<{ type: string; payload?: any }>(
+        'browser:dock_command',
+        (event) => {
+          if (cancelled || !event.payload) return;
+          const { browserActions: ba, bindings: bd, st: state } = dockSyncRef.current;
+          const { type, payload } = event.payload;
+          if (type === 'navigate') ba.navigateToUrl(String(payload ?? ''));
+          else if (type === 'loadingPulse') state.setIsLoadingPage(true);
+          else if (type === 'stopLoading') state.setIsLoadingPage(false);
+          else if (type === 'activateTab') ba.assignActivePaneTab(String(payload ?? ''));
+          else if (type === 'newTab') ba.handleNewTab();
+          else if (type === 'refresh') ba.handleRefresh();
+          else if (type === 'reopenClosedTab') ba.handleReopenClosedTab();
+          else if (type === 'toggleSplit') ba.handleToggleSplitMode();
+          else if (type === 'toggleTranslate') ba.handleToggleTranslate(state.activeTabId);
+          else if (type === 'openInternalTab') ba.openInternalTab(payload);
+          else if (type === 'openSwitcher') {
+            state.setSwitcherViaCtrlTab(false);
+            state.setTabSwitcherOpen(true);
+          } else if (type === 'revealDock') state.revealDockNow();
+          else if (type === 'scheduleDockHide') state.scheduleDockHide();
+          else if (type === 'setPinned') {
+            void bd?.onToggleAlwaysOnTop?.(Boolean(payload));
+            state.setPinned(Boolean(payload));
+          } else if (type === 'toast') state.showToast(String(payload ?? ''));
+        },
+      );
+      unlistenReady = await listen('browser:dock_ready', () => {
+        if (cancelled) return;
+        dockReadyRef.current = true;
+        if (pendingDockFocusRef.current) {
+          const pending = pendingDockFocusRef.current;
+          pendingDockFocusRef.current = null;
+          void emitTo(
+            'dock',
+            pending === 'address' ? 'browser:dock_focus_address' : 'browser:dock_focus_find',
+            {},
+          ).catch(() => {});
+        }
+        const { bindings: bd, dockVisible: dv, st: state } = dockSyncRef.current;
+        void emitTo('dock', 'browser:dock_state', {
+          tabs: state.tabs,
+          activeTabId: state.activeTabId,
+          splitTabId: state.splitTabId,
+          pinned: state.pinned,
+          darkMode: state.darkMode,
+          dockAutoHide: state.dockAutoHide,
+          dockVisible: dv,
+          activeDownload: state.activeDownload ?? null,
+          isLoadingPage: state.isLoadingPage,
+          translatedByTab: bd?.translatedByTab,
+          findResult: bd?.findResult,
+          overlayState: bd?.aiOverlay?.overlayState ?? 'Idle',
+        }).catch(() => {});
+      });
+      void emitTo('dock', 'browser:dock_ping', {}).catch(() => {});
+    };
+
+    void setup();
+    return () => {
+      cancelled = true;
+      unlistenCmd?.();
+      unlistenReady?.();
+    };
+  }, [isTauriEnv]);
+
+  const handleShellRootClick = useCallback(() => {
+    handleRootClick();
+    if (isTauriEnv) {
+      void emitTo('dock', 'browser:dock_collapse', {}).catch(() => {});
+    }
+  }, [handleRootClick, isTauriEnv]);
+
   return (
     <div
       style={{ ...themeVars, fontFamily: '"Pretendard Variable", "Inter", -apple-system, sans-serif' }}
-      onClick={handleRootClick}
+      onClick={handleShellRootClick}
       className="h-screen w-screen overflow-hidden flex flex-col bg-[var(--bg-frame)] text-[var(--text-primary)] select-none"
     >
       {activeBoostCss && <style>{activeBoostCss}</style>}
@@ -322,50 +465,52 @@ export function AppShell({ bindings }: { bindings?: Unit6PublishingBindings } = 
           <div onMouseEnter={st.revealDockNow} className="absolute bottom-0 left-0 right-0 h-4 z-30" />
         )}
 
-        <FloatingDock
-          activeDownload={st.activeDownload}
-          activeTab={st.activeTab}
-          activeTabId={st.activeTabId}
-          addressDraft={st.addressDraft}
-          addressInputRef={st.addressInputRef}
-          assignActivePaneTab={browserActions.assignActivePaneTab}
-          autocompleteData={autocompleteData}
-          bindings={bindings}
-          dockExpanded={st.dockExpanded}
-          dockMoreOpen={st.dockMoreOpen}
-          dockVisible={dockVisible}
-          domainHovered={st.domainHovered}
-          findBarOpen={st.findBarOpen}
-          findQuery={st.findQuery}
-          handleNewTab={browserActions.handleNewTab}
-          handleRefresh={browserActions.handleRefresh}
-          handleReopenClosedTab={browserActions.handleReopenClosedTab}
-          handleToggleSplitMode={browserActions.handleToggleSplitMode}
-          handleToggleTranslate={browserActions.handleToggleTranslate}
-          isLoadingPage={st.isLoadingPage}
-          navigateToUrl={browserActions.navigateToUrl}
-          openInternalTab={browserActions.openInternalTab}
-          pinned={st.pinned}
-          revealDockNow={st.revealDockNow}
-          scheduleDockHide={st.scheduleDockHide}
-          setAddressDraft={st.setAddressDraft}
-          setAiStage={st.setAiStage}
-          setCmdAiMode={st.setCmdAiMode}
-          setDockExpanded={st.setDockExpanded}
-          setDockMoreOpen={st.setDockMoreOpen}
-          setDomainHovered={st.setDomainHovered}
-          setFindBarOpen={st.setFindBarOpen}
-          setFindQuery={st.setFindQuery}
-          setIsLoadingPage={st.setIsLoadingPage}
-          setPinned={st.setPinned}
-          setSuggestionIdx={st.setSuggestionIdx}
-          setSwitcherViaCtrlTab={st.setSwitcherViaCtrlTab}
-          setTabSwitcherOpen={st.setTabSwitcherOpen}
-          showToast={st.showToast}
-          splitTabId={st.splitTabId}
-          suggestionIdx={st.suggestionIdx}
-          tabs={st.tabs}
-        />
+        {!isTauriEnv && (
+          <FloatingDock
+            activeDownload={st.activeDownload}
+            activeTab={st.activeTab}
+            activeTabId={st.activeTabId}
+            addressDraft={st.addressDraft}
+            addressInputRef={st.addressInputRef}
+            assignActivePaneTab={browserActions.assignActivePaneTab}
+            autocompleteData={autocompleteData}
+            bindings={bindings}
+            dockExpanded={st.dockExpanded}
+            dockMoreOpen={st.dockMoreOpen}
+            dockVisible={dockVisible}
+            domainHovered={st.domainHovered}
+            findBarOpen={st.findBarOpen}
+            findQuery={st.findQuery}
+            handleNewTab={browserActions.handleNewTab}
+            handleRefresh={browserActions.handleRefresh}
+            handleReopenClosedTab={browserActions.handleReopenClosedTab}
+            handleToggleSplitMode={browserActions.handleToggleSplitMode}
+            handleToggleTranslate={browserActions.handleToggleTranslate}
+            isLoadingPage={st.isLoadingPage}
+            navigateToUrl={browserActions.navigateToUrl}
+            openInternalTab={browserActions.openInternalTab}
+            pinned={st.pinned}
+            revealDockNow={st.revealDockNow}
+            scheduleDockHide={st.scheduleDockHide}
+            setAddressDraft={st.setAddressDraft}
+            setAiStage={st.setAiStage}
+            setCmdAiMode={st.setCmdAiMode}
+            setDockExpanded={st.setDockExpanded}
+            setDockMoreOpen={st.setDockMoreOpen}
+            setDomainHovered={st.setDomainHovered}
+            setFindBarOpen={st.setFindBarOpen}
+            setFindQuery={st.setFindQuery}
+            setIsLoadingPage={st.setIsLoadingPage}
+            setPinned={st.setPinned}
+            setSuggestionIdx={st.setSuggestionIdx}
+            setSwitcherViaCtrlTab={st.setSwitcherViaCtrlTab}
+            setTabSwitcherOpen={st.setTabSwitcherOpen}
+            showToast={st.showToast}
+            splitTabId={st.splitTabId}
+            suggestionIdx={st.suggestionIdx}
+            tabs={st.tabs}
+          />
+        )}
       </div>
 
       {!bindings?.isTauri && (

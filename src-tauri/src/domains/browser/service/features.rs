@@ -56,6 +56,9 @@ impl BrowserService {
         self.cancel_navigation_timeout(tab_id);
         let (closed, next_id) = self.repo.delete_tab_and_pick_next(tab_id).await?;
         let _ = self.webview.destroy_webview(tab_id).await;
+        if let Ok(mut thumbs) = self.thumbnails.lock() {
+            thumbs.remove(tab_id);
+        }
 
         if let Ok(mut stack) = self.closed_tabs.lock() {
             stack.push(ClosedTabSnapshot {

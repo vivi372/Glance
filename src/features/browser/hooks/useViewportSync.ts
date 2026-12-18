@@ -1,5 +1,6 @@
 import { useEffect, useRef, type RefObject } from 'react';
 import { useFeedbackStore } from '../../../shared/api/feedbackStore';
+import { logFrontend } from '../../../shared/utils/frontendLogger';
 import { isTauriRuntime } from '../../../shared/utils/runtime';
 import { browserApi } from '../api/browserApi';
 import { isInternalGlanceUrl } from '../helpers/splitLayout';
@@ -30,8 +31,6 @@ export function computeShouldShowWebview(input: WebviewVisibilityInput): boolean
     !input.isOverlayOpen
   );
 }
-
-export const DOCK_RESERVED_HEIGHT = 64;
 
 export interface UseViewportSyncOptions {
   containerRef: RefObject<HTMLElement | null>;
@@ -76,12 +75,12 @@ export function useViewportSync({
       const el = containerRef.current;
       if (!el) return;
       const rect = el.getBoundingClientRect();
-      const reservedBottom = dockAutoHide ? 0 : DOCK_RESERVED_HEIGHT;
+      // 별도 투명 플로팅 dock 창을 사용하므로 메인 웹뷰 스테이지 영역 전체 사각형을 그대로 동기화
       const bounds = {
         x: Math.round(rect.left),
         y: Math.round(rect.top),
         width: Math.max(0, Math.round(rect.width)),
-        height: Math.max(0, Math.round(rect.height) - reservedBottom),
+        height: Math.max(0, Math.round(rect.height)),
       };
       const prev = lastBoundsRef.current;
       if (
@@ -96,6 +95,11 @@ export function useViewportSync({
       lastBoundsRef.current = bounds;
       setViewportBounds(bounds);
       if (isTauriRuntime() && bounds.width > 0 && bounds.height > 0) {
+        logFrontend(
+          'INFO',
+          'lifecycle::viewport',
+          `bounds=${bounds.width}x${bounds.height}@(${bounds.x},${bounds.y})`,
+        );
         void browserApi.setViewportBounds(bounds, { suppressAutoFeedback: true }).catch(() => {});
       }
     };
@@ -133,6 +137,7 @@ export function useViewportSync({
 
     return () => {
       disposed = true;
+      lastBoundsRef.current = null;
       window.removeEventListener('resize', scheduleSyncBounds);
       observer?.disconnect();
       if (attachTimer !== null && typeof cancelAnimationFrame === 'function') {
@@ -162,6 +167,11 @@ export function useViewportSync({
     lastVisibleRef.current = shouldShowWebview;
 
     if (isTauriRuntime()) {
+      logFrontend(
+        'INFO',
+        'lifecycle::webview_visibility',
+        `visible=${String(shouldShowWebview)} activeUrl=${activeUrl ?? ''}`,
+      );
       void browserApi
         .setWebviewVisibility(shouldShowWebview, { suppressAutoFeedback: true })
         .catch(() => {});

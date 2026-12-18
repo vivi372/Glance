@@ -31,6 +31,19 @@
         "alwaysOnTop": false,
         "skipTaskbar": true,
         "resizable": false
+      },
+      {
+        "label": "dock",
+        "title": "Glance Dock",
+        "width": 520,
+        "height": 64,
+        "visible": true,
+        "transparent": true,
+        "decorations": false,
+        "shadow": false,
+        "alwaysOnTop": false,
+        "skipTaskbar": true,
+        "resizable": false
       }
     ],
     "security": {

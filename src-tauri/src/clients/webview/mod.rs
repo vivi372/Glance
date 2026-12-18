@@ -139,6 +139,7 @@ pub struct BoostScriptEntry {
 /// 웹뷰 런타임 콜백(로드 완료, 커스텀 우클릭, 크래시 포착, 광고 차단 판별)을 서비스 계층으로 전달합니다.
 pub trait WebviewRuntimeHooks: Send + Sync {
     fn on_navigation_finished(&self, tab_id: &str, url: &str);
+    fn on_page_title_updated(&self, _tab_id: &str, _url: &str, _title: &str) {}
     fn on_context_menu_action(
         &self,
         tab_id: &str,
@@ -175,11 +176,15 @@ pub trait WebviewController: Send + Sync {
     async fn navigate_webview(&self, webview_id: &str, url: &str) -> AppResult<()>;
     async fn set_webview_bounds(&self, webview_id: &str, bounds: ViewportBounds) -> AppResult<()>;
     async fn set_webview_visible(&self, webview_id: &str, visible: bool) -> AppResult<()>;
+    async fn hide_all_webviews_except(&self, keep_ids: &[String]) -> AppResult<()>;
     async fn destroy_webview(&self, webview_id: &str) -> AppResult<()>;
     async fn set_zoom(&self, webview_id: &str, zoom_factor: f64) -> AppResult<()>;
     async fn history_action(&self, webview_id: &str, action: HistoryAction) -> AppResult<()>;
     async fn set_always_on_top(&self, pinned: bool) -> AppResult<()>;
     async fn set_overlay_window(&self, mode: OverlayMode, opacity: Option<f64>) -> AppResult<()>;
+    async fn sync_dock_window(&self, _width: f64, _height: f64, _visible: bool) -> AppResult<()> {
+        Ok(())
+    }
     async fn set_muted(&self, webview_id: &str, muted: bool) -> AppResult<()>;
     async fn find_in_page(
         &self,

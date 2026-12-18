@@ -108,6 +108,19 @@ impl WebviewController for MockWebviewController {
         Ok(())
     }
 
+    async fn hide_all_webviews_except(&self, keep_ids: &[String]) -> AppResult<()> {
+        let mut guard = self
+            .webviews
+            .lock()
+            .map_err(|_| AppError::internal_toast("웹뷰 상태를 기록할 수 없습니다."))?;
+        for (id, entry) in guard.iter_mut() {
+            if !keep_ids.iter().any(|keep| keep == id) {
+                entry.visible = false;
+            }
+        }
+        Ok(())
+    }
+
     async fn destroy_webview(&self, webview_id: &str) -> AppResult<()> {
         let mut guard = self
             .webviews
