@@ -2,6 +2,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import type { AppErrorDto } from '../types/ipc';
 import { classifyErrorUx, normalizeAppError } from '../utils/errorClassifier';
+import { logFrontend } from '../utils/frontendLogger';
 import { createTraceId, isTauriRuntime } from '../utils/runtime';
 import { useFeedbackStore } from './feedbackStore';
 
@@ -46,8 +47,8 @@ export async function invokeCommand<T>(
     const elapsedMs = Math.round(
       (typeof performance !== 'undefined' ? performance.now() : Date.now()) - startedAt,
     );
-    if (typeof console !== 'undefined' && isTauriRuntime()) {
-      console.debug(`[IPC][${traceId}] ok cmd=${cmd} elapsedMs=${elapsedMs}`);
+    if (!options?.invoker && isTauriRuntime() && cmd !== 'app_log_frontend') {
+      logFrontend('INFO', 'ipc_client', `ok cmd=${cmd} elapsedMs=${elapsedMs}`, traceId);
     }
     return result;
   } catch (rawError) {
@@ -56,9 +57,12 @@ export async function invokeCommand<T>(
     const elapsedMs = Math.round(
       (typeof performance !== 'undefined' ? performance.now() : Date.now()) - startedAt,
     );
-    if (typeof console !== 'undefined') {
-      console.warn(
-        `[IPC][${traceId}] err cmd=${cmd} code=${normalized.code} elapsedMs=${elapsedMs}`,
+    if (!options?.invoker && isTauriRuntime() && cmd !== 'app_log_frontend') {
+      logFrontend(
+        'ERROR',
+        'ipc_client',
+        `err cmd=${cmd} code=${normalized.code} message=${normalized.message} elapsedMs=${elapsedMs}`,
+        traceId,
       );
     }
 

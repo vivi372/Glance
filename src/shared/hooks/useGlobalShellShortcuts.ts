@@ -1,6 +1,8 @@
 import { useEffect } from 'react';
+import { emitTo } from '@tauri-apps/api/event';
 import { listenEvent } from '../api/tauriClient';
 import type { Unit6PublishingBindings } from '../types/publishingBindings';
+import { isTauriRuntime } from '../utils/runtime';
 
 interface UseGlobalShellShortcutsOptions {
   bindings?: Unit6PublishingBindings;
@@ -40,6 +42,7 @@ interface UseGlobalShellShortcutsOptions {
   openInternalTab: (kind: 'settings' | 'downloads') => void;
   handleRefresh: () => void;
   handleToggleSplitMode: () => void;
+  onRequestDockFocus?: (kind: 'address' | 'find') => void;
 }
 
 /**
@@ -84,6 +87,7 @@ export function useGlobalShellShortcuts(opts: UseGlobalShellShortcutsOptions): v
     openInternalTab,
     handleRefresh,
     handleToggleSplitMode,
+    onRequestDockFocus,
   } = opts;
 
   useEffect(() => {
@@ -141,6 +145,14 @@ export function useGlobalShellShortcuts(opts: UseGlobalShellShortcutsOptions): v
           }
         } else if (key === 'l') {
           e.preventDefault();
+          if (bindings?.isTauri && isTauriRuntime()) {
+            if (onRequestDockFocus) {
+              onRequestDockFocus('address');
+            } else {
+              void emitTo('dock', 'browser:dock_focus_address', {}).catch(() => {});
+            }
+            return;
+          }
           revealDockNow();
           setDockExpanded(true);
           setTimeout(() => {
@@ -161,6 +173,14 @@ export function useGlobalShellShortcuts(opts: UseGlobalShellShortcutsOptions): v
           openInternalTab('downloads');
         } else if (key === 'f') {
           e.preventDefault();
+          if (bindings?.isTauri && isTauriRuntime()) {
+            if (onRequestDockFocus) {
+              onRequestDockFocus('find');
+            } else {
+              void emitTo('dock', 'browser:dock_focus_find', {}).catch(() => {});
+            }
+            return;
+          }
           setFindBarOpen((prev: boolean) => !prev);
         } else if (key === 'r') {
           e.preventDefault();

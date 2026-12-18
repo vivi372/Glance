@@ -21,6 +21,7 @@ import type {
   ReaderContentDto,
   ResolvedTheme,
   SiteBoostDto,
+  SettingsTestConnectionResponse,
   SitePermissionDecision,
   SitePermissionDto,
   SitePermissionType,
@@ -167,14 +168,14 @@ export interface Unit6PublishingBindings {
     baseUrl?: string;
     model: string;
     apiKey?: string;
-  }) => Promise<void> | void;
+  }) => Promise<SettingsTestConnectionResponse | undefined> | void;
   onSaveProvider?: (params: {
     providerType: ProviderType;
     baseUrl?: string;
     model: string;
     apiKey?: string;
     setActive: boolean;
-  }) => Promise<void> | void;
+  }) => Promise<unknown> | void;
   onCancelDownload?: (downloadId: string) => Promise<void> | void;
   onOpenDownload?: (downloadId: string) => Promise<void> | void;
   onOpenDownloadFolder?: (downloadId: string) => Promise<void> | void;

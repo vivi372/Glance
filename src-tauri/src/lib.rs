@@ -140,6 +140,32 @@ impl AiEventEmitter for TauriAiEmitter {
     }
 }
 
+#[tauri::command]
+fn app_is_ready(state: tauri::State<'_, AppState>) -> bool {
+    let _ = &*state;
+    true
+}
+
+#[tauri::command]
+fn app_log_frontend(level: String, trace_id: String, target: String, message: String) {
+    let safe_target = if target.starts_with("frontend::") {
+        target
+    } else {
+        format!("frontend::{target}")
+    };
+    let truncated = if message.chars().count() > 800 {
+        let head: String = message.chars().take(800).collect();
+        format!("{head}...(총 {}자)", message.chars().count())
+    } else {
+        message
+    };
+    match level.to_uppercase().as_str() {
+        "ERROR" => log_error(&trace_id, &safe_target, &truncated),
+        "WARN" => shared::logger::log_warn(&trace_id, &safe_target, &truncated),
+        _ => log_info(&trace_id, &safe_target, &truncated),
+    }
+}
+
 pub fn run() {
     let builder = tauri::Builder::default()
         .setup(|app| {
@@ -287,30 +313,50 @@ pub fn run() {
             });
 
             #[cfg(windows)]
-            if let (Some(main_win), Some(overlay)) = (
-                app.get_window("main"),
-                app.get_webview_window("ai_overlay"),
-            ) {
-                if let (Ok(main_hwnd), Ok(ov_hwnd)) = (main_win.hwnd(), overlay.hwnd()) {
+            if let Some(main_win) = app.get_window("main") {
+                if let Ok(main_hwnd) = main_win.hwnd() {
                     use windows_sys::Win32::UI::WindowsAndMessaging::{
                         SetWindowLongPtrW, SetWindowPos, GWLP_HWNDPARENT, SWP_FRAMECHANGED,
                         SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
                     };
-                    unsafe {
-                        SetWindowLongPtrW(ov_hwnd.0 as _, GWLP_HWNDPARENT, main_hwnd.0 as isize);
-                        SetWindowPos(
-                            ov_hwnd.0 as _,
-                            std::ptr::null_mut(),
-                            0,
-                            0,
-                            0,
-                            0,
-                            SWP_NOMOVE
-                                | SWP_NOSIZE
-                                | SWP_NOZORDER
-                                | SWP_NOACTIVATE
-                                | SWP_FRAMECHANGED,
-                        );
+                    for label in ["ai_overlay", "dock"] {
+                        if let Some(child_win) = app.get_webview_window(label) {
+                            if let Ok(child_hwnd) = child_win.hwnd() {
+                                unsafe {
+                                    SetWindowLongPtrW(
+                                        child_hwnd.0 as _,
+                                        GWLP_HWNDPARENT,
+                                        main_hwnd.0 as isize,
+                                    );
+                                    SetWindowPos(
+                                        child_hwnd.0 as _,
+                                        std::ptr::null_mut(),
+                                        0,
+                                        0,
+                                        0,
+                                        0,
+                                        SWP_NOMOVE
+                                            | SWP_NOSIZE
+                                            | SWP_NOZORDER
+                                            | SWP_NOACTIVATE
+                                            | SWP_FRAMECHANGED,
+                                    );
+                                }
+                            }
+                        }
+                    }
+                    if let (Some(dock), Ok(mp), Ok(ms), Ok(ds), Ok(scale)) = (
+                        app.get_webview_window("dock"),
+                        main_win.inner_position(),
+                        main_win.inner_size(),
+                        app.get_webview_window("dock")
+                            .map(|d| d.outer_size())
+                            .unwrap_or(Ok(tauri::PhysicalSize::new(520, 64))),
+                        main_win.scale_factor(),
+                    ) {
+                        let x = mp.x + ((ms.width as i32 - ds.width as i32) / 2);
+                        let y = mp.y + ms.height as i32 - ds.height as i32 - (12.0 * scale) as i32;
+                        let _ = dock.set_position(tauri::PhysicalPosition::new(x, y));
                     }
                 }
             }
@@ -319,6 +365,8 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            app_is_ready,
+            app_log_frontend,
             domains::settings::controller::settings_get_all,
             domains::settings::controller::settings_update,
             domains::settings::controller::settings_test_connection,
@@ -371,6 +419,8 @@ pub fn run() {
             domains::browser::controller::browser_open_download_file,
             domains::browser::controller::browser_open_download_folder,
             domains::browser::controller::browser_clear_download_history,
+            domains::browser::controller::browser_get_tab_thumbnails,
+            domains::browser::controller::browser_sync_dock_window,
             domains::ai_agent::controller::ai_set_overlay_window,
             domains::ai_agent::controller::ai_get_active_session,
             domains::ai_agent::controller::ai_reset_session,
@@ -393,6 +443,9 @@ pub fn run() {
                             if let Some(overlay) = window.app_handle().get_webview_window("ai_overlay") {
                                 let _ = overlay.close();
                             }
+                            if let Some(dock) = window.app_handle().get_webview_window("dock") {
+                                let _ = dock.close();
+                            }
                             window.app_handle().exit(0);
                             return;
                         }
@@ -406,20 +459,36 @@ pub fn run() {
                             };
                             if let Some((dx, dy)) = delta {
                                 if dx != 0 || dy != 0 {
-                                    if let Some(overlay) =
-                                        window.app_handle().get_webview_window("ai_overlay")
-                                    {
-                                        if overlay.is_visible().unwrap_or(false) {
-                                            if let Ok(ov_pos) = overlay.outer_position() {
-                                                let _ = overlay.set_position(
-                                                    tauri::PhysicalPosition::new(
-                                                        ov_pos.x + dx,
-                                                        ov_pos.y + dy,
-                                                    ),
-                                                );
+                                    for label in ["ai_overlay", "dock"] {
+                                        if let Some(child_win) =
+                                            window.app_handle().get_webview_window(label)
+                                        {
+                                            if child_win.is_visible().unwrap_or(false) {
+                                                if let Ok(c_pos) = child_win.outer_position() {
+                                                    let _ = child_win.set_position(
+                                                        tauri::PhysicalPosition::new(
+                                                            c_pos.x + dx,
+                                                            c_pos.y + dy,
+                                                        ),
+                                                    );
+                                                }
                                             }
                                         }
                                     }
+                                }
+                            }
+                        }
+                        tauri::WindowEvent::Resized(_) => {
+                            if let (Some(dock), Ok(mp), Ok(ms), Ok(scale)) = (
+                                window.app_handle().get_webview_window("dock"),
+                                window.inner_position(),
+                                window.inner_size(),
+                                window.scale_factor(),
+                            ) {
+                                if let Ok(ds) = dock.outer_size() {
+                                    let x = mp.x + ((ms.width as i32 - ds.width as i32) / 2);
+                                    let y = mp.y + ms.height as i32 - ds.height as i32 - (12.0 * scale) as i32;
+                                    let _ = dock.set_position(tauri::PhysicalPosition::new(x, y));
                                 }
                             }
                         }

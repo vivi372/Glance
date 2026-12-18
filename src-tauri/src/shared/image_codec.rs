@@ -26,6 +26,25 @@ pub fn resize_to_vision_jpeg(image_bytes: &[u8]) -> AppResult<Vec<u8>> {
     Ok(out)
 }
 
+/// 탭 스위처 카드용 저해상도 썸네일(긴 변 480px, JPEG 70%)을 생성합니다.
+pub fn resize_to_thumbnail_jpeg(image_bytes: &[u8]) -> AppResult<Vec<u8>> {
+    let img = image::load_from_memory(image_bytes)
+        .map_err(|_| AppError::internal_toast("썸네일 이미지를 처리할 수 없습니다."))?;
+    let (w, h) = (img.width(), img.height());
+    let resized = if w.max(h) > 480 {
+        img.resize(480, 480, FilterType::Triangle)
+    } else {
+        img
+    };
+
+    let mut out = Vec::new();
+    let mut encoder = JpegEncoder::new_with_quality(&mut out, 70);
+    encoder
+        .encode_image(&resized)
+        .map_err(|_| AppError::internal_toast("썸네일 이미지를 변환할 수 없습니다."))?;
+    Ok(out)
+}
+
 /// 원본 이미지에서 지정 영역을 크롭한 뒤 JPEG 80%로 인코딩합니다.
 pub fn crop_region_jpeg(
     image_bytes: &[u8],

@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
+import { isTauriRuntime } from '../../../shared/utils/runtime';
 import type { Unit6PublishingBindings } from '../../../shared/types/publishingBindings';
+import { browserApi } from '../api/browserApi';
 
 interface UseBrowserShellSyncOptions {
   bindings?: Unit6PublishingBindings;
@@ -78,6 +80,22 @@ export function useBrowserShellSync({
       bindings.viewportRef.current = mainStageRef.current;
       if (wasNull) {
         window.dispatchEvent(new Event('resize'));
+        if (bindings.isTauri && isTauriRuntime()) {
+          const rect = mainStageRef.current.getBoundingClientRect();
+          if (rect.width > 0 && rect.height > 0) {
+            void browserApi
+              .setViewportBounds(
+                {
+                  x: Math.round(rect.left),
+                  y: Math.round(rect.top),
+                  width: Math.round(rect.width),
+                  height: Math.round(rect.height),
+                },
+                { suppressAutoFeedback: true },
+              )
+              .catch(() => {});
+          }
+        }
       }
     }
     bindings?.onActiveUrlChange?.(activeTab?.url);

@@ -571,3 +571,77 @@ pub async fn browser_clear_download_history(
     }
 }
 
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TabThumbnailsResponse {
+    pub thumbnails: std::collections::HashMap<String, String>,
+}
+
+#[tauri::command]
+pub async fn browser_get_tab_thumbnails(
+    state: State<'_, AppState>,
+) -> AppResult<TabThumbnailsResponse> {
+    let trace_id = Uuid::new_v4().to_string();
+    let started = Instant::now();
+    match state.browser.get_tab_thumbnails().await {
+        Ok(thumbnails) => {
+            log_ipc_ok(
+                &trace_id,
+                "browser::controller",
+                "browser_get_tab_thumbnails",
+                "{}",
+                &format!("count={}", thumbnails.len()),
+                started.elapsed().as_millis(),
+            );
+            Ok(TabThumbnailsResponse { thumbnails })
+        }
+        Err(err) => {
+            log_ipc_err(
+                &trace_id,
+                "browser::controller",
+                "browser_get_tab_thumbnails",
+                "{}",
+                &err,
+                started.elapsed().as_millis(),
+            );
+            Err(err)
+        }
+    }
+}
+
+#[tauri::command]
+pub async fn browser_sync_dock_window(
+    state: State<'_, AppState>,
+    width: f64,
+    height: f64,
+    visible: bool,
+) -> AppResult<BrowserSuccessResponse> {
+    let trace_id = Uuid::new_v4().to_string();
+    let started = Instant::now();
+    let params = format!("width={width},height={height},visible={visible}");
+    match state.browser.sync_dock_window(width, height, visible).await {
+        Ok(success) => {
+            log_ipc_ok(
+                &trace_id,
+                "browser::controller",
+                "browser_sync_dock_window",
+                &params,
+                &format!("success={success}"),
+                started.elapsed().as_millis(),
+            );
+            Ok(BrowserSuccessResponse { success })
+        }
+        Err(err) => {
+            log_ipc_err(
+                &trace_id,
+                "browser::controller",
+                "browser_sync_dock_window",
+                &params,
+                &err,
+                started.elapsed().as_millis(),
+            );
+            Err(err)
+        }
+    }
+}
+

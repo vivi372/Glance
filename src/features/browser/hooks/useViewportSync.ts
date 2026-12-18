@@ -76,12 +76,12 @@ export function useViewportSync({
       const el = containerRef.current;
       if (!el) return;
       const rect = el.getBoundingClientRect();
-      const reservedBottom = dockAutoHide ? 0 : DOCK_RESERVED_HEIGHT;
+      // Framed Canvas 컨테이너 자체가 dockAutoHide 여부에 따라 하단 패딩(pb-[68px]/pb-2)을 가지므로 rect를 그대로 사용
       const bounds = {
         x: Math.round(rect.left),
         y: Math.round(rect.top),
         width: Math.max(0, Math.round(rect.width)),
-        height: Math.max(0, Math.round(rect.height) - reservedBottom),
+        height: Math.max(0, Math.round(rect.height)),
       };
       const prev = lastBoundsRef.current;
       if (
@@ -133,6 +133,7 @@ export function useViewportSync({
 
     return () => {
       disposed = true;
+      lastBoundsRef.current = null;
       window.removeEventListener('resize', scheduleSyncBounds);
       observer?.disconnect();
       if (attachTimer !== null && typeof cancelAnimationFrame === 'function') {

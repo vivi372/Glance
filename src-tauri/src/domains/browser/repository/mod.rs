@@ -260,6 +260,7 @@ impl From<SiteBoostRow> for SiteBoostDto {
     }
 }
 
+#[derive(Clone)]
 pub struct BrowserRepository {
     pool: SqlitePool,
 }
@@ -633,6 +634,50 @@ impl BrowserRepository {
                 "요청한 탭을 찾을 수 없습니다.",
             ));
         }
+        Ok(())
+    }
+
+    pub async fn update_tab_url_and_title(
+        &self,
+        tab_id: &str,
+        url: &str,
+        title: Option<&str>,
+    ) -> AppResult<()> {
+        let now = Utc::now().to_rfc3339();
+        if let Some(t) = title.map(str::trim).filter(|s| !s.is_empty()) {
+            sqlx::query("UPDATE tabs SET url = ?, title = ?, updated_at = ? WHERE id = ?")
+                .bind(url)
+                .bind(t)
+                .bind(&now)
+                .bind(tab_id)
+                .execute(&self.pool)
+                .await
+                .map_err(|_| AppError::internal_toast("탭 주소 및 제목을 갱신할 수 없습니다."))?;
+        } else {
+            sqlx::query("UPDATE tabs SET url = ?, updated_at = ? WHERE id = ?")
+                .bind(url)
+                .bind(&now)
+                .bind(tab_id)
+                .execute(&self.pool)
+                .await
+                .map_err(|_| AppError::internal_toast("탭 주소를 갱신할 수 없습니다."))?;
+        }
+        Ok(())
+    }
+
+    pub async fn update_tab_title(&self, tab_id: &str, title: &str) -> AppResult<()> {
+        let trimmed = title.trim();
+        if trimmed.is_empty() {
+            return Ok(());
+        }
+        let now = Utc::now().to_rfc3339();
+        sqlx::query("UPDATE tabs SET title = ?, updated_at = ? WHERE id = ?")
+            .bind(trimmed)
+            .bind(&now)
+            .bind(tab_id)
+            .execute(&self.pool)
+            .await
+            .map_err(|_| AppError::internal_toast("탭 제목을 갱신할 수 없습니다."))?;
         Ok(())
     }
 

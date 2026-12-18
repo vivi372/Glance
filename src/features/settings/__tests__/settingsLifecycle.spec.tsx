@@ -3,6 +3,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as tauriClient from '../../../shared/api/tauriClient';
+import { SettingsAiSection } from '../components/SettingsAiSection';
 import { SettingsBoostsSection } from '../components/SettingsBoostsSection';
 import { useSettingsLifecycle } from '../containers/SettingsContainer';
 import { DEFAULT_APP_SETTINGS, useSettingsStore } from '../store/settingsStore';
@@ -134,5 +135,69 @@ describe('settings lifecycle integration', () => {
       toggleInput?.click();
     });
     expect(onUpsertBoost).not.toHaveBeenCalled();
+  });
+
+  it('SettingsAiSection이 BYOK 입력 폼(프로바이더·모델·API 키)을 렌더링하고 저장 및 연결 테스트를 호출한다', async () => {
+    const onSaveProvider = vi.fn().mockResolvedValue(undefined);
+    const onTestConnection = vi.fn().mockResolvedValue({
+      ok: true,
+      latencyMs: 42,
+      message: '연결 성공',
+    });
+
+    await act(async () => {
+      root.render(
+        <SettingsAiSection
+          primaryProvider="K-EXAONE 2.5"
+          setPrimaryProvider={vi.fn()}
+          syncedProviders={[]}
+          apiConfigured={false}
+          onTestConnection={onTestConnection}
+          onSaveProvider={onSaveProvider}
+          visionAutoSwitch={true}
+          setVisionAutoSwitch={vi.fn()}
+        />,
+      );
+    });
+
+    expect(container.textContent).not.toContain('미등록 (복구)');
+    const keyInput = container.querySelector('#byok-apikey-input') as HTMLInputElement | null;
+    expect(keyInput?.type).toBe('password');
+
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+      setter?.call(keyInput, 'sk-unit-test-key');
+      keyInput?.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+
+    const buttons = Array.from(container.querySelectorAll('button'));
+    const testBtn = buttons.find((b) => b.textContent?.includes('연결 테스트'));
+    const saveBtn = buttons.find((b) => b.textContent?.trim() === '저장');
+    expect(testBtn).toBeDefined();
+    expect(saveBtn).toBeDefined();
+
+    await act(async () => {
+      testBtn?.click();
+    });
+    expect(onTestConnection).toHaveBeenCalledWith(
+      expect.objectContaining({
+        providerType: 'openai_compat',
+        model: 'K-EXAONE 2.5',
+        apiKey: 'sk-unit-test-key',
+      }),
+    );
+    expect(container.textContent).toContain('42ms');
+
+    await act(async () => {
+      saveBtn?.click();
+    });
+    expect(onSaveProvider).toHaveBeenCalledWith(
+      expect.objectContaining({
+        providerType: 'openai_compat',
+        model: 'K-EXAONE 2.5',
+        apiKey: 'sk-unit-test-key',
+        setActive: true,
+      }),
+    );
   });
 });

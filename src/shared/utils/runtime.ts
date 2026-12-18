@@ -10,19 +10,31 @@ export function isTauriRuntime(): boolean {
   return typeof win.__TAURI_INTERNALS__ !== 'undefined';
 }
 
+export type GlanceWindowLabel = 'main' | 'ai_overlay' | 'dock';
+
 /**
- * 현재 창이 메인 브라우저 창(`main` 또는 비-Tauri 테스트 환경)인지 판별한다.
- * 보조 오버레이 창(`ai_overlay`)에서는 메인 브라우저 셸/뷰포트 동기화를 실행하지 않도록 격리한다.
+ * 현재 Tauri 창의 라벨(`main` | `ai_overlay` | `dock`)을 반환한다.
  */
-export function isMainBrowserWindow(): boolean {
+export function getTauriWindowLabel(): GlanceWindowLabel {
   if (!isTauriRuntime()) {
-    return true;
+    return 'main';
   }
   const win = window as unknown as {
     __TAURI_INTERNALS__?: { metadata?: { currentWindow?: { label?: string } } };
   };
   const label = win.__TAURI_INTERNALS__?.metadata?.currentWindow?.label;
-  return label !== 'ai_overlay';
+  if (label === 'ai_overlay' || label === 'dock') {
+    return label;
+  }
+  return 'main';
+}
+
+/**
+ * 현재 창이 메인 브라우저 창(`main` 또는 비-Tauri 테스트 환경)인지 판별한다.
+ * 보조 창(`ai_overlay`, `dock`)에서는 메인 브라우저 셸/뷰포트 동기화를 실행하지 않도록 격리한다.
+ */
+export function isMainBrowserWindow(): boolean {
+  return getTauriWindowLabel() === 'main';
 }
 
 /**

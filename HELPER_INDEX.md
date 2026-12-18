@@ -33,3 +33,7 @@
 | `features/browser/helpers/splitLayout` | `canEnableSplitView`, `clampSplitRatio`, `selectRepresentativeTab`, `resolveInternalPage`, `isInternalGlanceUrl` | 320px 2분할 폭 가드, 그룹 대표 탭 선택 및 `glance://` 내부 페이지 판별 |
 | `features/downloads/store/downloadsStore` | `computeDockDownloadProgress` | 진행 중 다운로드 항목 기반 하단 독 진행률 링(0~1) 계산 |
 | `features/ai_overlay/hooks/useAiOverlayWindow` | `resolveOverlayWindowParams` | `OverlayState` 및 포커스 상태 기반 `ai_set_overlay_window` 창 모드/불투명도 매핑 |
+| `shared/utils/runtime.ts` | `getTauriWindowLabel`, `isMainBrowserWindow` | 현재 Tauri 창 라벨(`main`\|`ai_overlay`\|`dock`) 판별 및 보조 창 격리 |
+| `shared/utils/frontendLogger.ts` | `logFrontend`, `maskSensitiveText`, `installGlobalErrorHandlers` | 민감 정보 마스킹 후 백엔드 `app_log_frontend`로 프론트 로그·전역 미처리 예외 브리지 |
+| `shared/ui/AppErrorBoundary.tsx` | `AppErrorBoundary` | 최상위 React 렌더링 오류 포착 및 백엔드 로깅·복구 화면 제공 |
+| `shared/image_codec.rs` | `resize_to_thumbnail_jpeg` | 탭 썸네일 캡처 이미지 480px JPEG Base64 변환 |
