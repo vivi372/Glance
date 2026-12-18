@@ -64,6 +64,38 @@ export function FloatingDock({
   suggestionIdx,
   tabs,
 }: any) {
+  const handleAddressKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if ((e.key === 'Tab' || e.key === 'ArrowRight') && autocompleteData.ghostSuffix) {
+      e.preventDefault();
+      setAddressDraft((v: any) => v + autocompleteData.ghostSuffix);
+      return;
+    }
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      setSuggestionIdx((i: any) => Math.min(autocompleteData.list.length - 1, i + 1));
+      return;
+    }
+    if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      setSuggestionIdx((i: any) => Math.max(-1, i - 1));
+      return;
+    }
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      if (suggestionIdx >= 0 && autocompleteData.list[suggestionIdx]) {
+        const pick = autocompleteData.list[suggestionIdx];
+        if (pick.tabId) {
+          assignActivePaneTab(pick.tabId);
+          setDockExpanded(false);
+        } else {
+          navigateToUrl(pick.url);
+        }
+      } else {
+        navigateToUrl(e.currentTarget.value + autocompleteData.ghostSuffix);
+      }
+    }
+  };
+
   return (
         <div
           onMouseEnter={revealDockNow}
@@ -331,31 +363,7 @@ export function FloatingDock({
                       setAddressDraft(e.target.value);
                       setSuggestionIdx(-1);
                     }}
-                    onKeyDown={(e) => {
-                      if ((e.key === 'Tab' || e.key === 'ArrowRight') && autocompleteData.ghostSuffix) {
-                        e.preventDefault();
-                        setAddressDraft((v: any) => v + autocompleteData.ghostSuffix);
-                      } else if (e.key === 'ArrowDown') {
-                        e.preventDefault();
-                        setSuggestionIdx((i: any) => Math.min(autocompleteData.list.length - 1, i + 1));
-                      } else if (e.key === 'ArrowUp') {
-                        e.preventDefault();
-                        setSuggestionIdx((i: any) => Math.max(-1, i - 1));
-                      } else if (e.key === 'Enter') {
-                        e.preventDefault();
-                        if (suggestionIdx >= 0 && autocompleteData.list[suggestionIdx]) {
-                          const pick = autocompleteData.list[suggestionIdx];
-                          if (pick.tabId) {
-                            assignActivePaneTab(pick.tabId);
-                            setDockExpanded(false);
-                          } else {
-                            navigateToUrl(pick.url);
-                          }
-                        } else {
-                          navigateToUrl(e.currentTarget.value + autocompleteData.ghostSuffix);
-                        }
-                      }
-                    }}
+                    onKeyDown={handleAddressKeyDown}
                     onFocus={(e) => {
                       e.currentTarget.select();
                     }}

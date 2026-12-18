@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
 import { emitTo, listen } from '@tauri-apps/api/event';
 import { isTauriRuntime } from './shared/utils/runtime';
 import type { Unit6PublishingBindings } from './shared/types/publishingBindings';
@@ -342,6 +342,7 @@ export function AppShell({ bindings }: { bindings?: Unit6PublishingBindings } = 
           const { type, payload } = event.payload;
           if (type === 'navigate') ba.navigateToUrl(String(payload ?? ''));
           else if (type === 'loadingPulse') state.setIsLoadingPage(true);
+          else if (type === 'stopLoading') state.setIsLoadingPage(false);
           else if (type === 'activateTab') ba.assignActivePaneTab(String(payload ?? ''));
           else if (type === 'newTab') ba.handleNewTab();
           else if (type === 'refresh') ba.handleRefresh();
@@ -388,6 +389,7 @@ export function AppShell({ bindings }: { bindings?: Unit6PublishingBindings } = 
           overlayState: bd?.aiOverlay?.overlayState ?? 'Idle',
         }).catch(() => {});
       });
+      void emitTo('dock', 'browser:dock_ping', {}).catch(() => {});
     };
 
     void setup();
@@ -398,15 +400,17 @@ export function AppShell({ bindings }: { bindings?: Unit6PublishingBindings } = 
     };
   }, [isTauriEnv]);
 
+  const handleShellRootClick = useCallback(() => {
+    handleRootClick();
+    if (isTauriEnv) {
+      void emitTo('dock', 'browser:dock_collapse', {}).catch(() => {});
+    }
+  }, [handleRootClick, isTauriEnv]);
+
   return (
     <div
       style={{ ...themeVars, fontFamily: '"Pretendard Variable", "Inter", -apple-system, sans-serif' }}
-      onClick={() => {
-        handleRootClick();
-        if (isTauriEnv) {
-          void emitTo('dock', 'browser:dock_collapse', {}).catch(() => {});
-        }
-      }}
+      onClick={handleShellRootClick}
       className="h-screen w-screen overflow-hidden flex flex-col bg-[var(--bg-frame)] text-[var(--text-primary)] select-none"
     >
       {activeBoostCss && <style>{activeBoostCss}</style>}

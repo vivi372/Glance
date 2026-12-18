@@ -43,7 +43,8 @@ export function SettingsAiSection({
     setModel(activeSaved.model || primaryProvider || 'K-EXAONE 2.5');
   }, [activeSaved, primaryProvider]);
 
-  const hasSavedKey = Boolean(activeSaved?.hasApiKey || apiConfigured);
+  const selectedSaved = syncedProviders.find((p: any) => p.providerType === providerType) ?? activeSaved;
+  const hasSavedKey = Boolean(selectedSaved?.hasApiKey || (selectedSaved?.isActive && apiConfigured));
   const canSave = Boolean(model.trim()) && (providerType === 'ollama' || Boolean(apiKey.trim()) || hasSavedKey);
 
   const handleProviderTypeChange = (nextType: ProviderType) => {
@@ -94,6 +95,8 @@ export function SettingsAiSection({
         setActive: true,
       });
       setApiKey('');
+    } catch {
+      // 에러 피드백은 공통 IPC 래퍼(TOAST/MODAL)에서 처리
     } finally {
       setIsSaving(false);
     }

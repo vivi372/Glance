@@ -31,8 +31,6 @@ export function computeShouldShowWebview(input: WebviewVisibilityInput): boolean
   );
 }
 
-export const DOCK_RESERVED_HEIGHT = 64;
-
 export interface UseViewportSyncOptions {
   containerRef: RefObject<HTMLElement | null>;
   activeUrl?: string;
@@ -76,7 +74,7 @@ export function useViewportSync({
       const el = containerRef.current;
       if (!el) return;
       const rect = el.getBoundingClientRect();
-      // Framed Canvas 컨테이너 자체가 dockAutoHide 여부에 따라 하단 패딩(pb-[68px]/pb-2)을 가지므로 rect를 그대로 사용
+      // 별도 투명 플로팅 dock 창을 사용하므로 메인 웹뷰 스테이지 영역 전체 사각형을 그대로 동기화
       const bounds = {
         x: Math.round(rect.left),
         y: Math.round(rect.top),

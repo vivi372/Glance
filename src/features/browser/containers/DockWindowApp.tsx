@@ -5,7 +5,6 @@ import { getThemeVars } from '../../../shared/constants/designTokens';
 import { invokeCommand, listenEvent } from '../../../shared/api/tauriClient';
 import type { BrowserFindResultPayload } from '../../../shared/types/ipc';
 import type { Unit6PublishingBindings } from '../../../shared/types/publishingBindings';
-import { aiOverlayApi } from '../../ai_overlay/api/aiOverlayApi';
 import { browserApi } from '../api/browserApi';
 import { FloatingDock } from '../components/FloatingDock';
 
@@ -120,14 +119,25 @@ export function DockWindowApp() {
           overlayState: payload?.mode === 'hidden' ? 'Idle' : 'Launcher',
         }));
       });
+      const u5 = await listen('browser:dock_collapse', () => {
+        if (cancelled) return;
+        setDockExpanded(false);
+        setDockMoreOpen(false);
+      });
+      const u6 = await listen('browser:dock_ping', () => {
+        if (cancelled) return;
+        void emitTo('main', 'browser:dock_ready', {}).catch(() => {});
+      });
       if (cancelled) {
         u1();
         u2();
         u3();
         u4();
+        u5();
+        u6();
         return;
       }
-      unlisteners.push(u1, u2, u3, u4);
+      unlisteners.push(u1, u2, u3, u4, u5, u6);
       setDockReady(true);
       void emitTo('main', 'browser:dock_ready', {}).catch(() => {});
 
@@ -282,16 +292,8 @@ export function DockWindowApp() {
         }
       }
     };
-    let unlistenCollapse: (() => void) | undefined;
-    void listen('browser:dock_collapse', () => {
-      setDockExpanded(false);
-      setDockMoreOpen(false);
-    }).then((fn) => {
-      unlistenCollapse = fn;
-    });
     window.addEventListener('keydown', onKeyDown);
     return () => {
-      unlistenCollapse?.();
       window.removeEventListener('keydown', onKeyDown);
     };
   }, [dockExpanded, dockMoreOpen, findBarOpen]);
@@ -351,12 +353,13 @@ export function DockWindowApp() {
         onRetryLastMessage: () => {},
         onOpenSettings: () => sendMainCommand('openInternalTab', 'settings'),
         onSetOverlayState: (state) => {
-          void aiOverlayApi
-            .setOverlayWindow(
-              state === 'Idle' ? { mode: 'hidden', opacity: 0 } : { mode: 'command_bar', opacity: 0.85 },
-              { suppressAutoFeedback: true },
-            )
-            .catch(() => {});
+          void invokeCommand(
+            'ai_set_overlay_window',
+            state === 'Idle'
+              ? { mode: 'hidden', opacity: 0 }
+              : { mode: 'command_bar', opacity: 0.85 },
+            { suppressAutoFeedback: true },
+          ).catch(() => {});
         },
         onSetOverlayFocused: () => {},
       },
@@ -364,17 +367,88 @@ export function DockWindowApp() {
     [dockState.findResult, dockState.overlayState, dockState.translatedByTab, sendMainCommand],
   );
 
+  const handleNavigateToUrl = useCallback(
+    (url: string) => {
+      const trimmed = (url || '').trim();
+      setDockExpanded(false);
+      setDockMoreOpen(false);
+      if (!trimmed) return;
+      if (trimmed === 'glance://settings') {
+        sendMainCommand('openInternalTab', 'settings');
+        return;
+      }
+      if (trimmed === 'glance://downloads') {
+        sendMainCommand('openInternalTab', 'downloads');
+        return;
+      }
+      if (dockState.activeTabId) {
+        void browserApi.navigate(dockState.activeTabId, trimmed).catch(() => {});
+        sendMainCommand('loadingPulse');
+        return;
+      }
+      void browserApi
+        .getTabs({ suppressAutoFeedback: true })
+        .then((res) => {
+          const active = res?.tabs?.find((t: any) => t.isActive) ?? res?.tabs?.[0];
+          if (active?.id) {
+            return browserApi.navigate(active.id, trimmed);
+          }
+          sendMainCommand('navigate', trimmed);
+          return undefined;
+        })
+        .catch(() => sendMainCommand('navigate', trimmed));
+    },
+    [dockState.activeTabId, sendMainCommand],
+  );
+
+  const handleOpenInternalTab = useCallback(
+    (kind: 'settings' | 'downloads') => {
+      setDockMoreOpen(false);
+      sendMainCommand('openInternalTab', kind);
+    },
+    [sendMainCommand],
+  );
+
+  const handleSetAiStageFromDock = useCallback((stage: string) => {
+    if (stage === 'command') {
+      void invokeCommand(
+        'ai_set_overlay_window',
+        { mode: 'command_bar', opacity: 0.85 },
+        { suppressAutoFeedback: true },
+      ).catch(() => {});
+    }
+  }, []);
+
+  const handleSetLoadingFromDock = useCallback(
+    (loading: boolean) => {
+      if (!loading && dockState.activeTabId) {
+        void browserApi.historyAction(dockState.activeTabId, 'stop').catch(() => {});
+        sendMainCommand('stopLoading');
+      }
+    },
+    [dockState.activeTabId, sendMainCommand],
+  );
+
+  const handleSetTabSwitcherFromDock = useCallback(
+    (open: boolean) => {
+      if (open) sendMainCommand('openSwitcher');
+    },
+    [sendMainCommand],
+  );
+
+  const handleMouseEnterDock = useCallback(() => {
+    if (dockState.dockAutoHide && !(dockState.dockVisible || dockExpanded || dockMoreOpen || findBarOpen)) {
+      sendMainCommand('revealDock');
+    }
+  }, [dockState.dockAutoHide, dockState.dockVisible, dockExpanded, dockMoreOpen, findBarOpen, sendMainCommand]);
+
   const themeVars = getThemeVars(dockState.darkMode);
   const isShown = dockState.dockVisible || dockExpanded || dockMoreOpen || findBarOpen;
 
   return (
     <div
       style={{ ...themeVars, background: 'transparent' }}
-      onMouseEnter={() => {
-        if (dockState.dockAutoHide && !isShown) {
-          sendMainCommand('revealDock');
-        }
-      }}
+      onMouseEnter={handleMouseEnterDock}
       className="w-screen h-screen flex items-end justify-center pb-1 bg-transparent overflow-hidden select-none"
     >
       <div
@@ -406,58 +480,24 @@ export function DockWindowApp() {
           handleToggleSplitMode={() => sendMainCommand('toggleSplit')}
           handleToggleTranslate={() => sendMainCommand('toggleTranslate')}
           isLoadingPage={dockState.isLoadingPage}
-          navigateToUrl={(url: string) => {
-            const trimmed = (url || '').trim();
-            setDockExpanded(false);
-            setDockMoreOpen(false);
-            if (!trimmed) return;
-            if (trimmed === 'glance://settings') {
-              sendMainCommand('openInternalTab', 'settings');
-              return;
-            }
-            if (trimmed === 'glance://downloads') {
-              sendMainCommand('openInternalTab', 'downloads');
-              return;
-            }
-            if (dockState.activeTabId) {
-              void browserApi.navigate(dockState.activeTabId, trimmed).catch(() => {});
-              sendMainCommand('loadingPulse');
-            } else {
-              void browserApi
-                .getTabs({ suppressAutoFeedback: true })
-                .then((res) => {
-                  const active = res?.tabs?.find((t: any) => t.isActive) ?? res?.tabs?.[0];
-                  if (active?.id) {
-                    return browserApi.navigate(active.id, trimmed);
-                  }
-                  sendMainCommand('navigate', trimmed);
-                  return undefined;
-                })
-                .catch(() => sendMainCommand('navigate', trimmed));
-            }
-          }}
-          openInternalTab={(kind: 'settings' | 'downloads') => {
-            setDockMoreOpen(false);
-            sendMainCommand('openInternalTab', kind);
-          }}
+          navigateToUrl={handleNavigateToUrl}
+          openInternalTab={handleOpenInternalTab}
           pinned={dockState.pinned}
           revealDockNow={() => sendMainCommand('revealDock')}
           scheduleDockHide={() => sendMainCommand('scheduleDockHide')}
           setAddressDraft={setAddressDraft}
-          setAiStage={() => {}}
+          setAiStage={handleSetAiStageFromDock}
           setCmdAiMode={() => {}}
           setDockExpanded={setDockExpanded}
           setDockMoreOpen={setDockMoreOpen}
           setDomainHovered={setDomainHovered}
           setFindBarOpen={setFindBarOpen}
           setFindQuery={setFindQuery}
-          setIsLoadingPage={() => {}}
+          setIsLoadingPage={handleSetLoadingFromDock}
           setPinned={(val: boolean) => sendMainCommand('setPinned', val)}
           setSuggestionIdx={setSuggestionIdx}
           setSwitcherViaCtrlTab={() => {}}
-          setTabSwitcherOpen={(open: boolean) => {
-            if (open) sendMainCommand('openSwitcher');
-          }}
+          setTabSwitcherOpen={handleSetTabSwitcherFromDock}
           showToast={(msg: string) => sendMainCommand('toast', msg)}
           splitTabId={dockState.splitTabId}
           suggestionIdx={suggestionIdx}

@@ -245,7 +245,7 @@ pub struct BrowserService {
     download: Arc<dyn DownloadClient>,
     context_reader: Arc<ContextReaderService>,
     adblock_store: AdblockConfigStore,
-    state: Mutex<BrowserRuntimeState>,
+    state: Arc<Mutex<BrowserRuntimeState>>,
     timeout_tasks: Mutex<HashMap<String, JoinHandle<()>>>,
     closed_tabs: Mutex<Vec<ClosedTabSnapshot>>,
     recent_queries: Mutex<Vec<String>>,
@@ -287,7 +287,7 @@ impl BrowserService {
             download,
             context_reader,
             adblock_store,
-            state: Mutex::new(BrowserRuntimeState::default()),
+            state: Arc::new(Mutex::new(BrowserRuntimeState::default())),
             timeout_tasks: Mutex::new(HashMap::new()),
             closed_tabs: Mutex::new(Vec::new()),
             recent_queries: Mutex::new(Vec::new()),
@@ -1046,9 +1046,18 @@ impl WebviewRuntimeHooks for BrowserService {
         if !is_internal_glance_url(url) && url != "about:blank" {
             let webview = Arc::clone(&self.webview);
             let thumbs = Arc::clone(&self.thumbnails);
+            let state = Arc::clone(&self.state);
             let tid_cap = tab_id.to_string();
             tauri::async_runtime::spawn(async move {
                 tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+                let can_capture = state.lock().ok().is_some_and(|g| {
+                    g.webview_visible
+                        && (g.active_tab_id.as_deref() == Some(tid_cap.as_str())
+                            || g.split_tab_id.as_deref() == Some(tid_cap.as_str()))
+                });
+                if !can_capture {
+                    return;
+                }
                 if let Ok(png) = webview.capture_screenshot_png(&tid_cap, false).await {
                     if !png.is_empty() {
                         if let Ok(jpeg) = crate::shared::image_codec::resize_to_thumbnail_jpeg(&png) {

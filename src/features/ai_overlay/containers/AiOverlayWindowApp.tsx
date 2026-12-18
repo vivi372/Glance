@@ -91,6 +91,14 @@ export function AiOverlayWindowApp() {
       if (cancelled) return;
       void refreshActiveTabs();
       if (payload?.mode === 'command_bar') {
+        void aiOverlayApi
+          .getActiveSession({ suppressAutoFeedback: true })
+          .then((res) => {
+            if (!cancelled && res) {
+              aiOverlayState.hydrateSession(res.session, res.isConfigured, res.isAutonomous);
+            }
+          })
+          .catch(() => {});
         aiOverlayState.setOverlayState('Launcher');
         setCmdAiMode(true);
         setAiStage('command');
