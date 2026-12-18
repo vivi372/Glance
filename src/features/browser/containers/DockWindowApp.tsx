@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { emitTo, listen } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { getThemeVars } from '../../../shared/constants/designTokens';
+import { logFrontend } from '../../../shared/utils/frontendLogger';
 import { invokeCommand, listenEvent } from '../../../shared/api/tauriClient';
 import type { BrowserFindResultPayload } from '../../../shared/types/ipc';
 import type { Unit6PublishingBindings } from '../../../shared/types/publishingBindings';
@@ -96,6 +97,7 @@ export function DockWindowApp() {
       });
       const u2 = await listen('browser:dock_focus_address', () => {
         if (cancelled) return;
+        logFrontend('INFO', 'lifecycle::dock', 'event=browser:dock_focus_address');
         setDockMoreOpen(false);
         setFindBarOpen(false);
         setDockExpanded(true);
@@ -107,6 +109,7 @@ export function DockWindowApp() {
       });
       const u3 = await listen('browser:dock_focus_find', () => {
         if (cancelled) return;
+        logFrontend('INFO', 'lifecycle::dock', 'event=browser:dock_focus_find');
         setDockMoreOpen(false);
         setDockExpanded(false);
         setFindBarOpen(true);

@@ -147,7 +147,13 @@ fn app_is_ready(state: tauri::State<'_, AppState>) -> bool {
 }
 
 #[tauri::command]
-fn app_log_frontend(level: String, trace_id: String, target: String, message: String) {
+fn app_log_frontend(
+    level: String,
+    trace_id: String,
+    target: String,
+    window_label: Option<String>,
+    message: String,
+) {
     let safe_target = if target.starts_with("frontend::") {
         target
     } else {
@@ -159,11 +165,13 @@ fn app_log_frontend(level: String, trace_id: String, target: String, message: St
     } else {
         message
     };
-    match level.to_uppercase().as_str() {
-        "ERROR" => log_error(&trace_id, &safe_target, &truncated),
-        "WARN" => shared::logger::log_warn(&trace_id, &safe_target, &truncated),
-        _ => log_info(&trace_id, &safe_target, &truncated),
-    }
+    shared::logger::log_frontend_event(
+        &level,
+        &trace_id,
+        &safe_target,
+        window_label.as_deref(),
+        &truncated,
+    );
 }
 
 pub fn run() {

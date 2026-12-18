@@ -1,5 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
-import { createTraceId, isTauriRuntime } from './runtime';
+import { createTraceId, getTauriWindowLabel, isTauriRuntime } from './runtime';
 
 export type FrontendLogLevel = 'INFO' | 'WARN' | 'ERROR';
 
@@ -37,10 +37,12 @@ export function logFrontend(
   const summary =
     masked.length > 600 ? `${masked.slice(0, 600)}...(len=${masked.length})` : masked;
 
+  const windowLabel = getTauriWindowLabel();
+
   if (!isTauriRuntime()) {
     if (typeof console !== 'undefined') {
       const fn = level === 'ERROR' ? console.error : level === 'WARN' ? console.warn : console.info;
-      fn(`[${safeTraceId}][${target}] ${summary}`);
+      fn(`[${safeTraceId}][${windowLabel}][${target}] ${summary}`);
     }
     return;
   }
@@ -49,6 +51,7 @@ export function logFrontend(
     level,
     traceId: safeTraceId,
     target,
+    windowLabel,
     message: summary,
   }).catch(() => {});
 }

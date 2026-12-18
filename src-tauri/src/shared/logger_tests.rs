@@ -1,4 +1,4 @@
-use super::{init_logger, log_ipc_err, log_ipc_ok, mask_sensitive};
+use super::{init_logger, log_frontend_event, log_ipc_err, log_ipc_ok, mask_sensitive};
 use crate::shared::error::AppError;
 
 #[test]
@@ -53,4 +53,28 @@ fn log_ipc_ok와_log_ipc_err가_매개변수_리턴값_실행시간을_마스킹
     assert!(content.contains("trace-err-1"));
     assert!(content.contains("settings_test_connection 실패"));
     assert!(content.contains("elapsedMs=34"));
+    assert!(content.contains(r#""layer":"backend""#));
+}
+
+#[test]
+fn 프론트엔드_브리지_로그가_layer와_window_label_구조화_필드를_포함한다() {
+    let temp_dir = std::env::temp_dir().join(format!("glance-fe-logger-test-{}", uuid::Uuid::new_v4()));
+    assert!(init_logger(&temp_dir).is_ok());
+
+    log_frontend_event(
+        "INFO",
+        "ipc-fe-1",
+        "frontend::ipc_client",
+        Some("dock"),
+        "ok cmd=browser_navigate apiKey=sk-secret123456",
+    );
+
+    let log_file = temp_dir.join("logs").join("glance-runtime.log");
+    let content = std::fs::read_to_string(&log_file).unwrap_or_default();
+    let _ = std::fs::remove_dir_all(&temp_dir);
+
+    assert!(content.contains(r#""layer":"frontend""#));
+    assert!(content.contains(r#""windowLabel":"dock""#));
+    assert!(content.contains("ipc-fe-1"));
+    assert!(!content.contains("sk-secret123456"));
 }

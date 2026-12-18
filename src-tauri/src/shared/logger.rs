@@ -12,6 +12,9 @@ static LOG_FILE_PATH: OnceLock<Mutex<Option<PathBuf>>> = OnceLock::new();
 #[serde(rename_all = "camelCase")]
 struct LogEntry<'a> {
     timestamp: String,
+    layer: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    window_label: Option<&'a str>,
     level: &'a str,
     trace_id: &'a str,
     target: &'a str,
@@ -69,6 +72,22 @@ pub fn log_error(trace_id: &str, target: &str, message: &str) {
     write_log("ERROR", trace_id, target, message);
 }
 
+/// 프론트엔드 브리지 로그(`layer = "frontend"`, `windowLabel` 포함)를 통합 타임라인에 기록합니다.
+pub fn log_frontend_event(
+    level: &str,
+    trace_id: &str,
+    target: &str,
+    window_label: Option<&str>,
+    message: &str,
+) {
+    let safe_level = match level.to_uppercase().as_str() {
+        "ERROR" => "ERROR",
+        "WARN" => "WARN",
+        _ => "INFO",
+    };
+    write_log_with_meta("frontend", window_label, safe_level, trace_id, target, message);
+}
+
 /// IPC 커맨드 성공 로그(매개변수, 리턴값 요약, 실행 시간 `elapsedMs`)를 기록합니다.
 pub fn log_ipc_ok(
     trace_id: &str,
@@ -105,8 +124,21 @@ pub fn log_ipc_err(
 }
 
 fn write_log(level: &str, trace_id: &str, target: &str, message: &str) {
+    write_log_with_meta("backend", None, level, trace_id, target, message);
+}
+
+fn write_log_with_meta(
+    layer: &str,
+    window_label: Option<&str>,
+    level: &str,
+    trace_id: &str,
+    target: &str,
+    message: &str,
+) {
     let entry = LogEntry {
         timestamp: Utc::now().to_rfc3339(),
+        layer,
+        window_label,
         level,
         trace_id,
         target,

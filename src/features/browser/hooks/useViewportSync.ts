@@ -1,5 +1,6 @@
 import { useEffect, useRef, type RefObject } from 'react';
 import { useFeedbackStore } from '../../../shared/api/feedbackStore';
+import { logFrontend } from '../../../shared/utils/frontendLogger';
 import { isTauriRuntime } from '../../../shared/utils/runtime';
 import { browserApi } from '../api/browserApi';
 import { isInternalGlanceUrl } from '../helpers/splitLayout';
@@ -94,6 +95,11 @@ export function useViewportSync({
       lastBoundsRef.current = bounds;
       setViewportBounds(bounds);
       if (isTauriRuntime() && bounds.width > 0 && bounds.height > 0) {
+        logFrontend(
+          'INFO',
+          'lifecycle::viewport',
+          `bounds=${bounds.width}x${bounds.height}@(${bounds.x},${bounds.y})`,
+        );
         void browserApi.setViewportBounds(bounds, { suppressAutoFeedback: true }).catch(() => {});
       }
     };
@@ -161,6 +167,11 @@ export function useViewportSync({
     lastVisibleRef.current = shouldShowWebview;
 
     if (isTauriRuntime()) {
+      logFrontend(
+        'INFO',
+        'lifecycle::webview_visibility',
+        `visible=${String(shouldShowWebview)} activeUrl=${activeUrl ?? ''}`,
+      );
       void browserApi
         .setWebviewVisibility(shouldShowWebview, { suppressAutoFeedback: true })
         .catch(() => {});
