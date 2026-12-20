@@ -9,6 +9,13 @@ import type { Unit6PublishingBindings } from '../../../shared/types/publishingBi
 import { browserApi } from '../api/browserApi';
 import { FloatingDock } from '../components/FloatingDock';
 
+export interface DockToastItem {
+  id: string;
+  message: string;
+  source: 'feedback' | 'shell';
+  actionLabel?: string | null;
+}
+
 export interface DockSyncPayload {
   tabs: any[];
   activeTabId: string;
@@ -22,6 +29,7 @@ export interface DockSyncPayload {
   translatedByTab?: Record<string, boolean>;
   findResult?: BrowserFindResultPayload | null;
   overlayState?: string;
+  toasts?: DockToastItem[];
 }
 
 /**
@@ -60,6 +68,7 @@ export function DockWindowApp() {
 
   const addressInputRef = useRef<HTMLInputElement | null>(null);
   const dockMeasureRef = useRef<HTMLDivElement | null>(null);
+  const lastDockSyncRef = useRef<{ w: number; h: number; visible: boolean } | null>(null);
 
   const activeTab = useMemo(
     () =>
@@ -217,26 +226,53 @@ export function DockWindowApp() {
     const el = dockMeasureRef.current;
     if (!el || typeof ResizeObserver === 'undefined') return;
 
+    let rafId: number | null = null;
     const sync = () => {
       const rect = el.getBoundingClientRect();
-      const visible = dockState.dockVisible || dockExpanded || dockMoreOpen || findBarOpen;
+      const hasToasts = Boolean(dockState.toasts && dockState.toasts.length > 0);
+      const visible = dockState.dockVisible || dockExpanded || dockMoreOpen || findBarOpen || hasToasts;
+      const effectiveVisible = visible || dockState.dockAutoHide;
       const w = Math.max(260, Math.ceil(rect.width + 16));
       const h = visible ? Math.max(48, Math.ceil(rect.height + 16)) : 12;
+      const prev = lastDockSyncRef.current;
+      if (prev && prev.w === w && prev.h === h && prev.visible === effectiveVisible) {
+        return;
+      }
+      lastDockSyncRef.current = { w, h, visible: effectiveVisible };
       void invokeCommand(
         'browser_sync_dock_window',
         {
           width: w,
           height: h,
-          visible: visible || dockState.dockAutoHide,
+          visible: effectiveVisible,
         },
         { suppressAutoFeedback: true },
       ).catch(() => {});
     };
 
-    sync();
-    const observer = new ResizeObserver(sync);
+    const scheduleSync = () => {
+      if (rafId !== null && typeof cancelAnimationFrame === 'function') {
+        cancelAnimationFrame(rafId);
+      }
+      if (typeof requestAnimationFrame === 'function') {
+        rafId = requestAnimationFrame(() => {
+          rafId = null;
+          sync();
+        });
+      } else {
+        sync();
+      }
+    };
+
+    scheduleSync();
+    const observer = new ResizeObserver(scheduleSync);
     observer.observe(el);
-    return () => observer.disconnect();
+    return () => {
+      observer.disconnect();
+      if (rafId !== null && typeof cancelAnimationFrame === 'function') {
+        cancelAnimationFrame(rafId);
+      }
+    };
   }, [
     dockState.dockVisible,
     dockState.dockAutoHide,
@@ -244,6 +280,7 @@ export function DockWindowApp() {
     dockMoreOpen,
     findBarOpen,
     autocompleteData.list.length,
+    dockState.toasts?.length,
   ]);
 
   // dock 창에 포커스가 있을 때 전역 단축키를 main 창 또는 로컬 상태로 라우팅
@@ -446,21 +483,56 @@ export function DockWindowApp() {
   }, [dockState.dockAutoHide, dockState.dockVisible, dockExpanded, dockMoreOpen, findBarOpen, sendMainCommand]);
 
   const themeVars = getThemeVars(dockState.darkMode);
-  const isShown = dockState.dockVisible || dockExpanded || dockMoreOpen || findBarOpen;
+  const activeToasts = dockState.toasts ?? [];
+  const dockBarShown = dockState.dockVisible || dockExpanded || dockMoreOpen || findBarOpen;
+  const isShown = dockBarShown || activeToasts.length > 0;
 
   return (
     <div
       style={{ ...themeVars, background: 'transparent' }}
       onMouseEnter={handleMouseEnterDock}
-      className="w-screen h-screen flex items-end justify-center pb-1 bg-transparent overflow-hidden select-none"
+      className="w-screen h-screen flex items-end justify-center pb-2 bg-transparent overflow-hidden select-none"
     >
       <div
         ref={dockMeasureRef}
         data-dock-ready={dockReady ? 'true' : 'false'}
-        className={`w-fit flex flex-col items-center transition-opacity duration-150 ${
+        className={`w-fit max-w-[536px] flex flex-col items-center gap-2 transition-opacity duration-150 ${
           isShown ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'
         }`}
       >
+        {activeToasts.length > 0 && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="flex flex-col items-center gap-1.5 max-w-[520px]"
+          >
+            {activeToasts.map((item) => (
+              <div
+                key={item.id}
+                className="min-h-9 max-w-[520px] px-4 py-1.5 rounded-2xl bg-[var(--bg-dock)] text-[var(--text-on-dock)] shadow-xl text-[12px] font-medium flex items-center gap-3"
+              >
+                <span className="break-words min-w-0 leading-snug">{item.message}</span>
+                {item.actionLabel && (
+                  <button
+                    type="button"
+                    onClick={() => sendMainCommand('toastAction', { id: item.id, source: item.source })}
+                    className="shrink-0 underline opacity-90 hover:opacity-100"
+                  >
+                    {item.actionLabel}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => sendMainCommand('dismissToast', { id: item.id, source: item.source })}
+                  className="shrink-0 text-[11px] opacity-75 hover:opacity-100"
+                >
+                  닫기
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+        <div className={dockBarShown ? 'block' : 'hidden'}>
         <FloatingDock
           floatingWindowMode
           activeDownload={dockState.activeDownload}
@@ -473,7 +545,7 @@ export function DockWindowApp() {
           bindings={bindings}
           dockExpanded={dockExpanded}
           dockMoreOpen={dockMoreOpen}
-          dockVisible={isShown}
+          dockVisible={dockBarShown}
           domainHovered={domainHovered}
           findBarOpen={findBarOpen}
           findQuery={findQuery}
@@ -506,6 +578,7 @@ export function DockWindowApp() {
           suggestionIdx={suggestionIdx}
           tabs={dockState.tabs}
         />
+        </div>
       </div>
     </div>
   );

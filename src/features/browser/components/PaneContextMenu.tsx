@@ -15,6 +15,7 @@ import {
   Maximize2,
   Save,
   Image as ImageIcon,
+  X,
 } from 'lucide-react';
 
 interface PaneContextMenuProps {
@@ -27,6 +28,7 @@ interface PaneContextMenuProps {
   onShowToast: (msg: string) => void;
   onRefresh: () => void;
   onNewTab: (tabInit: { title: string; domain: string; url: string }) => void;
+  onCloseTab?: (tabId: string) => void;
   onOpenPreview: (tab: any) => void;
   onToggleSplitMode: () => void;
   onToggleTranslate: (tabId: string) => void;
@@ -49,6 +51,7 @@ export function PaneContextMenu({
   onShowToast,
   onRefresh,
   onNewTab,
+  onCloseTab,
   onOpenPreview,
   onToggleSplitMode,
   onToggleTranslate,
@@ -71,9 +74,32 @@ export function PaneContextMenu({
     ['링크 복사', Copy, handleCopyLink],
   ];
 
+  const isInternalPage = Boolean(
+    tab.url?.startsWith('glance://') || tab.type === 'settings' || tab.type === 'downloads',
+  );
+
   const handleOpenNewTabClick = () => {
     onDismiss();
-    onNewTab({ title: tab.title, domain: tab.domain, url: tab.url });
+    if (isInternalPage) {
+      onNewTab({ title: '새 탭', domain: '', url: 'about:blank' });
+    } else {
+      onNewTab({ title: tab.title, domain: tab.domain, url: tab.url });
+    }
+  };
+
+  const handleCloseTabClick = () => {
+    onDismiss();
+    onCloseTab?.(tab.id);
+  };
+
+  const handleToggleSplitClick = () => {
+    onDismiss();
+    onToggleSplitMode();
+  };
+
+  const handleOpenSettingsClick = () => {
+    onDismiss();
+    onOpenSettings();
   };
 
   const handleOpenPreviewClick = () => {
@@ -120,6 +146,49 @@ export function PaneContextMenu({
     onDismiss();
     fn();
   };
+
+  if (isInternalPage) {
+    return (
+      <div
+        onClick={(e) => e.stopPropagation()}
+        style={{ left: contextMenu.x, top: contextMenu.y }}
+        className="absolute z-40 w-52 p-1.5 rounded-xl bg-[var(--bg-surface)] ring-1 ring-inset ring-[var(--ring-subtle)] shadow-xl space-y-0.5 text-[12px]"
+      >
+        <button
+          onClick={handleToggleSplitClick}
+          className="w-full h-7 px-2.5 rounded-lg flex items-center gap-2.5 hover:bg-[var(--bg-subtle)]"
+        >
+          <Columns className="w-3.5 h-3.5 text-[var(--text-muted)]" strokeWidth={1.5} />
+          <span>{splitTabId ? '화면 분할 닫기' : '화면 분할'}</span>
+        </button>
+        <button
+          onClick={handleOpenNewTabClick}
+          className="w-full h-7 px-2.5 rounded-lg flex items-center gap-2.5 hover:bg-[var(--bg-subtle)]"
+        >
+          <Plus className="w-3.5 h-3.5 text-[var(--text-muted)]" strokeWidth={1.5} />
+          <span>새 탭에서 열기</span>
+        </button>
+        {onCloseTab && (
+          <button
+            onClick={handleCloseTabClick}
+            className="w-full h-7 px-2.5 rounded-lg flex items-center gap-2.5 hover:bg-[var(--bg-subtle)]"
+          >
+            <X className="w-3.5 h-3.5 text-[var(--text-muted)]" strokeWidth={1.5} />
+            <span>탭 닫기</span>
+          </button>
+        )}
+        <div className="pt-1 border-t border-[var(--ring-subtle)] space-y-0.5">
+          <button
+            onClick={handleOpenSettingsClick}
+            className="w-full h-7 px-2.5 rounded-lg flex items-center gap-2.5 hover:bg-[var(--bg-subtle)]"
+          >
+            <Settings className="w-3.5 h-3.5 text-[var(--text-muted)]" strokeWidth={1.5} />
+            <span>설정</span>
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div

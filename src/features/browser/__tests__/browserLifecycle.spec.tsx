@@ -530,4 +530,74 @@ describe('browser lifecycle & AppShell DOM integration', () => {
     });
     expect(container.textContent).not.toContain('가로 이동');
   });
+
+  it('썸네일이 있는 일반 웹 탭 카드에서 draggable=false 적용 및 위 스와이프 닫기와 축 잠금이 동작한다', async () => {
+    const onCloseTab = vi.fn().mockResolvedValue(undefined);
+    const bindings: Unit6PublishingBindings = {
+      isTauri: true,
+      syncedTabs: [
+        {
+          id: 'tab-web-1',
+          url: 'https://example.com',
+          title: 'Example Web',
+          orderIndex: 0,
+          isActive: true,
+          isSleeping: false,
+          isPinned: false,
+          isMuted: false,
+          lastActiveAt: '2026-12-17T00:00:00Z',
+          createdAt: '2026-12-17T00:00:00Z',
+          updatedAt: '2026-12-17T00:00:00Z',
+        },
+        {
+          id: 'tab-web-2',
+          url: 'https://news.ycombinator.com',
+          title: 'Hacker News',
+          orderIndex: 1,
+          isActive: false,
+          isSleeping: false,
+          isPinned: false,
+          isMuted: false,
+          lastActiveAt: '2026-12-17T00:01:00Z',
+          createdAt: '2026-12-17T00:00:00Z',
+          updatedAt: '2026-12-17T00:01:00Z',
+        },
+      ],
+      onGetTabThumbnails: vi.fn().mockResolvedValue({
+        'tab-web-1': 'data:image/jpeg;base64,AAA',
+        'tab-web-2': 'data:image/jpeg;base64,BBB',
+      }),
+      onCloseTab,
+    };
+
+    await act(async () => {
+      root.render(<AppShell bindings={bindings} />);
+    });
+
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', ctrlKey: true, bubbles: true }));
+    });
+
+    const thumbImg = container.querySelector('img[alt="Example Web"]') as HTMLImageElement | null;
+    expect(thumbImg).not.toBeNull();
+    expect(thumbImg?.getAttribute('draggable')).toBe('false');
+
+    // 초기 세로 드래그(|dy| > |dx|) 시 Y축으로 잠겨 대각선 X 이동 없이 -100px 위 스와이프 닫기 동작
+    await act(async () => {
+      thumbImg?.dispatchEvent(
+        new MouseEvent('mousedown', { button: 0, clientX: 200, clientY: 300, bubbles: true }),
+      );
+    });
+    await act(async () => {
+      thumbImg?.dispatchEvent(
+        new MouseEvent('mousemove', { clientX: 215, clientY: 200, bubbles: true }),
+      );
+    });
+    await act(async () => {
+      thumbImg?.dispatchEvent(
+        new MouseEvent('mouseup', { clientX: 215, clientY: 200, bubbles: true }),
+      );
+    });
+    expect(onCloseTab).toHaveBeenCalledWith('tab-web-1');
+  });
 });

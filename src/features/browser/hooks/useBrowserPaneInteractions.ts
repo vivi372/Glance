@@ -93,15 +93,17 @@ export function useBrowserPaneInteractions({
 
   const handlePaneContextMenu = useCallback(
     (e: React.MouseEvent, pane: 'left' | 'right', tab: any) => {
-      if (tab.type === 'settings' || tab.type === 'downloads') return;
       e.preventDefault();
       setFocusedPane(pane);
       const paneEl = getPaneRef(pane).current;
       if (!paneEl) return;
+      const isInternal = Boolean(
+        tab.url?.startsWith('glance://') || tab.type === 'settings' || tab.type === 'downloads',
+      );
       const isOnImage = Boolean((e.target as HTMLElement).closest('[data-saveable-image]'));
       const rect = paneEl.getBoundingClientRect();
       const x = Math.min(e.clientX - rect.left, Math.max(8, rect.width - 230));
-      const y = Math.min(e.clientY - rect.top, Math.max(8, rect.height - 390));
+      const y = Math.min(e.clientY - rect.top, Math.max(8, rect.height - (isInternal ? 190 : 390)));
       setContextMenu({ pane, x: Math.max(8, x), y: Math.max(8, y), isOnImage });
       setSelectionPopup(null);
     },

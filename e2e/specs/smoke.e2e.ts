@@ -509,7 +509,22 @@ describe('Glance Desktop E2E Smoke', () => {
     });
 
     it('7. 비주얼 탭 스위처 썸네일 렌더링 및 위 스와이프 닫기가 동작한다', async () => {
-        // 재시작 복원된 활성 탭의 백그라운드 썸네일이 인메모리 캐시에 채워질 때까지 대기
+        // 새 탭 생성(이전 웹 탭 썸네일 자동 캡처) 후 탭 스위처 열기 -> 썸네일 렌더링 및 스와이프 닫기 검증
+        await browser.execute(() => {
+            window.dispatchEvent(new KeyboardEvent('keydown', { key: 't', ctrlKey: true, bubbles: true }));
+        });
+        await browser.waitUntil(
+            async () =>
+                browser.execute(async () => {
+                    const tauri = (window as unknown as {
+                        __TAURI__?: { core?: { invoke: (cmd: string) => Promise<GetTabsResult> } };
+                    }).__TAURI__;
+                    const res = await tauri?.core?.invoke('browser_get_tabs');
+                    return (res?.tabs?.length ?? 0) >= 2;
+                }),
+            { timeout: 5000 },
+        );
+
         await browser.waitUntil(
             async () =>
                 browser.execute(async () => {
@@ -524,22 +539,6 @@ describe('Glance Desktop E2E Smoke', () => {
                     return Object.keys(res?.thumbnails ?? {}).length >= 1;
                 }),
             { timeout: 5000, timeoutMsg: '백그라운드 탭 썸네일이 생성되지 않았습니다.' },
-        );
-
-        // 새 탭 생성 후 탭 스위처 열기 -> 썸네일 렌더링 및 스와이프 닫기 검증
-        await browser.execute(() => {
-            window.dispatchEvent(new KeyboardEvent('keydown', { key: 't', ctrlKey: true, bubbles: true }));
-        });
-        await browser.waitUntil(
-            async () =>
-                browser.execute(async () => {
-                    const tauri = (window as unknown as {
-                        __TAURI__?: { core?: { invoke: (cmd: string) => Promise<GetTabsResult> } };
-                    }).__TAURI__;
-                    const res = await tauri?.core?.invoke('browser_get_tabs');
-                    return (res?.tabs?.length ?? 0) >= 2;
-                }),
-            { timeout: 5000 },
         );
 
         await switchToDockWindow();
@@ -581,9 +580,19 @@ describe('Glance Desktop E2E Smoke', () => {
         await new Promise((r) => setTimeout(r, 200));
         captureOsWindow('audit-5-switcher-swipe-after');
 
+        // 남은 일반 웹 탭 카드를 클릭해 스위처 -> 웹 탭 복귀 및 웹뷰 재표시 확인
         await browser.execute(() => {
-            window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+            const cards = Array.from(document.querySelectorAll('[data-testid^="switcher-card-"]'));
+            const remaining = cards[cards.length - 1] as HTMLElement | undefined;
+            if (remaining) {
+                remaining.dispatchEvent(new MouseEvent('mousedown', { button: 0, clientX: 200, clientY: 300, bubbles: true }));
+                remaining.dispatchEvent(new MouseEvent('mouseup', { clientX: 200, clientY: 300, bubbles: true }));
+            }
         });
+        await browser.waitUntil(
+            async () => browser.execute(() => !document.querySelector('.backdrop-blur-md')),
+            { timeout: 3000, timeoutMsg: '스위처에서 일반 웹 탭 선택 후 스위처가 닫히지 않았습니다.' },
+        );
     });
 
     it('8. glance://settings AI 모델 BYOK 저장 시 isConfigured=true 영속화 및 로그 마스킹이 유지된다', async () => {
@@ -619,6 +628,33 @@ describe('Glance Desktop E2E Smoke', () => {
             { timeout: 5000, timeoutMsg: '설정 AI 모델 섹션으로 전환하지 못했습니다.' },
         );
 
+        // glance://settings 네이티브 페이지 우클릭 경량 컨텍스트 메뉴 노출 확인
+        await browser.execute(() => {
+            const pane = document.querySelector('section');
+            pane?.dispatchEvent(new MouseEvent('contextmenu', { clientX: 160, clientY: 160, bubbles: true }));
+        });
+        await browser.waitUntil(
+            async () =>
+                browser.execute(
+                    () =>
+                        document.body.innerText.includes('화면 분할') &&
+                        document.body.innerText.includes('새 탭에서 열기') &&
+                        !document.body.innerText.includes('페이지 번역'),
+                ),
+            { timeout: 3000, timeoutMsg: 'glance://settings 우클릭 경량 메뉴가 표시되지 않았습니다.' },
+        );
+        await browser.execute(() => {
+            document.body.click();
+        });
+
+        const providerSelect = await browser.$('select[aria-label="프로바이더 유형"]');
+        await providerSelect.selectByAttribute('value', 'k-exaone');
+
+        const baseUrlHiddenOnExaone = await browser.execute(
+            () => !document.querySelector('#byok-baseurl-input'),
+        );
+        expect(baseUrlHiddenOnExaone).toBe(true);
+
         const apiInput = await browser.$('#byok-apikey-input');
         await apiInput.setValue('sk-e2e-masked-secret-9999');
 
@@ -641,5 +677,15 @@ describe('Glance Desktop E2E Smoke', () => {
             return tauri?.core?.invoke('ai_get_active_session');
         });
         expect(sessionRes?.isConfigured).toBe(true);
+
+        // E2E가 기록한 테스트 자격증명을 실제 Windows Credential Manager에 남기지 않도록 정리
+        try {
+            const { execSync } = await import('node:child_process');
+            execSync('cmdkey /delete:LegacyGeneric:target=provider:openai_compat.com.glance.browser', {
+                stdio: 'ignore',
+            });
+        } catch {
+            // 항목이 없거나 삭제 권한이 없는 환경은 무시
+        }
     });
 });

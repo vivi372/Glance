@@ -1,5 +1,6 @@
 import { useEffect } from 'react';
 import { useFeedbackStore } from '../api/feedbackStore';
+import { isTauriRuntime } from '../utils/runtime';
 
 export interface FeedbackHostProps {
   /** 모달 표시 여부가 변경될 때 호출 (자식 WebView2 숨김 연동용) */
@@ -49,7 +50,7 @@ export function FeedbackHost({ onModalOpenChange }: FeedbackHostProps = {}) {
         </div>
       )}
 
-      {toasts.length > 0 && (
+      {!isTauriRuntime() && toasts.length > 0 && (
         <div
           role="status"
           aria-live="polite"

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef } from 'react';
 import { emitTo, listen } from '@tauri-apps/api/event';
+import { useFeedbackStore } from './shared/api/feedbackStore';
 import { isTauriRuntime } from './shared/utils/runtime';
 import type { Unit6PublishingBindings } from './shared/types/publishingBindings';
 import { ToastBanner } from './shared/components/ToastBanner';
@@ -279,6 +280,25 @@ export function AppShell({ bindings }: { bindings?: Unit6PublishingBindings } = 
   );
 
   const isTauriEnv = Boolean(bindings?.isTauri) && isTauriRuntime();
+  const feedbackToasts = useFeedbackStore((s) => s.toasts);
+  const dismissFeedbackToast = useFeedbackStore((s) => s.dismissToast);
+  const mergedDockToasts = [
+    ...(st.toast
+      ? [
+          {
+            id: `shell-${st.toast.id}`,
+            message: st.toast.message,
+            source: 'shell' as const,
+            actionLabel: st.toast.actionLabel,
+          },
+        ]
+      : []),
+    ...feedbackToasts.map((t) => ({
+      id: t.id,
+      message: t.message,
+      source: 'feedback' as const,
+    })),
+  ];
 
   useEffect(() => {
     if (!isTauriEnv) return;
@@ -295,6 +315,7 @@ export function AppShell({ bindings }: { bindings?: Unit6PublishingBindings } = 
       translatedByTab: bindings?.translatedByTab,
       findResult: bindings?.findResult,
       overlayState: bindings?.aiOverlay?.overlayState ?? 'Idle',
+      toasts: mergedDockToasts,
     }).catch(() => {});
   }, [
     isTauriEnv,
@@ -307,6 +328,8 @@ export function AppShell({ bindings }: { bindings?: Unit6PublishingBindings } = 
     dockVisible,
     st.activeDownload,
     st.isLoadingPage,
+    st.toast,
+    feedbackToasts,
     bindings?.translatedByTab,
     bindings?.findResult,
     bindings?.aiOverlay?.overlayState,
@@ -319,12 +342,14 @@ export function AppShell({ bindings }: { bindings?: Unit6PublishingBindings } = 
     bindings,
     dockVisible,
     st,
+    toasts: mergedDockToasts,
   });
   dockSyncRef.current = {
     browserActions,
     bindings,
     dockVisible,
     st,
+    toasts: mergedDockToasts,
   };
 
   useEffect(() => {
@@ -359,6 +384,18 @@ export function AppShell({ bindings }: { bindings?: Unit6PublishingBindings } = 
             void bd?.onToggleAlwaysOnTop?.(Boolean(payload));
             state.setPinned(Boolean(payload));
           } else if (type === 'toast') state.showToast(String(payload ?? ''));
+          else if (type === 'toastAction' && payload) {
+            if (payload.source === 'shell') {
+              state.toast?.onAction?.();
+              state.setToast(null);
+            }
+          } else if (type === 'dismissToast' && payload) {
+            if (payload.source === 'feedback') {
+              dismissFeedbackToast(String(payload.id ?? ''));
+            } else {
+              state.setToast(null);
+            }
+          }
         },
       );
       unlistenReady = await listen('browser:dock_ready', () => {
@@ -373,7 +410,7 @@ export function AppShell({ bindings }: { bindings?: Unit6PublishingBindings } = 
             {},
           ).catch(() => {});
         }
-        const { bindings: bd, dockVisible: dv, st: state } = dockSyncRef.current;
+        const { bindings: bd, dockVisible: dv, st: state, toasts } = dockSyncRef.current;
         void emitTo('dock', 'browser:dock_state', {
           tabs: state.tabs,
           activeTabId: state.activeTabId,
@@ -387,6 +424,7 @@ export function AppShell({ bindings }: { bindings?: Unit6PublishingBindings } = 
           translatedByTab: bd?.translatedByTab,
           findResult: bd?.findResult,
           overlayState: bd?.aiOverlay?.overlayState ?? 'Idle',
+          toasts,
         }).catch(() => {});
       });
       void emitTo('dock', 'browser:dock_ping', {}).catch(() => {});
@@ -594,7 +632,9 @@ export function AppShell({ bindings }: { bindings?: Unit6PublishingBindings } = 
         onClose={handleCloseMiniPreview}
         onPromoteToTab={handlePromoteMiniPreview}
       />
-      <ToastBanner toast={st.toast} onDismiss={() => st.setToast(null)} />
+      {!isTauriEnv && (
+        <ToastBanner toast={st.toast} onDismiss={() => st.setToast(null)} />
+      )}
     </div>
   );
 }

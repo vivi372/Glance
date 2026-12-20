@@ -182,7 +182,8 @@ describe('settings lifecycle integration', () => {
     expect(onTestConnection).toHaveBeenCalledWith(
       expect.objectContaining({
         providerType: 'openai_compat',
-        model: 'K-EXAONE 2.5',
+        baseUrl: 'https://api.exaone.ai/v1',
+        model: 'k-exaone',
         apiKey: 'sk-unit-test-key',
       }),
     );
@@ -194,10 +195,61 @@ describe('settings lifecycle integration', () => {
     expect(onSaveProvider).toHaveBeenCalledWith(
       expect.objectContaining({
         providerType: 'openai_compat',
-        model: 'K-EXAONE 2.5',
+        baseUrl: 'https://api.exaone.ai/v1',
+        model: 'k-exaone',
         apiKey: 'sk-unit-test-key',
         setActive: true,
       }),
     );
+  });
+
+  it('SettingsAiSection이 프로바이더 선택에 따라 기본 모델명과 엔드포인트 입력란 노출을 전환한다', async () => {
+    await act(async () => {
+      root.render(
+        <SettingsAiSection
+          primaryProvider="K-EXAONE 2.5"
+          setPrimaryProvider={vi.fn()}
+          syncedProviders={[]}
+          apiConfigured={false}
+          onTestConnection={vi.fn()}
+          onSaveProvider={vi.fn()}
+          visionAutoSwitch={true}
+          setVisionAutoSwitch={vi.fn()}
+        />,
+      );
+    });
+
+    const selectEl = container.querySelector('select[aria-label="프로바이더 유형"]') as HTMLSelectElement;
+    const modelInput = container.querySelector('#byok-model-input') as HTMLInputElement;
+
+    // 1. 기본 K-EXAONE 2.5 선택 시 엔드포인트 숨김 + k-exaone 자동 채움
+    expect(modelInput.value).toBe('k-exaone');
+    expect(container.querySelector('#byok-baseurl-input')).toBeNull();
+
+    // 2. Google Gemini 선택 시 엔드포인트 숨김 + gemini-helium 자동 채움
+    await act(async () => {
+      selectEl.value = 'gemini';
+      selectEl.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    expect((container.querySelector('#byok-model-input') as HTMLInputElement).value).toBe(
+      'gemini-helium',
+    );
+    expect(container.querySelector('#byok-baseurl-input')).toBeNull();
+
+    // 3. 로컬 Ollama 선택 시 엔드포인트 노출 + http://localhost:11434 기본값
+    await act(async () => {
+      selectEl.value = 'ollama';
+      selectEl.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    const ollamaUrlInput = container.querySelector('#byok-baseurl-input') as HTMLInputElement | null;
+    expect(ollamaUrlInput).not.toBeNull();
+    expect(ollamaUrlInput?.value).toBe('http://localhost:11434');
+
+    // 4. 커스텀 OpenAI 호환 선택 시 엔드포인트 노출
+    await act(async () => {
+      selectEl.value = 'openai_compat';
+      selectEl.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    expect(container.querySelector('#byok-baseurl-input')).not.toBeNull();
   });
 });
