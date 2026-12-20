@@ -55,6 +55,16 @@ export async function dispatchContextMenuAction(
       store.setSplitState(res.splitState);
       return;
     }
+    case 'translate': {
+      await browserApi.toggleTranslate(payload.tabId);
+      return;
+    }
+    case 'close_tab': {
+      await browserApi.closeTab(payload.tabId);
+      const tabsRes = await browserApi.getTabs({ suppressAutoFeedback: true });
+      store.hydrateTabs(tabsRes.tabs, tabsRes.groups, tabsRes.splitState);
+      return;
+    }
     case 'print': {
       await browserApi.printPage(payload.tabId);
       return;
@@ -75,7 +85,10 @@ export async function dispatchContextMenuAction(
       return;
     }
     case 'open_settings': {
-      await browserApi.navigate(payload.tabId, 'glance://settings');
+      // 어느 표면에서든 설정은 현재 탭을 덮어쓰지 않고 항상 새 탭(glance://settings)으로 오픈
+      await browserApi.createTab({ url: 'glance://settings', activate: true });
+      const tabsRes = await browserApi.getTabs({ suppressAutoFeedback: true });
+      store.hydrateTabs(tabsRes.tabs, tabsRes.groups, tabsRes.splitState);
       return;
     }
     case 'copy_link': {

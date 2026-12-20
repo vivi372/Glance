@@ -8,6 +8,7 @@ import { useBrowserStore } from '../store/browserStore';
 
 export interface WebviewVisibilityInput {
   activeUrl?: string;
+  splitTabUrl?: string;
   isInternalModalOpen: boolean;
   hasReaderOpen: boolean;
   hasMiniPreviewOpen: boolean;
@@ -19,10 +20,14 @@ export interface WebviewVisibilityInput {
 /**
  * 내부 페이지·모달·리더 모드·미니 프리뷰·로딩 오류·오버레이 중 하나라도 활성이면
  * 자식 WebView2를 숨겨야(`false`) 하므로 모든 가시성 조건을 통합 판별한다.
+ * 단, 2분할 활성 시 한쪽 패널이 내부 페이지(`about:blank`/`glance://*`)여도 반대쪽이 일반 웹뷰면 표시(`true`)를 유지한다.
  */
 export function computeShouldShowWebview(input: WebviewVisibilityInput): boolean {
+  const hasVisibleWebPane =
+    !isInternalGlanceUrl(input.activeUrl) ||
+    (Boolean(input.splitTabUrl) && !isInternalGlanceUrl(input.splitTabUrl));
   return (
-    !isInternalGlanceUrl(input.activeUrl) &&
+    hasVisibleWebPane &&
     !input.isInternalModalOpen &&
     !input.hasReaderOpen &&
     !input.hasMiniPreviewOpen &&
@@ -57,6 +62,10 @@ export function useViewportSync({
     Boolean(s.activeTabId && s.errorByTab[s.activeTabId]),
   );
   const hasFeedbackModal = useFeedbackStore((s) => Boolean(s.modalError));
+  const splitTabUrl = useBrowserStore((s) => {
+    if (!s.splitState.enabled || !s.splitState.splitTabId) return undefined;
+    return s.tabs.find((t) => t.id === s.splitState.splitTabId)?.url;
+  });
   const setViewportBounds = useBrowserStore((s) => s.setViewportBounds);
   const rafIdRef = useRef<number | null>(null);
   const lastVisibleRef = useRef<boolean | null>(null);
@@ -153,6 +162,7 @@ export function useViewportSync({
   useEffect(() => {
     const shouldShowWebview = computeShouldShowWebview({
       activeUrl,
+      splitTabUrl,
       isInternalModalOpen,
       hasReaderOpen,
       hasMiniPreviewOpen,
@@ -170,7 +180,7 @@ export function useViewportSync({
       logFrontend(
         'INFO',
         'lifecycle::webview_visibility',
-        `visible=${String(shouldShowWebview)} activeUrl=${activeUrl ?? ''} overlay=${String(isOverlayOpen)}`,
+        `visible=${String(shouldShowWebview)} activeUrl=${activeUrl ?? ''} splitUrl=${splitTabUrl ?? ''} overlay=${String(isOverlayOpen)}`,
       );
       void browserApi
         .setWebviewVisibility(shouldShowWebview, { suppressAutoFeedback: true })
@@ -178,6 +188,7 @@ export function useViewportSync({
     }
   }, [
     activeUrl,
+    splitTabUrl,
     hasFeedbackModal,
     hasMiniPreviewOpen,
     hasReaderOpen,

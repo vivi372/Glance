@@ -1,9 +1,8 @@
 /**
- * Glance 커스텀 우클릭 메뉴 Shadow DOM 주입 스크립트 (Unit 2)
- * 웹뷰 내부 우클릭 이벤트를 인터셉트해 격리된 Shadow DOM 메뉴를 표시하고
- * 선택된 액션을 Tauri 백엔드로 전달합니다.
- * `PaneContextMenu.tsx`와 동일한 라이트/다크 OS 테마·아이콘·레이아웃을 적용하며,
- * Trusted Types CSP 사이트(Google·YouTube 등) 호환을 위해 `innerHTML`을 사용하지 않습니다.
+ * Glance 커스텀 우클릭 메뉴 Shadow DOM 주입 스크립트 (Theme SSOT & Trusted Types CSP 준수)
+ * - `innerHTML` 미사용 (순수 `createElement` / `createElementNS` / `textContent`)
+ * - `resolvedTheme` (`"light" | "dark"`) 단일 진실원 추종 (`window.__GLANCE_SET_THEME__`)
+ * - `Esc` 선소비 (`window.__GLANCE_CONSUME_MENU_ESCAPE__`) 및 교차 닫기 (`window.__GLANCE_DISMISS_EPHEMERAL__`)
  */
 (() => {
   if (window.__GLANCE_CONTEXT_MENU_INSTALLED__) {
@@ -11,8 +10,24 @@
   }
   window.__GLANCE_CONTEXT_MENU_INSTALLED__ = true;
 
-  // 백엔드가 초기화 스크립트 주입 시 치환하는 웹뷰 전용 비밀 토큰(외부 스크립트 접근 불가)
   const CTX_TOKEN = '__GLANCE_CTX_TOKEN__';
+  window.__GLANCE_RESOLVED_THEME__ = '__GLANCE_THEME__' === 'dark' ? 'dark' : 'light';
+  window.__GLANCE_THEME_LISTENERS__ = window.__GLANCE_THEME_LISTENERS__ || [];
+
+  window.__GLANCE_SET_THEME__ = (nextTheme) => {
+    const safe = String(nextTheme).toLowerCase() === 'dark' ? 'dark' : 'light';
+    window.__GLANCE_RESOLVED_THEME__ = safe;
+    if (hostEl) {
+      hostEl.setAttribute('data-glance-theme', safe);
+    }
+    for (const cb of window.__GLANCE_THEME_LISTENERS__) {
+      try {
+        cb(safe);
+      } catch {
+        // 개별 리스너 예외가 테마 전파를 중단시키지 않도록 무시
+      }
+    }
+  };
 
   const ICONS = {
     arrowLeft: [
@@ -45,9 +60,20 @@
       ['rect', { width: '18', height: '18', x: '3', y: '3', rx: '2' }],
       ['path', { d: 'M12 3v18' }],
     ],
+    languages: [
+      ['path', { d: 'm5 8 6 6' }],
+      ['path', { d: 'm4 14 6-6 2-3' }],
+      ['path', { d: 'M2 5h12' }],
+      ['path', { d: 'M7 2h1' }],
+      ['path', { d: 'm22 22-5-10-5 10' }],
+      ['path', { d: 'M14 18h6' }],
+    ],
     bookOpen: [
       ['path', { d: 'M12 7v14' }],
       ['path', { d: 'M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z' }],
+    ],
+    messageSquare: [
+      ['path', { d: 'M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z' }],
     ],
     crop: [
       ['path', { d: 'M6 2v14a2 2 0 0 0 2 2h14' }],
@@ -72,6 +98,10 @@
       ['path', { d: 'M15 3h6v6' }],
       ['path', { d: 'M10 14 21 3' }],
       ['path', { d: 'M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6' }],
+    ],
+    x: [
+      ['path', { d: 'M18 6 6 18' }],
+      ['path', { d: 'm6 6 12 12' }],
     ],
     settings: [
       ['path', { d: 'M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z' }],
@@ -104,12 +134,15 @@
 
   const MENU_SECTIONS = [
     [
-      { action: 'new_tab', label: '새 탭에서 열기', icon: 'plus', requiresLink: true },
+      { action: 'new_tab', label: '새 탭에서 열기', icon: 'plus' },
       { action: 'preview', label: '미니 프리뷰로 열기', icon: 'maximize', requiresLink: true },
+      { action: 'copy_link', label: '링크 복사', icon: 'copy', requiresLink: true },
       { action: 'split_view', label: '화면 분할', icon: 'columns' },
     ],
     [
+      { action: 'translate', label: '페이지 번역', icon: 'languages' },
       { action: 'reader_mode', label: '리더 모드', icon: 'bookOpen' },
+      { action: 'ask_ai', label: 'AI에게 묻기', icon: 'messageSquare', requiresSelection: true },
       { action: 'region_capture', label: '영역 캡처해서 AI에게 묻기', icon: 'crop' },
     ],
     [
@@ -117,32 +150,31 @@
       { action: 'save_page', label: '페이지 저장', icon: 'save', shortcut: 'Ctrl+S' },
       { action: 'print', label: '인쇄', icon: 'printer', shortcut: 'Ctrl+P' },
       { action: 'open_external', label: '외부 브라우저로 열기', icon: 'externalLink' },
+      { action: 'close_tab', label: '탭 닫기', icon: 'x' },
       { action: 'open_settings', label: '설정', icon: 'settings' },
     ],
   ];
 
   const MENU_STYLE = `
-    :host {
-      --bg-surface: #ffffff;
-      --bg-subtle: #f4f3ef;
+    :host, :host([data-glance-theme="light"]) {
+      --bg-surface: #FFFFFF;
+      --bg-subtle: #F4F3EF;
       --text-primary: #141413;
-      --text-muted: #6b6a65;
-      --ring-subtle: rgba(20, 20, 19, 0.1);
+      --text-muted: #6B6A65;
+      --ring-subtle: rgba(20, 20, 19, 0.10);
       --shadow-menu: 0 18px 38px rgba(20, 20, 19, 0.14), 0 4px 12px rgba(20, 20, 19, 0.08);
     }
-    @media (prefers-color-scheme: dark) {
-      :host {
-        --bg-surface: #1f1f1d;
-        --bg-subtle: rgba(255, 255, 255, 0.08);
-        --text-primary: #f4f3ef;
-        --text-muted: #a1a09a;
-        --ring-subtle: rgba(255, 255, 255, 0.12);
-        --shadow-menu: 0 18px 40px rgba(0, 0, 0, 0.5), 0 4px 14px rgba(0, 0, 0, 0.35);
-      }
+    :host([data-glance-theme="dark"]) {
+      --bg-surface: #1A1A19;
+      --bg-subtle: #252524;
+      --text-primary: #F4F3EF;
+      --text-muted: #9E9D98;
+      --ring-subtle: rgba(255, 255, 255, 0.12);
+      --shadow-menu: 0 18px 40px rgba(0, 0, 0, 0.55), 0 4px 14px rgba(0, 0, 0, 0.35);
     }
     .panel {
       position: fixed;
-      width: 224px;
+      width: 228px;
       padding: 6px;
       border-radius: 12px;
       background: var(--bg-surface);
@@ -234,7 +266,18 @@
     hostEl = null;
   }
 
-  function dispatchAction(action, linkUrl, imageUrl) {
+  window.__GLANCE_DISMISS_EPHEMERAL__ = removeMenu;
+  window.__GLANCE_CONSUME_MENU_ESCAPE__ = () => {
+    if (!hostEl) return false;
+    removeMenu();
+    return true;
+  };
+  window.__GLANCE_IS_OWN_POPUP_EVENT__ = (e) => {
+    if (!hostEl) return false;
+    return typeof e.composedPath === 'function' && e.composedPath().includes(hostEl);
+  };
+
+  function dispatchAction(action, linkUrl, imageUrl, selectedText) {
     removeMenu();
     if (action === 'region_capture') {
       if (window.__GLANCE_COLLECT_API__ && window.__GLANCE_COLLECT_API__.startRegionCapture) {
@@ -247,10 +290,17 @@
       return;
     }
 
-    // 외부 웹뷰에 Tauri IPC 권한을 노출하지 않고 전용 스킴 + 비밀 토큰을 백엔드 on_navigation에서 검증합니다.
     const params = new URLSearchParams({ token: CTX_TOKEN, action });
-    if (linkUrl) params.set('linkUrl', linkUrl);
+    if (action === 'new_tab') {
+      // 링크 위면 해당 링크로 새 탭, 빈 공간이면 현재 URL 탭 복제(A4)
+      params.set('linkUrl', linkUrl || window.location.href);
+    } else if (linkUrl) {
+      params.set('linkUrl', linkUrl);
+    }
     if (imageUrl) params.set('imageUrl', imageUrl);
+    if (action === 'ask_ai' && selectedText) {
+      params.set('selectedText', selectedText.slice(0, 500));
+    }
     window.location.href = `glance-cmd://context-menu?${params.toString()}`;
   }
 
@@ -278,8 +328,10 @@
       const img = target ? target.closest('img[src]') : null;
       const linkUrl = anchor ? anchor.href : undefined;
       const imageUrl = img ? img.src : undefined;
+      const selectedText = (window.getSelection()?.toString() || '').trim();
 
       hostEl = document.createElement('div');
+      hostEl.setAttribute('data-glance-theme', window.__GLANCE_RESOLVED_THEME__ || 'light');
       hostEl.style.position = 'fixed';
       hostEl.style.left = '0';
       hostEl.style.top = '0';
@@ -293,8 +345,8 @@
       const panel = document.createElement('div');
       panel.setAttribute('role', 'menu');
       panel.className = 'panel';
-      panel.style.left = `${Math.max(8, Math.min(event.clientX, window.innerWidth - 232))}px`;
-      panel.style.top = `${Math.max(8, Math.min(event.clientY, window.innerHeight - 360))}px`;
+      panel.style.left = `${Math.max(8, Math.min(event.clientX, window.innerWidth - 236))}px`;
+      panel.style.top = `${Math.max(8, Math.min(event.clientY, window.innerHeight - 420))}px`;
 
       const quickRow = document.createElement('div');
       quickRow.className = 'quick-row';
@@ -322,6 +374,7 @@
         const visibleItems = group.filter((item) => {
           if (item.requiresLink && !linkUrl) return false;
           if (item.requiresImage && !imageUrl) return false;
+          if (item.requiresSelection && !selectedText) return false;
           return true;
         });
         if (visibleItems.length === 0) continue;
@@ -353,7 +406,7 @@
 
           btn.addEventListener('click', (e) => {
             e.stopPropagation();
-            dispatchAction(item.action, linkUrl, imageUrl);
+            dispatchAction(item.action, linkUrl, imageUrl, selectedText);
           });
           section.appendChild(btn);
         }
@@ -366,8 +419,14 @@
     true,
   );
 
-  window.addEventListener('click', removeMenu, true);
-  window.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape') removeMenu();
-  });
+  window.addEventListener(
+    'click',
+    (e) => {
+      if (hostEl && typeof e.composedPath === 'function' && e.composedPath().includes(hostEl)) {
+        return;
+      }
+      removeMenu();
+    },
+    true,
+  );
 })();

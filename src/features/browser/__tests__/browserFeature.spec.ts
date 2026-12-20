@@ -264,7 +264,17 @@ describe('browser feature: browserApi, browserStore & runtime fallback', () => {
     expect(externalSpy).toHaveBeenCalledWith('https://glance.dev');
 
     await dispatchContextMenuAction({ tabId: 'tab-1', action: 'open_settings' });
-    expect(navSpy).toHaveBeenCalledWith('tab-1', 'glance://settings');
+    expect(createTabSpy).toHaveBeenCalledWith({ url: 'glance://settings', activate: true });
+    expect(navSpy).not.toHaveBeenCalled();
+
+    const translateSpy = vi
+      .spyOn(browserApi, 'toggleTranslate')
+      .mockResolvedValue({ isTranslated: true, resolvedUrl: 'https://translate.google.com' });
+    const closeSpy = vi.spyOn(browserApi, 'closeTab').mockResolvedValue({ nextActiveTabId: 'tab-2' });
+    await dispatchContextMenuAction({ tabId: 'tab-1', action: 'translate' });
+    expect(translateSpy).toHaveBeenCalledWith('tab-1');
+    await dispatchContextMenuAction({ tabId: 'tab-1', action: 'close_tab' });
+    expect(closeSpy).toHaveBeenCalledWith('tab-1');
 
     await dispatchContextMenuAction({ tabId: 'tab-1', action: 'copy_link', linkUrl: 'https://glance.dev' });
 

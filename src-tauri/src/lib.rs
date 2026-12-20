@@ -41,6 +41,7 @@ pub struct AppState {
     pub security: Arc<SecurityService>,
     pub browser: Arc<BrowserService>,
     pub ai_agent: Arc<AiAgentService>,
+    pub webview_controller: Arc<TauriWebviewController>,
     pub path_guard: PathGuard,
 }
 
@@ -265,7 +266,7 @@ pub fn run() {
                 Arc::clone(&security_service),
                 Arc::clone(&keyring_client) as Arc<dyn crate::clients::keyring::KeyringClient>,
                 Arc::clone(&llm_client) as Arc<dyn crate::clients::llm::LlmClient>,
-                webview_controller as Arc<dyn crate::clients::webview::WebviewController>,
+                Arc::clone(&webview_controller) as Arc<dyn crate::clients::webview::WebviewController>,
                 ai_emitter,
             ));
 
@@ -310,13 +311,43 @@ pub fn run() {
                 let _ = app.emit("settings:keychain_unavailable", keychain_err);
             }
 
-            spawn_theme_watcher(app.handle().clone(), Arc::clone(&settings_service));
+            let app_handle_for_dismiss = app.handle().clone();
+            use tauri::Listener;
+            app.listen("ui:dismiss_ephemeral", move |event| {
+                let payload = event.payload();
+                if payload.contains("\"webview:") {
+                    return;
+                }
+                for (label, wv) in app_handle_for_dismiss.webviews() {
+                    if label == "main" || label == "dock" || label == "ai_overlay" {
+                        continue;
+                    }
+                    let _ = wv.eval(
+                        "window.__GLANCE_DISMISS_EPHEMERAL__ && window.__GLANCE_DISMISS_EPHEMERAL__();",
+                    );
+                }
+            });
+
+            if let Ok(initial_settings) = tauri::async_runtime::block_on(settings_service.get_all()) {
+                let theme_str = match initial_settings.resolved_theme {
+                    OsTheme::Dark => "dark",
+                    OsTheme::Light => "light",
+                };
+                webview_controller.apply_resolved_theme(theme_str);
+            }
+
+            spawn_theme_watcher(
+                app.handle().clone(),
+                Arc::clone(&settings_service),
+                Arc::clone(&webview_controller),
+            );
 
             app.manage(AppState {
                 settings: settings_service,
                 security: security_service,
                 browser: browser_service,
                 ai_agent: ai_agent_service,
+                webview_controller,
                 path_guard,
             });
 
@@ -454,6 +485,7 @@ pub fn run() {
                             if let Some(dock) = window.app_handle().get_webview_window("dock") {
                                 let _ = dock.close();
                             }
+                            crate::shared::logger::flush_logger();
                             window.app_handle().exit(0);
                             return;
                         }
@@ -495,7 +527,7 @@ pub fn run() {
                             ) {
                                 if let Ok(ds) = dock.outer_size() {
                                     let x = mp.x + ((ms.width as i32 - ds.width as i32) / 2);
-                                    let y = mp.y + ms.height as i32 - ds.height as i32 - (12.0 * scale) as i32;
+                                    let y = mp.y + ms.height as i32 - ds.height as i32 - (8.0 * scale) as i32;
                                     let _ = dock.set_position(tauri::PhysicalPosition::new(x, y));
                                 }
                             }
@@ -512,12 +544,25 @@ pub fn run() {
             }
         });
 
-    if let Err(err) = builder.run(tauri::generate_context!()) {
-        eprintln!("Glance 실행 실패: {err}");
+    match builder.build(tauri::generate_context!()) {
+        Ok(app) => {
+            app.run(|_app_handle, event| {
+                if matches!(event, tauri::RunEvent::Exit) {
+                    crate::shared::logger::flush_logger();
+                }
+            });
+        }
+        Err(err) => {
+            eprintln!("Glance 실행 실패: {err}");
+        }
     }
 }
 
-fn spawn_theme_watcher(app_handle: tauri::AppHandle, settings: Arc<SettingsService>) {
+fn spawn_theme_watcher(
+    app_handle: tauri::AppHandle,
+    settings: Arc<SettingsService>,
+    webview_controller: Arc<TauriWebviewController>,
+) {
     tauri::async_runtime::spawn(async move {
         let mut last_theme = settings.detect_os_theme().await;
         let mut interval = tokio::time::interval(Duration::from_secs(5));
@@ -530,6 +575,13 @@ fn spawn_theme_watcher(app_handle: tauri::AppHandle, settings: Arc<SettingsServi
                     "settings:system_theme_changed",
                     SystemThemeChangedPayload { os_theme: current },
                 );
+                if let Ok(all) = settings.get_all().await {
+                    let theme_str = match all.resolved_theme {
+                        OsTheme::Dark => "dark",
+                        OsTheme::Light => "light",
+                    };
+                    webview_controller.apply_resolved_theme(theme_str);
+                }
             }
         }
     });

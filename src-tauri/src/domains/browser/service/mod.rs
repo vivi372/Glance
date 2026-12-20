@@ -346,7 +346,58 @@ impl BrowserService {
             .create_tab_with_meta(&resolved, &title, group_id.as_deref(), false, false, false)
             .await?;
         if activate.unwrap_or(true) {
-            self.activate_tab(&created.id).await
+            let replace_right_split = self.state.lock().ok().is_some_and(|g| {
+                g.split_enabled
+                    && g.focused_pane == FocusedPane::Right
+                    && g.viewport_bounds.width >= MIN_PANE_WIDTH * 2.0
+            });
+            if replace_right_split {
+                let (left_id, left_bounds, right_bounds, global_visible) = {
+                    let mut guard = self
+                        .state
+                        .lock()
+                        .map_err(|_| AppError::internal_toast("분할 상태를 갱신할 수 없습니다."))?;
+                    guard.split_tab_id = Some(created.id.clone());
+                    let (l_bounds, r_bounds) =
+                        compute_split_bounds(guard.viewport_bounds, guard.split_ratio);
+                    (
+                        guard.active_tab_id.clone(),
+                        l_bounds,
+                        r_bounds,
+                        guard.webview_visible,
+                    )
+                };
+                let mut keep = Vec::new();
+                if let Some(ref lid) = left_id {
+                    if let Some(ltab) = self.repo.get_tab(lid).await? {
+                        if !is_internal_glance_url(&ltab.url) {
+                            keep.push(ltab.id.clone());
+                            self.webview
+                                .ensure_tab_webview(&ltab.id, &ltab.url, left_bounds, global_visible)
+                                .await?;
+                        }
+                    }
+                }
+                if !is_internal_glance_url(&created.url) {
+                    keep.push(created.id.clone());
+                    self.webview
+                        .ensure_tab_webview(
+                            &created.id,
+                            &created.url,
+                            right_bounds,
+                            global_visible,
+                        )
+                        .await?;
+                }
+                if global_visible {
+                    let _ = self.webview.hide_all_webviews_except(&keep).await;
+                } else {
+                    let _ = self.webview.hide_all_webviews_except(&[]).await;
+                }
+                Ok(created)
+            } else {
+                self.activate_tab(&created.id).await
+            }
         } else {
             Ok(created)
         }
@@ -440,22 +491,28 @@ impl BrowserService {
     }
 
     pub async fn activate_tab(&self, tab_id: &str) -> AppResult<TabDto> {
-        let prev_active = self
-            .state
-            .lock()
-            .map_err(|_| AppError::internal_toast("브라우저 상태를 읽을 수 없습니다."))?
-            .active_tab_id
-            .clone();
+        let (prev_active, split_tab_id_opt, split_enabled_now) = {
+            let guard = self
+                .state
+                .lock()
+                .map_err(|_| AppError::internal_toast("브라우저 상태를 읽을 수 없습니다."))?;
+            (
+                guard.active_tab_id.clone(),
+                guard.split_tab_id.clone(),
+                guard.split_enabled,
+            )
+        };
 
-        if let Some(prev_id) = prev_active.filter(|id| id != tab_id) {
-            self.capture_and_cache_thumbnail(&prev_id).await;
+        if let Some(prev_id) = prev_active.filter(|id| {
+            id != tab_id && !(split_enabled_now && split_tab_id_opt.as_deref() == Some(id.as_str()))
+        }) {
             let _ = self.webview.set_webview_visible(&prev_id, false).await;
         }
 
         let tab = self.repo.set_active_tab(tab_id).await?;
         let is_internal = is_internal_glance_url(&tab.url);
 
-        let (bounds, global_visible, focused_pane) = {
+        let (bounds, right_opt, right_bounds, global_visible, focused_pane, mut keep_ids) = {
             let mut guard = self
                 .state
                 .lock()
@@ -466,44 +523,51 @@ impl BrowserService {
                 guard.focused_pane = FocusedPane::Left;
             }
             guard.active_tab_id = Some(tab.id.clone());
-            let target_bounds =
-                if guard.split_enabled && guard.viewport_bounds.width >= MIN_PANE_WIDTH * 2.0 {
-                    compute_split_bounds(guard.viewport_bounds, guard.split_ratio).0
-                } else {
-                    guard.viewport_bounds
-                };
-            (target_bounds, guard.webview_visible, guard.focused_pane)
+            let is_split =
+                guard.split_enabled && guard.viewport_bounds.width >= MIN_PANE_WIDTH * 2.0;
+            let (l_bounds, r_bounds) = if is_split {
+                compute_split_bounds(guard.viewport_bounds, guard.split_ratio)
+            } else {
+                (guard.viewport_bounds, guard.viewport_bounds)
+            };
+            let mut ids = Vec::new();
+            if !is_internal {
+                ids.push(tab.id.clone());
+            }
+            let r_opt = if is_split {
+                guard.split_tab_id.clone()
+            } else {
+                None
+            };
+            if let Some(pid) = &guard.preview {
+                ids.push(pid.preview_id.clone());
+            }
+            (l_bounds, r_opt, r_bounds, guard.webview_visible, guard.focused_pane, ids)
         };
 
         let should_show = global_visible && !is_internal;
-        if is_internal {
-            let _ = self.webview.hide_all_webviews_except(&[]).await;
-        } else {
+        if !is_internal {
             self.webview
                 .ensure_tab_webview(&tab.id, &tab.url, bounds, should_show)
                 .await?;
             if tab.is_muted {
                 let _ = self.webview.set_muted(&tab.id, true).await;
             }
-            if should_show {
-                let keep_ids = {
-                    let guard = self
-                        .state
-                        .lock()
-                        .map_err(|_| AppError::internal_toast("브라우저 상태를 읽을 수 없습니다."))?;
-                    let mut ids = vec![tab.id.clone()];
-                    if guard.split_enabled {
-                        if let Some(sid) = &guard.split_tab_id {
-                            ids.push(sid.clone());
-                        }
-                    }
-                    if let Some(pid) = &guard.preview {
-                        ids.push(pid.preview_id.clone());
-                    }
-                    ids
-                };
-                let _ = self.webview.hide_all_webviews_except(&keep_ids).await;
+        }
+        if let Some(rid) = right_opt {
+            if let Some(rtab) = self.repo.get_tab(&rid).await? {
+                if !is_internal_glance_url(&rtab.url) {
+                    keep_ids.push(rtab.id.clone());
+                    self.webview
+                        .ensure_tab_webview(&rtab.id, &rtab.url, right_bounds, global_visible)
+                        .await?;
+                }
             }
+        }
+        if global_visible {
+            let _ = self.webview.hide_all_webviews_except(&keep_ids).await;
+        } else {
+            let _ = self.webview.hide_all_webviews_except(&[]).await;
         }
 
         self.emitter.emit_tab_state_changed(TabStateChangedEvent {
@@ -874,20 +938,12 @@ impl BrowserService {
             return Ok(true);
         }
 
-        if self
-            .visibility_seq
-            .load(std::sync::atomic::Ordering::SeqCst)
-            != my_seq
-        {
-            return Ok(false);
-        }
-
         let (left_id, right_id, preview_id, left_bounds, right_bounds) = {
             let mut guard = self
                 .state
                 .lock()
                 .map_err(|_| AppError::internal_toast("웹뷰 표시 상태를 갱신할 수 없습니다."))?;
-            guard.webview_visible = visible;
+            guard.webview_visible = true;
             let is_split =
                 guard.split_enabled && guard.viewport_bounds.width >= MIN_PANE_WIDTH * 2.0;
             let (l_bounds, r_bounds) = if is_split {

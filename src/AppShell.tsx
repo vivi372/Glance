@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef } from 'react';
-import { emitTo, listen } from '@tauri-apps/api/event';
+import { emit, emitTo, listen } from '@tauri-apps/api/event';
 import { useFeedbackStore } from './shared/api/feedbackStore';
 import { isTauriRuntime } from './shared/utils/runtime';
 import type { Unit6PublishingBindings } from './shared/types/publishingBindings';
@@ -298,13 +298,25 @@ export function AppShell({ bindings }: { bindings?: Unit6PublishingBindings } = 
       message: t.message,
       source: 'feedback' as const,
     })),
-  ];
+  ].slice(-2);
+
+  const activeDockSummary = {
+    id: st.activeTab?.id ?? '',
+    title: st.activeTab?.title ?? '새 탭',
+    url: st.activeTab?.url ?? 'about:blank',
+    domain: st.activeTab?.domain ?? '',
+    type: st.activeTab?.type ?? 'newtab',
+    translated: Boolean(st.activeTab?.translated || bindings?.translatedByTab?.[st.activeTabId]),
+    canGoBack: Boolean(st.activeTab?.canGoBack),
+    canGoForward: Boolean(st.activeTab?.canGoForward),
+  };
 
   useEffect(() => {
     if (!isTauriEnv) return;
     void emitTo('dock', 'browser:dock_state', {
-      tabs: st.tabs,
+      tabCount: st.tabs.length,
       activeTabId: st.activeTabId,
+      activeTab: activeDockSummary,
       splitTabId: st.splitTabId,
       pinned: st.pinned,
       darkMode: st.darkMode,
@@ -319,8 +331,15 @@ export function AppShell({ bindings }: { bindings?: Unit6PublishingBindings } = 
     }).catch(() => {});
   }, [
     isTauriEnv,
-    st.tabs,
+    st.tabs.length,
     st.activeTabId,
+    st.activeTab?.title,
+    st.activeTab?.url,
+    st.activeTab?.domain,
+    st.activeTab?.type,
+    st.activeTab?.translated,
+    st.activeTab?.canGoBack,
+    st.activeTab?.canGoForward,
     st.splitTabId,
     st.pinned,
     st.darkMode,
@@ -342,6 +361,7 @@ export function AppShell({ bindings }: { bindings?: Unit6PublishingBindings } = 
     bindings,
     dockVisible,
     st,
+    activeDockSummary,
     toasts: mergedDockToasts,
   });
   dockSyncRef.current = {
@@ -349,6 +369,7 @@ export function AppShell({ bindings }: { bindings?: Unit6PublishingBindings } = 
     bindings,
     dockVisible,
     st,
+    activeDockSummary,
     toasts: mergedDockToasts,
   };
 
@@ -357,6 +378,7 @@ export function AppShell({ bindings }: { bindings?: Unit6PublishingBindings } = 
     let cancelled = false;
     let unlistenCmd: (() => void) | undefined;
     let unlistenReady: (() => void) | undefined;
+    let unlistenDismiss: (() => void) | undefined;
 
     const setup = async () => {
       unlistenCmd = await listen<{ type: string; payload?: any }>(
@@ -410,10 +432,12 @@ export function AppShell({ bindings }: { bindings?: Unit6PublishingBindings } = 
             {},
           ).catch(() => {});
         }
-        const { bindings: bd, dockVisible: dv, st: state, toasts } = dockSyncRef.current;
+        const { bindings: bd, dockVisible: dv, st: state, activeDockSummary: summary, toasts } =
+          dockSyncRef.current;
         void emitTo('dock', 'browser:dock_state', {
-          tabs: state.tabs,
+          tabCount: state.tabs.length,
           activeTabId: state.activeTabId,
+          activeTab: summary,
           splitTabId: state.splitTabId,
           pinned: state.pinned,
           darkMode: state.darkMode,
@@ -427,6 +451,13 @@ export function AppShell({ bindings }: { bindings?: Unit6PublishingBindings } = 
           toasts,
         }).catch(() => {});
       });
+      unlistenDismiss = await listen<{ source?: string }>('ui:dismiss_ephemeral', (event) => {
+        if (cancelled || event.payload?.source === 'main') return;
+        const { st: state } = dockSyncRef.current;
+        state.setContextMenu(null);
+        state.setDockMoreOpen(false);
+        state.setDockExpanded(false);
+      });
       void emitTo('dock', 'browser:dock_ping', {}).catch(() => {});
     };
 
@@ -435,8 +466,9 @@ export function AppShell({ bindings }: { bindings?: Unit6PublishingBindings } = 
       cancelled = true;
       unlistenCmd?.();
       unlistenReady?.();
+      unlistenDismiss?.();
     };
-  }, [isTauriEnv]);
+  }, [isTauriEnv, dismissFeedbackToast]);
 
   const handleShellRootClick = useCallback(() => {
     handleRootClick();
@@ -445,10 +477,17 @@ export function AppShell({ bindings }: { bindings?: Unit6PublishingBindings } = 
     }
   }, [handleRootClick, isTauriEnv]);
 
+  const handleShellPointerDown = useCallback(() => {
+    if (isTauriEnv) {
+      void emit('ui:dismiss_ephemeral', { source: 'main' }).catch(() => {});
+    }
+  }, [isTauriEnv]);
+
   return (
     <div
       style={{ ...themeVars, fontFamily: '"Pretendard Variable", "Inter", -apple-system, sans-serif' }}
       onClick={handleShellRootClick}
+      onPointerDown={handleShellPointerDown}
       className="h-screen w-screen overflow-hidden flex flex-col bg-[var(--bg-frame)] text-[var(--text-primary)] select-none"
     >
       {activeBoostCss && <style>{activeBoostCss}</style>}

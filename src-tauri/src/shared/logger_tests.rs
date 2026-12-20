@@ -1,5 +1,13 @@
-use super::{init_logger, log_frontend_event, log_ipc_err, log_ipc_ok, mask_sensitive};
+use super::{flush_logger, init_logger, log_frontend_event, log_ipc_err, log_ipc_ok, mask_sensitive};
 use crate::shared::error::AppError;
+use std::sync::{Mutex, OnceLock};
+
+fn logger_test_lock() -> std::sync::MutexGuard<'static, ()> {
+    static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+    LOCK.get_or_init(|| Mutex::new(()))
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+}
 
 #[test]
 fn 민감_정보_패턴과_json_복수_쿠키를_모두_마스킹한다() {
@@ -20,6 +28,7 @@ fn 민감_정보_패턴과_json_복수_쿠키를_모두_마스킹한다() {
 
 #[test]
 fn log_ipc_ok와_log_ipc_err가_매개변수_리턴값_실행시간을_마스킹해_기록한다() {
+    let _guard = logger_test_lock();
     let temp_dir = std::env::temp_dir().join(format!("glance-logger-test-{}", uuid::Uuid::new_v4()));
     assert!(init_logger(&temp_dir).is_ok());
 
@@ -40,6 +49,7 @@ fn log_ipc_ok와_log_ipc_err가_매개변수_리턴값_실행시간을_마스킹
         &err,
         34,
     );
+    flush_logger();
 
     let log_file = temp_dir.join("logs").join("glance-runtime.log");
     let content = std::fs::read_to_string(&log_file).unwrap_or_default();
@@ -58,6 +68,7 @@ fn log_ipc_ok와_log_ipc_err가_매개변수_리턴값_실행시간을_마스킹
 
 #[test]
 fn 프론트엔드_브리지_로그가_layer와_window_label_구조화_필드를_포함한다() {
+    let _guard = logger_test_lock();
     let temp_dir = std::env::temp_dir().join(format!("glance-fe-logger-test-{}", uuid::Uuid::new_v4()));
     assert!(init_logger(&temp_dir).is_ok());
 
@@ -68,6 +79,7 @@ fn 프론트엔드_브리지_로그가_layer와_window_label_구조화_필드를
         Some("dock"),
         "ok cmd=browser_navigate apiKey=sk-secret123456",
     );
+    flush_logger();
 
     let log_file = temp_dir.join("logs").join("glance-runtime.log");
     let content = std::fs::read_to_string(&log_file).unwrap_or_default();

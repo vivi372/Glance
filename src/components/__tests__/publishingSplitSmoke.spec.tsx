@@ -83,13 +83,15 @@ describe('publishing split components smoke tests', () => {
       root.render(<AppShell />);
     });
 
-    // 우클릭 컨텍스트 메뉴 오픈 확인 (Save / ImageIcon 렌더링)
+    // 우클릭 컨텍스트 메뉴 오픈 확인 (새 탭 확정표 항목 렌더링)
     const pane = container.querySelector('section');
     expect(pane).not.toBeNull();
     await act(async () => {
       pane?.dispatchEvent(new MouseEvent('contextmenu', { clientX: 100, clientY: 100, bubbles: true }));
     });
-    expect(container.textContent).toContain('페이지 저장');
+    expect(container.textContent).toContain('새 탭에서 열기');
+    expect(container.textContent).toContain('화면 분할');
+    expect(container.textContent).toContain('설정');
 
     // Ctrl+J로 다운로드 내부 페이지 오픈 확인 (downloads prop 전달 검증)
     await act(async () => {

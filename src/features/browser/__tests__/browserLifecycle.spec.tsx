@@ -531,41 +531,53 @@ describe('browser lifecycle & AppShell DOM integration', () => {
     expect(container.textContent).not.toContain('가로 이동');
   });
 
-  it('썸네일이 있는 일반 웹 탭 카드에서 draggable=false 적용 및 위 스와이프 닫기와 축 잠금이 동작한다', async () => {
+  it('네이티브 페이지 카드는 전용 제목·아이콘으로 표시되고 웹 탭 썸네일은 draggable=false 및 축 잠금 스와이프 닫기가 동작한다', async () => {
     const onCloseTab = vi.fn().mockResolvedValue(undefined);
     const bindings: Unit6PublishingBindings = {
       isTauri: true,
       syncedTabs: [
         {
-          id: 'tab-web-1',
-          url: 'https://example.com',
-          title: 'Example Web',
+          id: 'tab-settings',
+          url: 'glance://settings',
+          title: 'glance://settings',
           orderIndex: 0,
-          isActive: true,
+          isActive: false,
           isSleeping: false,
           isPinned: false,
           isMuted: false,
-          lastActiveAt: '2026-12-17T00:00:00Z',
-          createdAt: '2026-12-17T00:00:00Z',
-          updatedAt: '2026-12-17T00:00:00Z',
+          lastActiveAt: '2026-12-20T00:00:00Z',
+          createdAt: '2026-12-20T00:00:00Z',
+          updatedAt: '2026-12-20T00:00:00Z',
         },
         {
-          id: 'tab-web-2',
-          url: 'https://news.ycombinator.com',
-          title: 'Hacker News',
+          id: 'tab-downloads',
+          url: 'glance://downloads',
+          title: 'glance://downloads',
           orderIndex: 1,
           isActive: false,
           isSleeping: false,
           isPinned: false,
           isMuted: false,
-          lastActiveAt: '2026-12-17T00:01:00Z',
-          createdAt: '2026-12-17T00:00:00Z',
-          updatedAt: '2026-12-17T00:01:00Z',
+          lastActiveAt: '2026-12-20T00:01:00Z',
+          createdAt: '2026-12-20T00:01:00Z',
+          updatedAt: '2026-12-20T00:01:00Z',
+        },
+        {
+          id: 'tab-web-1',
+          url: 'https://example.com',
+          title: 'Example Web',
+          orderIndex: 2,
+          isActive: true,
+          isSleeping: false,
+          isPinned: false,
+          isMuted: false,
+          lastActiveAt: '2026-12-20T00:02:00Z',
+          createdAt: '2026-12-20T00:02:00Z',
+          updatedAt: '2026-12-20T00:02:00Z',
         },
       ],
       onGetTabThumbnails: vi.fn().mockResolvedValue({
         'tab-web-1': 'data:image/jpeg;base64,AAA',
-        'tab-web-2': 'data:image/jpeg;base64,BBB',
       }),
       onCloseTab,
     };
@@ -578,22 +590,21 @@ describe('browser lifecycle & AppShell DOM integration', () => {
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', ctrlKey: true, bubbles: true }));
     });
 
+    expect(container.textContent).toContain('글랜스 설정');
+    expect(container.textContent).toContain('다운로드');
+
     const thumbImg = container.querySelector('img[alt="Example Web"]') as HTMLImageElement | null;
     expect(thumbImg).not.toBeNull();
     expect(thumbImg?.getAttribute('draggable')).toBe('false');
 
-    // 초기 세로 드래그(|dy| > |dx|) 시 Y축으로 잠겨 대각선 X 이동 없이 -100px 위 스와이프 닫기 동작
+    // Y축 잠금 세로 드래그(-100px) 시 닫기 호출 확인
     await act(async () => {
       thumbImg?.dispatchEvent(
         new MouseEvent('mousedown', { button: 0, clientX: 200, clientY: 300, bubbles: true }),
       );
-    });
-    await act(async () => {
       thumbImg?.dispatchEvent(
         new MouseEvent('mousemove', { clientX: 215, clientY: 200, bubbles: true }),
       );
-    });
-    await act(async () => {
       thumbImg?.dispatchEvent(
         new MouseEvent('mouseup', { clientX: 215, clientY: 200, bubbles: true }),
       );

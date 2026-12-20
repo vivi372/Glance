@@ -122,12 +122,14 @@ export function FloatingDock({
           {/* 1-A: 반전 다크 상향 추천 리스트 */}
           {dockExpanded && autocompleteData.list.length > 0 && (
             <div
+              data-testid="dock-autocomplete-list"
               onMouseDown={(e) => e.preventDefault()}
-              className="mb-2 w-[360px] sm:w-[420px] p-1.5 rounded-2xl bg-[var(--bg-dock)] text-[var(--text-on-dock)] shadow-2xl space-y-0.5"
+              className="mb-2 w-[360px] sm:w-[420px] p-1.5 rounded-2xl bg-[var(--bg-dock)] text-[var(--text-on-dock)] ring-1 ring-inset ring-[var(--ring-subtle)] shadow-2xl space-y-0.5"
             >
               {autocompleteData.list.map((item: any, idx: any) => (
                 <button
                   key={item.id}
+                  data-testid="dock-autocomplete-item"
                   onMouseEnter={() => setSuggestionIdx(idx)}
                   onClick={() => {
                     if (item.tabId) {
@@ -138,7 +140,9 @@ export function FloatingDock({
                     }
                   }}
                   className={`w-full px-3 h-9 rounded-xl flex items-center justify-between gap-2.5 text-left transition-colors ${
-                    idx === suggestionIdx ? 'bg-white/15' : 'hover:bg-white/10'
+                    idx === suggestionIdx
+                      ? 'bg-[var(--text-on-dock)]/15'
+                      : 'hover:bg-[var(--text-on-dock)]/10'
                   }`}
                 >
                   <div className="min-w-0 flex items-center gap-2">
@@ -153,7 +157,7 @@ export function FloatingDock({
                     )}
                     <span className="text-[12px] font-medium truncate">{item.title}</span>
                   </div>
-                  <span className="text-[10px] px-1.5 py-0.5 rounded bg-white/10 opacity-75 shrink-0">
+                  <span className="text-[10px] px-1.5 py-0.5 rounded bg-[var(--text-on-dock)]/10 opacity-75 shrink-0">
                     {item.kind}
                   </span>
                 </button>
@@ -164,8 +168,9 @@ export function FloatingDock({
           {/* 더보기 팝오버 메뉴 */}
           {dockMoreOpen && (
             <div
+              data-testid="dock-more-menu"
               onClick={(e) => e.stopPropagation()}
-              className="mb-2 self-end w-52 p-1.5 rounded-xl bg-[var(--bg-surface)] ring-1 ring-inset ring-[var(--ring-subtle)] shadow-xl space-y-0.5 text-[12px]"
+              className="mb-2 self-end w-52 p-1.5 rounded-xl bg-[var(--bg-surface)] text-[var(--text-primary)] ring-1 ring-inset ring-[var(--ring-subtle)] shadow-xl space-y-0.5 text-[12px]"
             >
               <button
                 onClick={() => {

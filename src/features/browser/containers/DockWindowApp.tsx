@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { emitTo, listen } from '@tauri-apps/api/event';
+import { emit, emitTo, listen } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { getThemeVars } from '../../../shared/constants/designTokens';
 import { logFrontend } from '../../../shared/utils/frontendLogger';
@@ -16,9 +16,21 @@ export interface DockToastItem {
   actionLabel?: string | null;
 }
 
+export interface DockActiveTabSummary {
+  id: string;
+  title: string;
+  url: string;
+  domain: string;
+  type: string;
+  translated?: boolean;
+  canGoBack?: boolean;
+  canGoForward?: boolean;
+}
+
 export interface DockSyncPayload {
-  tabs: any[];
+  tabCount: number;
   activeTabId: string;
+  activeTab: DockActiveTabSummary;
   splitTabId: string | null;
   pinned: boolean;
   darkMode: boolean;
@@ -32,15 +44,24 @@ export interface DockSyncPayload {
   toasts?: DockToastItem[];
 }
 
+const EMPTY_ACTIVE_TAB: DockActiveTabSummary = {
+  id: '',
+  title: '새 탭',
+  url: 'about:blank',
+  domain: '',
+  type: 'newtab',
+};
+
 /**
  * 별도 투명 플로팅 `dock` 창 전용 루트 컴포넌트.
  * `main` 창 위의 자식 WebView2 영역을 침범·가림 없이 하단 중앙에 부유하며,
- * `ResizeObserver`로 독/드롭다운 크기를 측정해 `browser_sync_dock_window`로 창 크기·위치를 동기화한다.
+ * 고정 캔버스(`560x460`) + `SetWindowRgn` 영역 제어로 깜빡임 없이 독·드롭다운·토스트를 표시한다.
  */
 export function DockWindowApp() {
   const [dockState, setDockState] = useState<DockSyncPayload>({
-    tabs: [],
+    tabCount: 0,
     activeTabId: '',
+    activeTab: EMPTY_ACTIVE_TAB,
     splitTabId: null,
     pinned: false,
     darkMode: false,
@@ -51,11 +72,12 @@ export function DockWindowApp() {
     translatedByTab: {},
     findResult: null,
     overlayState: 'Idle',
+    toasts: [],
   });
 
   const [dockReady, setDockReady] = useState(false);
-  const [dockExpanded, setDockExpanded] = useState(false);
-  const [dockMoreOpen, setDockMoreOpen] = useState(false);
+  const [dockExpanded, setDockExpandedState] = useState(false);
+  const [dockMoreOpen, setDockMoreOpenState] = useState(false);
   const [domainHovered, setDomainHovered] = useState(false);
   const [addressDraft, setAddressDraft] = useState('');
   const [suggestionIdx, setSuggestionIdx] = useState(-1);
@@ -70,17 +92,33 @@ export function DockWindowApp() {
   const dockMeasureRef = useRef<HTMLDivElement | null>(null);
   const lastDockSyncRef = useRef<{ w: number; h: number; visible: boolean } | null>(null);
 
-  const activeTab = useMemo(
-    () =>
-      dockState.tabs.find((t) => t.id === dockState.activeTabId) ??
-      dockState.tabs[0] ?? {
-        id: '',
-        title: '새 탭',
-        url: 'about:blank',
-        domain: '',
-        type: 'newtab',
-      },
-    [dockState.tabs, dockState.activeTabId],
+  // ··· 더보기 메뉴와 주소창 복수 자동완성 상호 배타 규칙
+  const setDockExpanded = useCallback((next: boolean | ((prev: boolean) => boolean)) => {
+    setDockExpandedState((prev) => {
+      const value = typeof next === 'function' ? next(prev) : next;
+      if (value) {
+        setDockMoreOpenState(false);
+        setFindBarOpen(false);
+      }
+      return value;
+    });
+  }, []);
+
+  const setDockMoreOpen = useCallback((next: boolean | ((prev: boolean) => boolean)) => {
+    setDockMoreOpenState((prev) => {
+      const value = typeof next === 'function' ? next(prev) : next;
+      if (value) {
+        setDockExpandedState(false);
+        setFindBarOpen(false);
+      }
+      return value;
+    });
+  }, []);
+
+  const activeTab = dockState.activeTab ?? EMPTY_ACTIVE_TAB;
+  const tabCountProxy = useMemo(
+    () => Array.from({ length: Math.max(0, dockState.tabCount) }),
+    [dockState.tabCount],
   );
 
   useEffect(() => {
@@ -140,6 +178,22 @@ export function DockWindowApp() {
         if (cancelled) return;
         void emitTo('main', 'browser:dock_ready', {}).catch(() => {});
       });
+      const u7 = await listen<{ source?: string }>('ui:dismiss_ephemeral', (event) => {
+        if (cancelled || event.payload?.source === 'dock') return;
+        setDockExpandedState(false);
+        setDockMoreOpenState(false);
+      });
+      const u8 = await listenEvent<{ resolvedTheme?: string }>(
+        'settings:resolved_theme_changed',
+        (payload) => {
+          if (!cancelled && payload?.resolvedTheme) {
+            setDockState((prev) => ({
+              ...prev,
+              darkMode: payload.resolvedTheme === 'dark',
+            }));
+          }
+        },
+      );
       if (cancelled) {
         u1();
         u2();
@@ -147,9 +201,11 @@ export function DockWindowApp() {
         u4();
         u5();
         u6();
+        u7();
+        u8();
         return;
       }
-      unlisteners.push(u1, u2, u3, u4, u5, u6);
+      unlisteners.push(u1, u2, u3, u4, u5, u6, u7, u8);
       setDockReady(true);
       void emitTo('main', 'browser:dock_ready', {}).catch(() => {});
 
@@ -157,11 +213,34 @@ export function DockWindowApp() {
         const initialTabs = await browserApi.getTabs({ suppressAutoFeedback: true });
         if (!cancelled && initialTabs && Array.isArray(initialTabs.tabs) && initialTabs.tabs.length > 0) {
           const active = initialTabs.tabs.find((t: any) => t.isActive) ?? initialTabs.tabs[0];
-          setDockState((prev) => ({
-            ...prev,
-            tabs: prev.tabs.length > 0 ? prev.tabs : initialTabs.tabs,
-            activeTabId: prev.activeTabId || active?.id || '',
-          }));
+          setDockState((prev) => {
+            if (prev.tabCount > 0) return prev;
+            const url = active?.url ?? 'about:blank';
+            let domain = '';
+            try {
+              domain = url.startsWith('http') ? new URL(url).hostname : url;
+            } catch {
+              domain = url;
+            }
+            return {
+              ...prev,
+              tabCount: initialTabs.tabs.length,
+              activeTabId: prev.activeTabId || active?.id || '',
+              activeTab: {
+                id: active?.id ?? '',
+                title: active?.title ?? '새 탭',
+                url,
+                domain,
+                type: url.startsWith('glance://settings')
+                  ? 'settings'
+                  : url.startsWith('glance://downloads')
+                    ? 'downloads'
+                    : url === 'about:blank'
+                      ? 'newtab'
+                      : 'web',
+              },
+            };
+          });
         }
       } catch {
         // 초기 탭 조회 실패 시 main의 browser:dock_state 동기화를 대기
@@ -221,7 +300,7 @@ export function DockWindowApp() {
     return { list: mapped.slice(0, 5), ghostSuffix };
   }, [addressDraft, remoteAutocomplete]);
 
-  // 독/드롭다운 실제 크기 측정 -> 백엔드 browser_sync_dock_window로 투명 창 크기 및 위치 동기화
+  // 독/드롭다운/토스트 실제 크기 측정 -> 백엔드 고정 캔버스 SetWindowRgn 동기화 (rAF + 중복 억제)
   useEffect(() => {
     const el = dockMeasureRef.current;
     if (!el || typeof ResizeObserver === 'undefined') return;
@@ -232,7 +311,7 @@ export function DockWindowApp() {
       const hasToasts = Boolean(dockState.toasts && dockState.toasts.length > 0);
       const visible = dockState.dockVisible || dockExpanded || dockMoreOpen || findBarOpen || hasToasts;
       const effectiveVisible = visible || dockState.dockAutoHide;
-      const w = Math.max(260, Math.ceil(rect.width + 16));
+      const w = Math.max(220, Math.ceil(rect.width + 16));
       const h = visible ? Math.max(48, Math.ceil(rect.height + 16)) : 12;
       const prev = lastDockSyncRef.current;
       if (prev && prev.w === w && prev.h === h && prev.visible === effectiveVisible) {
@@ -491,7 +570,10 @@ export function DockWindowApp() {
     <div
       style={{ ...themeVars, background: 'transparent' }}
       onMouseEnter={handleMouseEnterDock}
-      className="w-screen h-screen flex items-end justify-center pb-2 bg-transparent overflow-hidden select-none"
+      onPointerDown={() => {
+        void emit('ui:dismiss_ephemeral', { source: 'dock' }).catch(() => {});
+      }}
+      className="w-screen h-screen flex items-end justify-center pb-2 bg-transparent text-[var(--text-primary)] overflow-hidden select-none"
     >
       <div
         ref={dockMeasureRef}
@@ -576,7 +658,7 @@ export function DockWindowApp() {
           showToast={(msg: string) => sendMainCommand('toast', msg)}
           splitTabId={dockState.splitTabId}
           suggestionIdx={suggestionIdx}
-          tabs={dockState.tabs}
+          tabs={tabCountProxy}
         />
         </div>
       </div>

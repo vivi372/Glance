@@ -9,7 +9,7 @@
 ### 1. 역할 구분 및 브랜치 전략 (`main` / `develop` / `feat`)
 - Unit N 구현 시 `develop`에서 `feat/unit-N` 작업 브랜치를 분기하여 개발하고, `feat/unit-N → develop` PR을 통해 검증·머지한다. (`develop → main` 병합은 배포·릴리스 시점에 사용자가 직접 수행한다.)
 - **개발 에이전트**: 마일스톤 확인, 작업 브랜치 분기, 노트북 명세 질의 및 임시 명세 저장/분할 병합/잠금/삭제, 코드 구현·수정(유일한 수정 주체), 커밋·푸시 및 PR 생성·갱신(`gh pr create` / `gh pr edit`), `HELPER_INDEX.md` 및 `logs/YYYY-MM-DD.md` 기록, `agy` CLI 테스터 호출을 담당한다.
-- **테스터 겸 코드리뷰 에이전트 (`agy --dangerously-skip-permissions -p`)**: `CURRENT_UNIT_SPEC.md`, `CURRENT_TEST_SPEC.md` 및 아래 `PART 2 코드 컨벤션`을 기준으로 PR 변경분(`gh pr diff` / `git diff develop...HEAD`)과 구현 결과를 직접 검증하고, `gh pr comment`로 판정 결과를 기록한다. *(전역 CLI `settings.json` 사전 허용 대신 headless 실행 시에만 `--dangerously-skip-permissions`를 명시한다.)*
+- **테스터 겸 코드리뷰 에이전트 (`agy --dangerously-skip-permissions --model gemini-helium-medium -p`)**: `CURRENT_UNIT_SPEC.md`, `CURRENT_TEST_SPEC.md` 및 아래 `PART 2 코드 컨벤션`을 기준으로 PR 변경분(`gh pr diff` / `git diff develop...HEAD`)과 구현 결과를 직접 검증하고, `gh pr comment`로 판정 결과를 기록한다. *(전역 CLI `settings.json` 사전 허용 대신 headless 실행 시에만 `--dangerously-skip-permissions`를 명시하고, 테스터 모델은 `gemini-helium-medium`으로 고정한다.)*
 - **직접 수정 및 대안 코드 제시 금지**: 테스터 에이전트는 어떠한 코드도 직접 수정할 수 없으며, `FAIL` 리포트 시 구체적인 대안 코드를 작성하지 않고 문제 위치·현상·원인·수정 방향만 전달한다.
 - **검증 제외 항목**: `HELPER_INDEX.md`와 `logs/YYYY-MM-DD.md`는 개발 에이전트의 작업 기록 규칙이므로 테스터 검증 대상에서 제외한다.
 
@@ -45,7 +45,7 @@
   3. 비동기 중단·타임아웃·프로세스 회수
   4. 타 Unit 임시 폴백
   5. 수동·E2E 필수 확인 항목
-- 이어서 `"UnitN에 대한 테스트 명세를 알려주세요"`로 질의해 `CURRENT_TEST_SPEC.md`에 저장한다. 응답에 `[1/M]` 분할 헤더가 포함된 경우, `"UnitN 테스트 명세 [k/M] 이어서 알려주세요"`로 `[M/M]`까지 순차 병합한 뒤 `attrib +R CURRENT_TEST_SPEC.md`를 실행하고 `agy --dangerously-skip-permissions -p`를 호출한다.
+- 이어서 `"UnitN에 대한 테스트 명세를 알려주세요"`로 질의해 `CURRENT_TEST_SPEC.md`에 저장한다. 응답에 `[1/M]` 분할 헤더가 포함된 경우, `"UnitN 테스트 명세 [k/M] 이어서 알려주세요"`로 `[M/M]`까지 순차 병합한 뒤 `attrib +R CURRENT_TEST_SPEC.md`를 실행하고 `agy --dangerously-skip-permissions --model gemini-helium-medium -p`를 호출한다.
 
 #### 임시 명세(`CURRENT_UNIT_SPEC.md`, `CURRENT_TEST_SPEC.md`) 표기 해석 규칙
 - 본문이나 코드 블록에 `$$...$$`가 포함된 경우, MCP 문서 전달 과정에서 대괄호(`[...]`)가 변환된 표기이므로 문맥에 맞게 원래 형태로 해석한다.

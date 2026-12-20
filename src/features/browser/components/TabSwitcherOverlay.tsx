@@ -10,8 +10,24 @@ import {
   Layers,
   Undo2,
   Edit3,
+  Settings,
+  Download,
 } from 'lucide-react';
 import { GROUP_COLORS } from '../../../shared/constants/designTokens';
+
+function getNativePageCardMeta(tab: any): { label: string; kind: 'settings' | 'downloads' | 'newtab' } | null {
+  const url = String(tab?.url || '');
+  if (url.startsWith('glance://settings') || tab?.type === 'settings') {
+    return { label: '글랜스 설정', kind: 'settings' };
+  }
+  if (url.startsWith('glance://downloads') || tab?.type === 'downloads') {
+    return { label: '다운로드', kind: 'downloads' };
+  }
+  if (url === 'about:blank' || tab?.type === 'newtab') {
+    return { label: '새 탭', kind: 'newtab' };
+  }
+  return null;
+}
 
 export 
 const TabSwitcherOverlay = ({
@@ -364,6 +380,49 @@ const TabSwitcherOverlay = ({
       : `data:image/jpeg;base64,${activeThumb}`
     : null;
 
+  const renderCardPreview = (tab: any, thumbSrc: string | null) => {
+    const nativeMeta = getNativePageCardMeta(tab);
+    if (nativeMeta) {
+      const NativeIcon =
+        nativeMeta.kind === 'settings'
+          ? Settings
+          : nativeMeta.kind === 'downloads'
+            ? Download
+            : Plus;
+      return (
+        <div className="pt-2">
+          <div className="h-24 w-full rounded-lg bg-[var(--bg-subtle)] ring-1 ring-inset ring-[var(--ring-subtle)] flex flex-col items-center justify-center gap-1.5 text-[var(--text-muted)]">
+            <NativeIcon className="w-8 h-8 opacity-80" strokeWidth={1.5} />
+            <span className="text-[11px] font-medium text-[var(--text-primary)]">
+              {nativeMeta.label}
+            </span>
+          </div>
+        </div>
+      );
+    }
+    if (thumbSrc) {
+      return (
+        <div className="pt-2">
+          <img
+            src={thumbSrc}
+            alt={tab.title}
+            draggable={false}
+            onDragStart={(e) => e.preventDefault()}
+            className="h-24 w-full select-none rounded-lg object-cover ring-1 ring-inset ring-[var(--ring-subtle)]"
+          />
+        </div>
+      );
+    }
+    return (
+      <div className="pt-2 space-y-2">
+        <div className="h-3 w-3/4 rounded bg-[var(--text-primary)]/15" />
+        <div className="h-2 w-full rounded bg-[var(--bg-subtle)]" />
+        <div className="h-2 w-5/6 rounded bg-[var(--bg-subtle)]" />
+        <div className="h-10 w-full rounded-lg bg-[var(--bg-subtle)] mt-2" />
+      </div>
+    );
+  };
+
   return (
     <div
       onWheel={handleWheel}
@@ -704,7 +763,7 @@ const TabSwitcherOverlay = ({
                     style={{ backgroundColor: group ? group.color : tab.previewAccent }}
                   />
                   <span className="text-[12px] font-medium truncate text-[var(--text-primary)]">
-                    {tab.title}
+                    {getNativePageCardMeta(tab)?.label ?? tab.title}
                   </span>
                 </div>
 
@@ -841,7 +900,7 @@ const TabSwitcherOverlay = ({
                 <div className="space-y-2">
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-[10px] font-mono text-[var(--text-muted)] truncate">
-                      {tab.domain || tab.url}
+                      {getNativePageCardMeta(tab)?.label ?? (tab.domain || tab.url)}
                     </span>
                     {group && (
                       <span
@@ -852,24 +911,7 @@ const TabSwitcherOverlay = ({
                       </span>
                     )}
                   </div>
-                  {thumbSrc ? (
-                    <div className="pt-2">
-                      <img
-                        src={thumbSrc}
-                        alt={tab.title}
-                        draggable={false}
-                        onDragStart={(e) => e.preventDefault()}
-                        className="h-24 w-full select-none rounded-lg object-cover ring-1 ring-inset ring-[var(--ring-subtle)]"
-                      />
-                    </div>
-                  ) : (
-                    <div className="pt-2 space-y-2">
-                      <div className="h-3 w-3/4 rounded bg-[var(--text-primary)]/15" />
-                      <div className="h-2 w-full rounded bg-[var(--bg-subtle)]" />
-                      <div className="h-2 w-5/6 rounded bg-[var(--bg-subtle)]" />
-                      <div className="h-10 w-full rounded-lg bg-[var(--bg-subtle)] mt-2" />
-                    </div>
-                  )}
+                  {renderCardPreview(tab, thumbSrc)}
                 </div>
                 <div className="flex items-center justify-between text-[10.5px] text-[var(--text-muted)]">
                   <span>

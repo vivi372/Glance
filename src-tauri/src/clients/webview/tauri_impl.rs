@@ -40,6 +40,7 @@ pub struct TauriWebviewController {
     pending_dom_collect: Arc<RwLock<HashMap<String, tokio::sync::oneshot::Sender<RawDomContext>>>>,
     pending_dom_actions: Arc<RwLock<HashMap<String, tokio::sync::oneshot::Sender<DomActionResult>>>>,
     pending_dom_diffs: Arc<RwLock<HashMap<String, tokio::sync::oneshot::Sender<DomDiffSummary>>>>,
+    resolved_theme: Arc<RwLock<String>>,
     webview_create_lock: tokio::sync::Mutex<()>,
 }
 
@@ -54,8 +55,41 @@ impl TauriWebviewController {
             pending_dom_collect: Arc::new(RwLock::new(HashMap::new())),
             pending_dom_actions: Arc::new(RwLock::new(HashMap::new())),
             pending_dom_diffs: Arc::new(RwLock::new(HashMap::new())),
+            resolved_theme: Arc::new(RwLock::new("light".to_string())),
             webview_create_lock: tokio::sync::Mutex::new(()),
         }
+    }
+
+    /// 앱 해석 테마(`"light" | "dark"`)를 갱신하고 모든 창 및 이미 열린 자식 WebView2 Shadow DOM에 즉시 전파합니다.
+    pub fn apply_resolved_theme(&self, theme: &str) {
+        let safe_theme = if theme.eq_ignore_ascii_case("dark") {
+            "dark"
+        } else {
+            "light"
+        };
+        if let Ok(mut guard) = self.resolved_theme.write() {
+            *guard = safe_theme.to_string();
+        }
+        let _ = self.app_handle.emit(
+            "settings:resolved_theme_changed",
+            serde_json::json!({ "resolvedTheme": safe_theme }),
+        );
+        let script = format!(
+            "window.__GLANCE_SET_THEME__ && window.__GLANCE_SET_THEME__('{safe_theme}');"
+        );
+        for (label, wv) in self.app_handle.webviews() {
+            if label == "main" || label == "dock" || label == "ai_overlay" {
+                continue;
+            }
+            let _ = wv.eval(&script);
+        }
+    }
+
+    fn current_theme(&self) -> String {
+        self.resolved_theme
+            .read()
+            .map(|g| g.clone())
+            .unwrap_or_else(|_| "light".to_string())
     }
 
     pub fn set_hooks(&self, hooks: Arc<dyn WebviewRuntimeHooks>) {
@@ -116,12 +150,19 @@ impl WebviewController for TauriWebviewController {
         }
 
         let ctx_token = Uuid::new_v4().to_string();
+        let initial_theme = self.current_theme();
         let boost_script = build_boost_injection_script(&self.boosts);
         let init_script = format!(
             "{}\n{}\n{}\n{}\n{}",
-            CONTEXT_MENU_SCRIPT_TEMPLATE.replace("__GLANCE_CTX_TOKEN__", &ctx_token),
-            CONTEXT_COLLECT_SCRIPT_TEMPLATE.replace("__GLANCE_CTX_TOKEN__", &ctx_token),
-            AGENT_CURSOR_HITL_SCRIPT_TEMPLATE.replace("__GLANCE_CTX_TOKEN__", &ctx_token),
+            CONTEXT_MENU_SCRIPT_TEMPLATE
+                .replace("__GLANCE_CTX_TOKEN__", &ctx_token)
+                .replace("__GLANCE_THEME__", &initial_theme),
+            CONTEXT_COLLECT_SCRIPT_TEMPLATE
+                .replace("__GLANCE_CTX_TOKEN__", &ctx_token)
+                .replace("__GLANCE_THEME__", &initial_theme),
+            AGENT_CURSOR_HITL_SCRIPT_TEMPLATE
+                .replace("__GLANCE_CTX_TOKEN__", &ctx_token)
+                .replace("__GLANCE_THEME__", &initial_theme),
             SHORTCUT_FORWARD_SCRIPT_TEMPLATE.replace("__GLANCE_CTX_TOKEN__", &ctx_token),
             boost_script
         );
@@ -137,6 +178,7 @@ impl WebviewController for TauriWebviewController {
         let hooks_for_load = Arc::clone(&self.hooks);
         let tab_for_load = webview_id.to_string();
         let ctx_token_for_load = ctx_token.clone();
+        let theme_for_load = Arc::clone(&self.resolved_theme);
 
         let app_for_popup = self.app_handle.clone();
         let tab_for_popup = webview_id.to_string();
@@ -154,26 +196,50 @@ impl WebviewController for TauriWebviewController {
                         let mut action: Option<String> = None;
                         let mut link_url: Option<String> = None;
                         let mut image_url: Option<String> = None;
+                        let mut selected_text: Option<String> = None;
                         for (k, v) in nav_url.query_pairs() {
                             match k.as_ref() {
                                 "token" => token = Some(v.into_owned()),
                                 "action" => action = Some(v.into_owned()),
                                 "linkUrl" => link_url = Some(v.into_owned()),
                                 "imageUrl" => image_url = Some(v.into_owned()),
+                                "selectedText" => selected_text = Some(v.into_owned()),
                                 _ => {}
                             }
                         }
                         if token.as_deref() == Some(ctx_token.as_str()) {
                             if let (Some(act), Ok(guard)) = (action, hooks_for_nav.read()) {
                                 if let Some(hooks) = guard.as_ref() {
-                                    hooks.on_context_menu_action(
-                                        &tab_for_nav,
-                                        &act,
-                                        link_url,
-                                        image_url,
-                                    );
+                                    if act == "ask_ai" {
+                                        if let Some(sel) = selected_text
+                                            .map(|s| s.trim().chars().take(500).collect::<String>())
+                                            .filter(|s| !s.is_empty())
+                                        {
+                                            hooks.on_selection_asked(&tab_for_nav, &sel);
+                                        }
+                                    } else {
+                                        hooks.on_context_menu_action(
+                                            &tab_for_nav,
+                                            &act,
+                                            link_url,
+                                            image_url,
+                                        );
+                                    }
                                 }
                             }
+                        }
+                    } else if nav_url.host_str() == Some("dismiss-ephemeral") {
+                        let mut token: Option<String> = None;
+                        for (k, v) in nav_url.query_pairs() {
+                            if k.as_ref() == "token" {
+                                token = Some(v.into_owned());
+                            }
+                        }
+                        if token.as_deref() == Some(ctx_token.as_str()) {
+                            let _ = app_for_nav.emit(
+                                "ui:dismiss_ephemeral",
+                                serde_json::json!({ "source": format!("webview:{tab_for_nav}") }),
+                            );
                         }
                     } else if nav_url.host_str() == Some("selection-asked") {
                         let mut token: Option<String> = None;
@@ -471,6 +537,19 @@ impl WebviewController for TauriWebviewController {
                         tok = ctx_token_for_load
                     );
                     let _ = webview.eval(&title_script);
+                    let current_theme = theme_for_load
+                        .read()
+                        .map(|g| g.clone())
+                        .unwrap_or_else(|_| "light".to_string());
+                    let theme_script = format!(
+                        "window.__GLANCE_SET_THEME__ && window.__GLANCE_SET_THEME__('{current_theme}');"
+                    );
+                    let _ = webview.eval(&theme_script);
+                    if let Ok(guard) = hooks_for_load.read() {
+                        if let Some(hooks) = guard.as_ref() {
+                            hooks.on_capture_thumbnail_requested(&tab_for_load);
+                        }
+                    }
                 }
             })
             .on_new_window(move |popup_url, _features| {
@@ -722,7 +801,7 @@ impl WebviewController for TauriWebviewController {
 
     async fn sync_dock_window(&self, width: f64, height: f64, visible: bool) -> AppResult<()> {
         const DOCK_CANVAS_W: f64 = 560.0;
-        const DOCK_CANVAS_H: f64 = 440.0;
+        const DOCK_CANVAS_H: f64 = 460.0;
         const RGN_PAD: f64 = 12.0;
 
         let Some(dock) = self.app_handle.get_webview_window("dock") else {
@@ -830,7 +909,7 @@ impl WebviewController for TauriWebviewController {
                 let phys_w = (safe_w * scale).round() as i32;
                 let phys_h = (safe_h * scale).round() as i32;
                 let x = main_pos.x + ((main_size.width as i32 - phys_w) / 2);
-                let y = main_pos.y + main_size.height as i32 - phys_h - (12.0 * scale) as i32;
+                let y = main_pos.y + main_size.height as i32 - phys_h - (8.0 * scale) as i32;
                 let _ = dock.set_position(tauri::PhysicalPosition::new(x, y));
             }
         }
@@ -839,6 +918,10 @@ impl WebviewController for TauriWebviewController {
             let _ = dock.show();
         }
         Ok(())
+    }
+
+    fn set_resolved_theme(&self, theme: &str) {
+        self.apply_resolved_theme(theme);
     }
 
     async fn set_muted(&self, webview_id: &str, muted: bool) -> AppResult<()> {
@@ -1108,11 +1191,34 @@ const SHORTCUT_FORWARD_SCRIPT_TEMPLATE: &str = r#"(() => {
   window.__GLANCE_SHORTCUT_FORWARD_INSTALLED__ = true;
   const TOKEN = "__GLANCE_CTX_TOKEN__";
   const FORWARDED_CTRL_KEYS = new Set(["k", "l", "t", "w", "j", "f", "r", "p", "s", "\\", "=", "+", "-", "0", "tab"]);
+  window.__GLANCE_CONSUME_ESCAPE__ = () => {
+    if (window.__GLANCE_CONSUME_MENU_ESCAPE__ && window.__GLANCE_CONSUME_MENU_ESCAPE__()) {
+      return true;
+    }
+    if (window.__GLANCE_CONSUME_CAPTURE_ESCAPE__ && window.__GLANCE_CONSUME_CAPTURE_ESCAPE__()) {
+      return true;
+    }
+    return false;
+  };
+  let lastDismissAt = 0;
+  window.addEventListener("pointerdown", (e) => {
+    if (!e.isTrusted) return;
+    if (window.__GLANCE_IS_OWN_POPUP_EVENT__ && window.__GLANCE_IS_OWN_POPUP_EVENT__(e)) return;
+    const now = Date.now();
+    if (now - lastDismissAt < 80) return;
+    lastDismissAt = now;
+    window.location.href = "glance-cmd://dismiss-ephemeral?token=" + encodeURIComponent(TOKEN);
+  }, true);
   window.addEventListener("keydown", (e) => {
     const key = (e.key || "").toLowerCase();
     const isCtrlShortcut = (e.ctrlKey || e.metaKey) && FORWARDED_CTRL_KEYS.has(key);
     const isSingleShortcut = !e.ctrlKey && !e.metaKey && !e.altKey && (e.key === "F5" || e.key === "Escape");
     if (!isCtrlShortcut && !isSingleShortcut) return;
+    if (e.key === "Escape" && window.__GLANCE_CONSUME_ESCAPE__()) {
+      e.preventDefault();
+      e.stopPropagation();
+      return;
+    }
     e.preventDefault();
     e.stopPropagation();
     const q = new URLSearchParams({

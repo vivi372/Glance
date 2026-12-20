@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { emit } from '@tauri-apps/api/event';
 import { getCurrentWindow, LogicalSize } from '@tauri-apps/api/window';
 import { invokeCommand, listenEvent } from '../../../shared/api/tauriClient';
 import { getThemeVars } from '../../../shared/constants/designTokens';
@@ -114,9 +115,9 @@ export function AiOverlayWindowApp() {
       else unlistenMode = fn;
     });
 
-    void listenEvent<{ theme?: string }>('settings:system_theme_changed', (payload) => {
-      if (!cancelled && payload?.theme) {
-        setDarkMode(payload.theme === 'dark');
+    void listenEvent<{ resolvedTheme?: string }>('settings:resolved_theme_changed', (payload) => {
+      if (!cancelled && payload?.resolvedTheme) {
+        setDarkMode(payload.resolvedTheme === 'dark');
       }
     }).then((fn) => {
       if (cancelled) fn();
@@ -301,6 +302,9 @@ export function AiOverlayWindowApp() {
   return (
     <div
       style={{ ...themeVars, background: 'transparent' }}
+      onPointerDown={() => {
+        void emit('ui:dismiss_ephemeral', { source: 'ai_overlay' }).catch(() => {});
+      }}
       className="h-screen w-screen overflow-hidden bg-transparent text-[var(--text-primary)] select-none"
     >
       <AiFloatingOverlay
