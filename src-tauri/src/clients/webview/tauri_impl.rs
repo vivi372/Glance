@@ -557,6 +557,11 @@ impl WebviewController for TauriWebviewController {
                 if is_oauth_popup_url(url_str) {
                     NewWindowResponse::Allow
                 } else {
+                    if let Some(wv) = app_for_popup.get_webview(&tab_for_popup) {
+                        let _ = wv.eval(
+                            "window.__GLANCE_CURTAIN_SLIDE__ && window.__GLANCE_CURTAIN_SLIDE__();",
+                        );
+                    }
                     let _ = app_for_popup.emit(
                         "browser:context_menu_action",
                         serde_json::json!({

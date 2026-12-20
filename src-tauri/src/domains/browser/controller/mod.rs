@@ -148,12 +148,18 @@ pub async fn browser_create_tab(
     url: Option<String>,
     group_id: Option<String>,
     activate: Option<bool>,
+    opener_tab_id: Option<String>,
 ) -> AppResult<ActivateTabResponse> {
     let trace_id = Uuid::new_v4().to_string();
     let started = Instant::now();
-    let params = format!("url={url:?},groupId={group_id:?},activate={activate:?}");
+    let params = format!(
+        "url={url:?},groupId={group_id:?},activate={activate:?},openerTabId={opener_tab_id:?}"
+    );
     match state.browser.create_tab(url, group_id, activate).await {
         Ok(tab) => {
+            if let Some(ref opener_id) = opener_tab_id {
+                state.browser.record_opener_tab(&tab.id, opener_id);
+            }
             log_ipc_ok(
                 &trace_id,
                 "browser::controller",

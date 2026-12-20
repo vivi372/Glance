@@ -21,7 +21,11 @@ export async function dispatchContextMenuAction(
 
   switch (payload.action) {
     case 'new_tab': {
-      await browserApi.createTab({ url: payload.linkUrl, activate: true });
+      await browserApi.createTab({
+        url: payload.linkUrl,
+        activate: true,
+        openerTabId: payload.tabId,
+      });
       const tabsRes = await browserApi.getTabs({ suppressAutoFeedback: true });
       store.hydrateTabs(tabsRes.tabs, tabsRes.groups, tabsRes.splitState);
       return;

@@ -315,7 +315,10 @@
 
     const params = new URLSearchParams({ token: CTX_TOKEN, action });
     if (action === 'new_tab') {
-      // 링크 위면 해당 링크로 새 탭, 빈 공간이면 현재 URL 탭 복제(A4)
+      // 링크 위면 해당 링크로 새 탭, 빈 공간이면 현재 URL 탭 복제(A4) + 커튼 슬라이드
+      if (window.__GLANCE_CURTAIN_SLIDE__) {
+        window.__GLANCE_CURTAIN_SLIDE__();
+      }
       params.set('linkUrl', linkUrl || window.location.href);
     } else if (linkUrl) {
       params.set('linkUrl', linkUrl);
