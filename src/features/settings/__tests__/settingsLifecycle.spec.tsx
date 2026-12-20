@@ -226,13 +226,13 @@ describe('settings lifecycle integration', () => {
     expect(modelInput.value).toBe('k-exaone');
     expect(container.querySelector('#byok-baseurl-input')).toBeNull();
 
-    // 2. Google Gemini 선택 시 엔드포인트 숨김 + gemini-4-hydrogen 자동 채움
+    // 2. Google Gemini 선택 시 엔드포인트 숨김 + gemini-helium 자동 채움
     await act(async () => {
       selectEl.value = 'gemini';
       selectEl.dispatchEvent(new Event('change', { bubbles: true }));
     });
     expect((container.querySelector('#byok-model-input') as HTMLInputElement).value).toBe(
-      'gemini-4-hydrogen',
+      'gemini-helium',
     );
     expect(container.querySelector('#byok-baseurl-input')).toBeNull();
 

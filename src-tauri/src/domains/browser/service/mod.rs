@@ -863,36 +863,23 @@ impl BrowserService {
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
             + 1;
         if !visible {
-            let (was_visible, active_left, active_right) = {
-                let guard = self
+            {
+                let mut guard = self
                     .state
                     .lock()
-                    .map_err(|_| AppError::internal_toast("웹뷰 표시 상태를 읽을 수 없습니다."))?;
-                (
-                    guard.webview_visible,
-                    guard.active_tab_id.clone(),
-                    if guard.split_enabled && guard.viewport_bounds.width >= MIN_PANE_WIDTH * 2.0 {
-                        guard.split_tab_id.clone()
-                    } else {
-                        None
-                    },
-                )
-            };
-            if was_visible {
-                if let Some(ref lid) = active_left {
-                    self.capture_and_cache_thumbnail(lid).await;
-                }
-                if let Some(ref rid) = active_right {
-                    self.capture_and_cache_thumbnail(rid).await;
-                }
+                    .map_err(|_| AppError::internal_toast("웹뷰 표시 상태를 갱신할 수 없습니다."))?;
+                guard.webview_visible = false;
             }
-            if self
-                .visibility_seq
-                .load(std::sync::atomic::Ordering::SeqCst)
-                != my_seq
-            {
-                return Ok(false);
-            }
+            self.webview.hide_all_webviews_except(&[]).await?;
+            return Ok(true);
+        }
+
+        if self
+            .visibility_seq
+            .load(std::sync::atomic::Ordering::SeqCst)
+            != my_seq
+        {
+            return Ok(false);
         }
 
         let (left_id, right_id, preview_id, left_bounds, right_bounds) = {

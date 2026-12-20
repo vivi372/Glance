@@ -677,5 +677,15 @@ describe('Glance Desktop E2E Smoke', () => {
             return tauri?.core?.invoke('ai_get_active_session');
         });
         expect(sessionRes?.isConfigured).toBe(true);
+
+        // E2E가 기록한 테스트 자격증명을 실제 Windows Credential Manager에 남기지 않도록 정리
+        try {
+            const { execSync } = await import('node:child_process');
+            execSync('cmdkey /delete:LegacyGeneric:target=provider:openai_compat.com.glance.browser', {
+                stdio: 'ignore',
+            });
+        } catch {
+            // 항목이 없거나 삭제 권한이 없는 환경은 무시
+        }
     });
 });

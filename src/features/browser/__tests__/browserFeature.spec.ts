@@ -216,8 +216,40 @@ describe('browser feature: browserApi, browserStore & runtime fallback', () => {
     expect(readerSpy).toHaveBeenCalledWith('tab-1');
     expect(useBrowserStore.getState().readerContent?.title).toBe('Reader');
 
+    useBrowserStore.getState().hydrateTabs(
+      [
+        {
+          id: 'tab-1',
+          url: 'https://naver.com',
+          title: 'NAVER',
+          orderIndex: 0,
+          isActive: true,
+          isSleeping: false,
+          isPinned: false,
+          isMuted: false,
+          lastActiveAt: '2026-12-20T00:00:00Z',
+          createdAt: '2026-12-20T00:00:00Z',
+          updatedAt: '2026-12-20T00:00:00Z',
+        },
+        {
+          id: 'tab-2',
+          url: 'https://youtube.com',
+          title: 'YouTube',
+          orderIndex: 1,
+          isActive: false,
+          isSleeping: false,
+          isPinned: false,
+          isMuted: false,
+          lastActiveAt: '2026-12-20T00:00:01Z',
+          createdAt: '2026-12-20T00:00:01Z',
+          updatedAt: '2026-12-20T00:00:01Z',
+        },
+      ],
+      [],
+      { enabled: false, focusedPane: 'left', splitRatio: 0.5 },
+    );
     await dispatchContextMenuAction({ tabId: 'tab-1', action: 'split_view' });
-    expect(splitSpy).toHaveBeenCalledWith({ enabled: true, splitTabId: 'tab-1' });
+    expect(splitSpy).toHaveBeenCalledWith({ enabled: true, splitTabId: 'tab-2' });
 
     await dispatchContextMenuAction({ tabId: 'tab-1', action: 'print' });
     expect(printSpy).toHaveBeenCalledWith('tab-1');

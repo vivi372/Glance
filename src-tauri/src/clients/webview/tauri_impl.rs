@@ -721,6 +721,10 @@ impl WebviewController for TauriWebviewController {
     }
 
     async fn sync_dock_window(&self, width: f64, height: f64, visible: bool) -> AppResult<()> {
+        const DOCK_CANVAS_W: f64 = 560.0;
+        const DOCK_CANVAS_H: f64 = 440.0;
+        const RGN_PAD: f64 = 12.0;
+
         let Some(dock) = self.app_handle.get_webview_window("dock") else {
             return Ok(());
         };
@@ -731,41 +735,40 @@ impl WebviewController for TauriWebviewController {
             }
             return Ok(());
         }
-        let safe_w = width.max(120.0).min(1000.0);
-        let safe_h = height.max(12.0).min(520.0);
+        let safe_w = (width + RGN_PAD * 2.0).max(160.0).min(DOCK_CANVAS_W);
+        let safe_h = (height + RGN_PAD).max(24.0).min(DOCK_CANVAS_H);
 
-        let mut target_rect: Option<(i32, i32, i32, i32)> = None;
+        #[cfg(windows)]
         if let Ok(main_win) = self.main_window() {
-            if let (Ok(main_pos), Ok(main_size), Ok(scale)) = (
+            if let (Ok(main_pos), Ok(main_size), Ok(scale), Ok(main_hwnd), Ok(dock_hwnd)) = (
                 main_win.inner_position(),
                 main_win.inner_size(),
                 main_win.scale_factor(),
+                main_win.hwnd(),
+                dock.hwnd(),
             ) {
-                let phys_w = (safe_w * scale).round() as i32;
-                let phys_h = (safe_h * scale).round() as i32;
-                let x = main_pos.x + ((main_size.width as i32 - phys_w) / 2);
-                let y = main_pos.y + main_size.height as i32 - phys_h - (12.0 * scale) as i32;
-                target_rect = Some((x, y, phys_w, phys_h));
-            }
-        }
+                let canvas_pw = (DOCK_CANVAS_W * scale).round() as i32;
+                let canvas_ph = (DOCK_CANVAS_H * scale).round() as i32;
+                let tx = main_pos.x + ((main_size.width as i32 - canvas_pw) / 2);
+                let ty = main_pos.y + main_size.height as i32 - canvas_ph - (8.0 * scale) as i32;
+                let need_pos = !was_visible
+                    || dock
+                        .outer_position()
+                        .ok()
+                        .is_none_or(|p| p.x != tx || p.y != ty)
+                    || dock
+                        .outer_size()
+                        .ok()
+                        .is_none_or(|s| s.width as i32 != canvas_pw || s.height as i32 != canvas_ph);
 
-        if let Some((tx, ty, tw, th)) = target_rect {
-            let same_rect = dock
-                .outer_position()
-                .ok()
-                .is_some_and(|p| p.x == tx && p.y == ty)
-                && dock
-                    .outer_size()
-                    .ok()
-                    .is_some_and(|s| s.width as i32 == tw && s.height as i32 == th);
-            if same_rect && was_visible {
-                return Ok(());
-            }
-        }
+                let rgn_w = (safe_w * scale).round() as i32;
+                let rgn_h = (safe_h * scale).round() as i32;
+                let rgn_left = ((canvas_pw - rgn_w) / 2).max(0);
+                let rgn_right = (rgn_left + rgn_w).min(canvas_pw);
+                let rgn_top = (canvas_ph - rgn_h).max(0);
+                let rgn_bottom = canvas_ph;
+                let rgn_radius = (18.0 * scale).round() as i32;
 
-        #[cfg(windows)]
-        if let (Ok(main_win), Some((tx, ty, tw, th))) = (self.main_window(), target_rect) {
-            if let (Ok(main_hwnd), Ok(dock_hwnd)) = (main_win.hwnd(), dock.hwnd()) {
                 if !was_visible {
                     let _ = dock.set_always_on_top(false);
                 }
@@ -773,6 +776,7 @@ impl WebviewController for TauriWebviewController {
                 let dock_raw = dock_hwnd.0 as isize;
                 let show_flag = if !was_visible { 0x0040u32 } else { 0u32 }; // SWP_SHOWWINDOW
                 let _ = self.app_handle.run_on_main_thread(move || {
+                    use windows_sys::Win32::Graphics::Gdi::{CreateRoundRectRgn, SetWindowRgn};
                     use windows_sys::Win32::UI::WindowsAndMessaging::{
                         GetWindow, SetWindowLongPtrW, SetWindowPos, GWLP_HWNDPARENT, GW_OWNER,
                         HWND_TOP, SWP_NOACTIVATE, SWP_NOZORDER,
@@ -783,20 +787,33 @@ impl WebviewController for TauriWebviewController {
                         if owner_changed {
                             SetWindowLongPtrW(dock_raw as _, GWLP_HWNDPARENT, main_raw);
                         }
-                        let z_flag = if !was_visible || owner_changed {
-                            0
-                        } else {
-                            SWP_NOZORDER
-                        };
-                        SetWindowPos(
-                            dock_raw as _,
-                            HWND_TOP,
-                            tx,
-                            ty,
-                            tw,
-                            th,
-                            SWP_NOACTIVATE | show_flag | z_flag,
+                        if need_pos || owner_changed {
+                            let z_flag = if !was_visible || owner_changed {
+                                0
+                            } else {
+                                SWP_NOZORDER
+                            };
+                            SetWindowPos(
+                                dock_raw as _,
+                                HWND_TOP,
+                                tx,
+                                ty,
+                                canvas_pw,
+                                canvas_ph,
+                                SWP_NOACTIVATE | show_flag | z_flag,
+                            );
+                        }
+                        let hrgn = CreateRoundRectRgn(
+                            rgn_left,
+                            rgn_top,
+                            rgn_right,
+                            rgn_bottom,
+                            rgn_radius,
+                            rgn_radius,
                         );
+                        if !hrgn.is_null() {
+                            SetWindowRgn(dock_raw as _, hrgn, 1);
+                        }
                     }
                 });
                 return Ok(());
@@ -804,8 +821,18 @@ impl WebviewController for TauriWebviewController {
         }
 
         let _ = dock.set_size(LogicalSize::new(safe_w, safe_h));
-        if let Some((x, y, _, _)) = target_rect {
-            let _ = dock.set_position(tauri::PhysicalPosition::new(x, y));
+        if let Ok(main_win) = self.main_window() {
+            if let (Ok(main_pos), Ok(main_size), Ok(scale)) = (
+                main_win.inner_position(),
+                main_win.inner_size(),
+                main_win.scale_factor(),
+            ) {
+                let phys_w = (safe_w * scale).round() as i32;
+                let phys_h = (safe_h * scale).round() as i32;
+                let x = main_pos.x + ((main_size.width as i32 - phys_w) / 2);
+                let y = main_pos.y + main_size.height as i32 - phys_h - (12.0 * scale) as i32;
+                let _ = dock.set_position(tauri::PhysicalPosition::new(x, y));
+            }
         }
         if !was_visible {
             let _ = dock.set_always_on_top(false);

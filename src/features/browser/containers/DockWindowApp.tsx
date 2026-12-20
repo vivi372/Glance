@@ -9,6 +9,13 @@ import type { Unit6PublishingBindings } from '../../../shared/types/publishingBi
 import { browserApi } from '../api/browserApi';
 import { FloatingDock } from '../components/FloatingDock';
 
+export interface DockToastItem {
+  id: string;
+  message: string;
+  source: 'feedback' | 'shell';
+  actionLabel?: string | null;
+}
+
 export interface DockSyncPayload {
   tabs: any[];
   activeTabId: string;
@@ -22,6 +29,7 @@ export interface DockSyncPayload {
   translatedByTab?: Record<string, boolean>;
   findResult?: BrowserFindResultPayload | null;
   overlayState?: string;
+  toasts?: DockToastItem[];
 }
 
 /**
@@ -221,7 +229,8 @@ export function DockWindowApp() {
     let rafId: number | null = null;
     const sync = () => {
       const rect = el.getBoundingClientRect();
-      const visible = dockState.dockVisible || dockExpanded || dockMoreOpen || findBarOpen;
+      const hasToasts = Boolean(dockState.toasts && dockState.toasts.length > 0);
+      const visible = dockState.dockVisible || dockExpanded || dockMoreOpen || findBarOpen || hasToasts;
       const effectiveVisible = visible || dockState.dockAutoHide;
       const w = Math.max(260, Math.ceil(rect.width + 16));
       const h = visible ? Math.max(48, Math.ceil(rect.height + 16)) : 12;
@@ -271,6 +280,7 @@ export function DockWindowApp() {
     dockMoreOpen,
     findBarOpen,
     autocompleteData.list.length,
+    dockState.toasts?.length,
   ]);
 
   // dock 창에 포커스가 있을 때 전역 단축키를 main 창 또는 로컬 상태로 라우팅
@@ -473,21 +483,46 @@ export function DockWindowApp() {
   }, [dockState.dockAutoHide, dockState.dockVisible, dockExpanded, dockMoreOpen, findBarOpen, sendMainCommand]);
 
   const themeVars = getThemeVars(dockState.darkMode);
-  const isShown = dockState.dockVisible || dockExpanded || dockMoreOpen || findBarOpen;
+  const activeToasts = dockState.toasts ?? [];
+  const isShown =
+    dockState.dockVisible || dockExpanded || dockMoreOpen || findBarOpen || activeToasts.length > 0;
 
   return (
     <div
       style={{ ...themeVars, background: 'transparent' }}
       onMouseEnter={handleMouseEnterDock}
-      className="w-screen h-screen flex items-end justify-center pb-1 bg-transparent overflow-hidden select-none"
+      className="w-screen h-screen flex items-end justify-center pb-2 bg-transparent overflow-hidden select-none"
     >
       <div
         ref={dockMeasureRef}
         data-dock-ready={dockReady ? 'true' : 'false'}
-        className={`w-fit flex flex-col items-center transition-opacity duration-150 ${
+        className={`w-fit flex flex-col items-center gap-2 transition-opacity duration-150 ${
           isShown ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'
         }`}
       >
+        {activeToasts.length > 0 && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="flex flex-col items-center gap-1.5"
+          >
+            {activeToasts.map((item) => (
+              <div
+                key={item.id}
+                className="h-9 px-4 rounded-full bg-[var(--bg-dock)] text-[var(--text-on-dock)] shadow-xl text-[12px] font-medium flex items-center gap-3 whitespace-nowrap"
+              >
+                <span>{item.message}</span>
+                <button
+                  type="button"
+                  onClick={() => sendMainCommand('dismissToast', { id: item.id, source: item.source })}
+                  className="text-[11px] opacity-75 hover:opacity-100"
+                >
+                  닫기
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
         <FloatingDock
           floatingWindowMode
           activeDownload={dockState.activeDownload}

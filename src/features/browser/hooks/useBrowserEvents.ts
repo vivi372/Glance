@@ -38,7 +38,20 @@ export async function dispatchContextMenuAction(
       return;
     }
     case 'split_view': {
-      const res = await browserApi.setSplitView({ enabled: true, splitTabId: payload.tabId });
+      if (store.splitState.enabled) {
+        const res = await browserApi.setSplitView({ enabled: false });
+        store.setSplitState(res.splitState);
+        return;
+      }
+      const candidate = store.tabs.find((t) => t.id !== payload.tabId);
+      if (!candidate) {
+        useFeedbackStore.getState().showToast({
+          code: 'BROWSER_TOAST_VALIDATION_FAILED',
+          message: '분할 화면에 표시할 다른 탭이 없습니다.',
+        });
+        return;
+      }
+      const res = await browserApi.setSplitView({ enabled: true, splitTabId: candidate.id });
       store.setSplitState(res.splitState);
       return;
     }

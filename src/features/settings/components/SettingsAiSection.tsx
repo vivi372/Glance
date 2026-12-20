@@ -16,7 +16,7 @@ const MODEL_PRESETS: Record<ProviderOption, string[]> = {
   'k-exaone': ['k-exaone'],
   openai_compat: ['gpt-4o-mini', 'Claude 3.7 Sonnet'],
   ollama: ['llama3.2', 'qwen2.5:14b', 'gemma3'],
-  gemini: ['gemini-4-hydrogen', 'gemini-3.8-flash'],
+  gemini: ['gemini-helium', 'gemini-4-hydrogen', 'gemini-3.8-flash'],
 };
 
 function inferProviderOption(provider?: {
@@ -219,7 +219,7 @@ export function SettingsAiSection({
             list="glance-byok-model-presets"
             value={model}
             onChange={(e) => setModel(e.target.value)}
-            placeholder="예: k-exaone, gemini-4-hydrogen"
+            placeholder="예: k-exaone, gemini-helium"
             className="w-full h-9 px-3 rounded-lg bg-[var(--bg-subtle)] text-[12.5px] ring-1 ring-inset ring-[var(--ring-subtle)] focus:outline-none"
           />
           <datalist id="glance-byok-model-presets">
