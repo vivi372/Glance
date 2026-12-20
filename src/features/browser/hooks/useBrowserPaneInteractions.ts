@@ -68,7 +68,7 @@ export function useBrowserPaneInteractions({
     const isTauri = Boolean(bindings?.isTauri) && isTauriRuntime();
     if (isTauri) {
       void browserApi.setSplitBarsVisible(false, { suppressAutoFeedback: true }).catch(() => {});
-      void browserApi.syncFxOverlay(true, { suppressAutoFeedback: true }).catch(() => {});
+      void browserApi.syncFxOverlay(true, 'full', { suppressAutoFeedback: true }).catch(() => {});
       void emitTo('fx_overlay', 'browser:fx_state', {
         splitDrag: { active: true, ratioPct: latestRatio },
       }).catch(() => {});

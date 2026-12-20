@@ -279,8 +279,12 @@ export const browserApi = {
     );
   },
 
-  syncFxOverlay(visible: boolean, options?: InvokeOptions<boolean>) {
-    return invokeCommand<boolean>('browser_sync_fx_overlay', { visible }, options);
+  syncFxOverlay(
+    visible: boolean,
+    mode?: 'hidden' | 'loading_bar' | 'full',
+    options?: InvokeOptions<boolean>,
+  ) {
+    return invokeCommand<boolean>('browser_sync_fx_overlay', { visible, mode }, options);
   },
 
   setSplitBarsVisible(visible: boolean, options?: InvokeOptions<boolean>) {

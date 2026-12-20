@@ -629,11 +629,19 @@ pub async fn browser_toggle_mute_tab(
 pub async fn browser_sync_fx_overlay(
     state: State<'_, AppState>,
     visible: bool,
+    mode: Option<String>,
 ) -> AppResult<bool> {
     let trace_id = Uuid::new_v4().to_string();
     let started = Instant::now();
-    let params = format!("visible={visible}");
-    match state.browser.sync_fx_overlay(visible).await {
+    let params = format!("visible={visible},mode={mode:?}");
+    let resolved_mode = match mode.as_deref() {
+        Some("loading_bar") if visible => crate::clients::webview::FxOverlayMode::LoadingBar,
+        Some("full") if visible => crate::clients::webview::FxOverlayMode::Full,
+        Some("hidden") => crate::clients::webview::FxOverlayMode::Hidden,
+        _ if visible => crate::clients::webview::FxOverlayMode::Full,
+        _ => crate::clients::webview::FxOverlayMode::Hidden,
+    };
+    match state.browser.sync_fx_overlay_mode(resolved_mode).await {
         Ok(ok) => {
             log_ipc_ok(&trace_id, "browser::controller", "browser_sync_fx_overlay", &params, &format!("ok={ok}"), started.elapsed().as_millis());
             Ok(ok)

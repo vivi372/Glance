@@ -331,10 +331,16 @@ export function AppShell({ bindings }: { bindings?: Unit6PublishingBindings } = 
   const isTauriEnv = Boolean(bindings?.isTauri) && isTauriRuntime();
   const thumbnailStatusByTab = useBrowserStore((s) => s.thumbnailStatusByTab);
   const thumbnailDataByTab = useBrowserStore((s) => s.thumbnailDataByTab);
+  const isExternalTab = (url?: string) =>
+    Boolean(url && (url.startsWith('http://') || url.startsWith('https://')));
   const isLoadingAnyTab =
-    st.isLoadingPage ||
-    Boolean(bindings?.loadingByTab?.[st.activeTabId]) ||
-    Boolean(st.splitTabId && bindings?.loadingByTab?.[st.splitTabId]);
+    (isExternalTab(st.activeTab?.url) &&
+      (st.isLoadingPage || Boolean(bindings?.loadingByTab?.[st.activeTabId]))) ||
+    Boolean(
+      st.splitTabId &&
+        isExternalTab(st.rightTab?.url) &&
+        bindings?.loadingByTab?.[st.splitTabId],
+    );
   const feedbackToasts = useFeedbackStore((s) => s.toasts);
   const dismissFeedbackToast = useFeedbackStore((s) => s.dismissToast);
   const mergedDockToasts = [
@@ -528,17 +534,57 @@ export function AppShell({ bindings }: { bindings?: Unit6PublishingBindings } = 
     };
   }, [isTauriEnv, dismissFeedbackToast]);
 
-  // fx_overlay 상단 로딩바·다크모드 동기화 (평상시는 FxOverlayWindowApp이 OS hide() 유지)
+  // 백엔드 테마 해석 결과(settings:resolved_theme_changed) 수신 시 즉시 data-theme·darkMode 동기화
   useEffect(() => {
     if (!isTauriEnv) return;
+    let cancelled = false;
+    let unlistenTheme: (() => void) | undefined;
+    void (async () => {
+      unlistenTheme = await listen<{ resolvedTheme: 'light' | 'dark' }>(
+        'settings:resolved_theme_changed',
+        (event) => {
+          if (cancelled || !event.payload?.resolvedTheme) return;
+          const isDark = event.payload.resolvedTheme === 'dark';
+          st.setDarkMode(isDark);
+          document.documentElement.setAttribute('data-theme', isDark ? 'dark' : 'light');
+        },
+      );
+    })();
+    return () => {
+      cancelled = true;
+      unlistenTheme?.();
+    };
+  }, [isTauriEnv, st.setDarkMode]);
+
+  // fx_overlay 상단 로딩바(4px 전용)·다크모드 동기화 (평상시는 OS hide() 강제 보장)
+  useEffect(() => {
+    if (!isTauriEnv) return;
+    document.documentElement.setAttribute('data-theme', st.darkMode ? 'dark' : 'light');
     if (isLoadingAnyTab) {
-      void browserApi.syncFxOverlay(true, { suppressAutoFeedback: true }).catch(() => {});
+      void browserApi
+        .syncFxOverlay(true, 'loading_bar', { suppressAutoFeedback: true })
+        .catch(() => {});
+      void emitTo('fx_overlay', 'browser:fx_state', {
+        loading: true,
+        darkMode: st.darkMode,
+      }).catch(() => {});
+      return;
     }
     void emitTo('fx_overlay', 'browser:fx_state', {
-      loading: isLoadingAnyTab,
+      loading: false,
       darkMode: st.darkMode,
     }).catch(() => {});
-  }, [isTauriEnv, isLoadingAnyTab, st.darkMode]);
+    const backupHideTimer = window.setTimeout(() => {
+      if (!st.isSplitResizing) {
+        void browserApi
+          .syncFxOverlay(false, 'hidden', { suppressAutoFeedback: true })
+          .catch(() => {});
+      }
+    }, 300);
+    return () => {
+      window.clearTimeout(backupHideTimer);
+    };
+  }, [isTauriEnv, isLoadingAnyTab, st.darkMode, st.isSplitResizing]);
 
   // 2분할 플로팅 바 창 상태 동기화 및 명령 수신
   const emitSplitBarStates = useCallback(() => {

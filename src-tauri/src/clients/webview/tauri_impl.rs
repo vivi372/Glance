@@ -77,10 +77,19 @@ impl TauriWebviewController {
         let script = format!(
             "window.__GLANCE_SET_THEME__ && window.__GLANCE_SET_THEME__('{safe_theme}');"
         );
+        let bg_color = if safe_theme == "dark" {
+            tauri::window::Color(20, 20, 19, 255)
+        } else {
+            tauri::window::Color(244, 244, 242, 255)
+        };
         for (label, wv) in self.app_handle.webviews() {
-            if label == "main" || label == "dock" || label == "ai_overlay" {
+            if matches!(
+                label.as_str(),
+                "main" | "dock" | "ai_overlay" | "split_bar_left" | "split_bar_right" | "fx_overlay"
+            ) {
                 continue;
             }
+            let _ = wv.set_background_color(Some(bg_color));
             let _ = wv.eval(&script);
         }
     }
@@ -186,8 +195,15 @@ impl WebviewController for TauriWebviewController {
         let hooks_for_req = Arc::clone(&self.hooks);
         let hosts_for_req = Arc::clone(&self.tab_hosts);
         let tab_for_req = webview_id.to_string();
+        let ctx_token_for_req = ctx_token.clone();
+        let initial_bg = if self.current_theme() == "dark" {
+            tauri::window::Color(20, 20, 19, 255)
+        } else {
+            tauri::window::Color(244, 244, 242, 255)
+        };
 
         let builder = WebviewBuilder::new(webview_id, WebviewUrl::External(parsed))
+            .background_color(initial_bg)
             .initialization_script(&init_script)
             .on_navigation(move |nav_url| {
                 if nav_url.scheme() == "glance-cmd" {
@@ -575,12 +591,29 @@ impl WebviewController for TauriWebviewController {
                 }
             })
             .on_web_resource_request(move |req, resp| {
+                let req_url = req.uri().to_string();
+                if req_url.starts_with("https://glance-gesture.invalid/") {
+                    if let Ok(parsed_req) = Url::parse(&req_url) {
+                        let valid_tok = parsed_req
+                            .query_pairs()
+                            .any(|(k, v)| k == "token" && v == ctx_token_for_req.as_str());
+                        if valid_tok {
+                            if let Ok(guard) = hooks_for_req.read() {
+                                if let Some(hooks) = guard.as_ref() {
+                                    hooks.on_user_gesture(&tab_for_req);
+                                }
+                            }
+                        }
+                    }
+                    *resp.status_mut() = tauri::http::StatusCode::NO_CONTENT;
+                    *resp.body_mut() = std::borrow::Cow::Borrowed(&[]);
+                    return;
+                }
                 let current_host = hosts_for_req
                     .read()
                     .ok()
                     .and_then(|m| m.get(&tab_for_req).cloned())
                     .unwrap_or_default();
-                let req_url = req.uri().to_string();
                 let should_block = hooks_for_req
                     .read()
                     .ok()
@@ -1020,11 +1053,20 @@ impl WebviewController for TauriWebviewController {
     }
 
     async fn sync_fx_overlay(&self, visible: bool) -> AppResult<()> {
+        let mode = if visible {
+            super::FxOverlayMode::Full
+        } else {
+            super::FxOverlayMode::Hidden
+        };
+        self.sync_fx_overlay_mode(mode).await
+    }
+
+    async fn sync_fx_overlay_mode(&self, mode: super::FxOverlayMode) -> AppResult<()> {
         let Some(fx) = self.app_handle.get_webview_window("fx_overlay") else {
             return Ok(());
         };
         let was_visible = fx.is_visible().unwrap_or(false);
-        if !visible {
+        if mode == super::FxOverlayMode::Hidden {
             if was_visible {
                 let fx_hide = fx.clone();
                 let _ = self.app_handle.run_on_main_thread(move || {
@@ -1034,9 +1076,16 @@ impl WebviewController for TauriWebviewController {
             return Ok(());
         }
         if let Ok(main_win) = self.main_window() {
-            if let (Ok(main_pos), Ok(main_size)) =
-                (main_win.inner_position(), main_win.inner_size())
-            {
+            if let (Ok(main_pos), Ok(main_size), Ok(scale)) = (
+                main_win.inner_position(),
+                main_win.inner_size(),
+                main_win.scale_factor(),
+            ) {
+                let target_h = match mode {
+                    super::FxOverlayMode::LoadingBar => (4.0 * scale).round().max(4.0) as i32,
+                    super::FxOverlayMode::Full => main_size.height as i32,
+                    super::FxOverlayMode::Hidden => 0,
+                };
                 #[cfg(windows)]
                 if let (Ok(main_hwnd), Ok(fx_hwnd)) = (main_win.hwnd(), fx.hwnd()) {
                     let main_raw = main_hwnd.0 as isize;
@@ -1046,7 +1095,7 @@ impl WebviewController for TauriWebviewController {
                     let _ = self.app_handle.run_on_main_thread(move || {
                         use windows_sys::Win32::UI::WindowsAndMessaging::{
                             GetWindow, SetWindowLongPtrW, SetWindowPos, GWLP_HWNDPARENT, GW_OWNER,
-                            HWND_TOP, SWP_NOACTIVATE, SWP_NOZORDER, SWP_SHOWWINDOW,
+                            SWP_NOACTIVATE, SWP_NOZORDER, SWP_SHOWWINDOW,
                         };
                         let _ = fx_win.set_ignore_cursor_events(true);
                         unsafe {
@@ -1059,11 +1108,11 @@ impl WebviewController for TauriWebviewController {
                             }
                             SetWindowPos(
                                 fx_raw as _,
-                                HWND_TOP,
+                                std::ptr::null_mut(),
                                 main_pos.x,
                                 main_pos.y,
                                 main_size.width as i32,
-                                main_size.height as i32,
+                                target_h,
                                 flags,
                             );
                         }
@@ -1071,7 +1120,7 @@ impl WebviewController for TauriWebviewController {
                     return Ok(());
                 }
                 let _ = fx.set_position(main_pos);
-                let _ = fx.set_size(main_size);
+                let _ = fx.set_size(tauri::PhysicalSize::new(main_size.width, target_h as u32));
             }
         }
         if !was_visible {

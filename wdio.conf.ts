@@ -68,6 +68,10 @@ export const config: WebdriverIO.Config = {
         clearDbFiles();
     },
 
+    onWorkerStart: () => {
+        clearDbFiles();
+    },
+
     onComplete: () => {
         restoreOriginalDb();
     },

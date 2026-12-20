@@ -136,10 +136,19 @@ pub struct BoostScriptEntry {
     pub is_enabled: bool,
 }
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum FxOverlayMode {
+    Hidden,
+    LoadingBar,
+    Full,
+}
+
 /// 웹뷰 런타임 콜백(로드 완료, 커스텀 우클릭, 크래시 포착, 광고 차단 판별)을 서비스 계층으로 전달합니다.
 pub trait WebviewRuntimeHooks: Send + Sync {
     fn on_navigation_started(&self, _tab_id: &str, _url: &str) {}
     fn on_navigation_finished(&self, tab_id: &str, url: &str);
+    fn on_user_gesture(&self, _tab_id: &str) {}
     fn on_page_title_updated(&self, _tab_id: &str, _url: &str, _title: &str) {}
     fn on_context_menu_action(
         &self,
@@ -197,6 +206,9 @@ pub trait WebviewController: Send + Sync {
     }
     async fn sync_fx_overlay(&self, _visible: bool) -> AppResult<()> {
         Ok(())
+    }
+    async fn sync_fx_overlay_mode(&self, mode: FxOverlayMode) -> AppResult<()> {
+        self.sync_fx_overlay(mode != FxOverlayMode::Hidden).await
     }
     fn set_resolved_theme(&self, _theme: &str) {}
     async fn set_muted(&self, webview_id: &str, muted: bool) -> AppResult<()>;

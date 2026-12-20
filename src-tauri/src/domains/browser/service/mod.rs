@@ -223,6 +223,7 @@ struct NavHistoryState {
     entries: Vec<String>,
     index: usize,
     pending: Option<HistoryAction>,
+    user_gesture_at: Option<std::time::Instant>,
 }
 
 impl NavHistoryState {
@@ -231,7 +232,12 @@ impl NavHistoryState {
             entries: vec![url.to_string()],
             index: 0,
             pending: None,
+            user_gesture_at: None,
         }
+    }
+
+    fn mark_user_gesture(&mut self) {
+        self.user_gesture_at = Some(std::time::Instant::now());
     }
 
     fn can_go_back(&self) -> bool {
@@ -272,6 +278,18 @@ impl NavHistoryState {
             return;
         }
         if self.entries.get(self.index).map(String::as_str) == Some(url) {
+            return;
+        }
+        // 사용자 제스처(클릭/Enter/submit/주소창 이동) 없는 리다이렉트(예: ader.naver.com -> smartstore)는
+        // 새 히스토리로 쌓지 않고 현재 엔트리(entries[index])를 교체해 파생 탭 뒤로가기 닫힘을 보장한다.
+        let is_user_initiated = self
+            .user_gesture_at
+            .take()
+            .is_some_and(|t| t.elapsed() <= std::time::Duration::from_secs(5));
+        if !is_user_initiated {
+            if let Some(cur) = self.entries.get_mut(self.index) {
+                *cur = url.to_string();
+            }
             return;
         }
         self.entries.truncate(self.index + 1);
@@ -700,6 +718,7 @@ impl BrowserService {
     }
 
     pub async fn navigate(&self, tab_id: &str, input: &str) -> AppResult<String> {
+        self.on_user_gesture(tab_id);
         let search_engine = self.repo.get_default_search_engine().await?;
         let resolved_url = resolve_navigation_input(input, &search_engine)?;
         self.repo.update_tab_url(tab_id, &resolved_url).await?;
@@ -1072,10 +1091,18 @@ impl BrowserService {
         Ok(visible)
     }
 
-    /// `fx_overlay` OS 창 표시 상태를 동기화합니다(평상시 `hide()` 유지).
+    /// `fx_overlay` OS 창 표시 상태/모드를 동기화합니다(평상시 `hide()`, 로딩바 전용 `4px`, 커튼·드래그 `full`).
     pub async fn sync_fx_overlay(&self, visible: bool) -> AppResult<bool> {
         self.webview.sync_fx_overlay(visible).await?;
         Ok(visible)
+    }
+
+    pub async fn sync_fx_overlay_mode(
+        &self,
+        mode: crate::clients::webview::FxOverlayMode,
+    ) -> AppResult<bool> {
+        self.webview.sync_fx_overlay_mode(mode).await?;
+        Ok(mode != crate::clients::webview::FxOverlayMode::Hidden)
     }
 
     pub async fn set_webview_visibility(&self, visible: bool) -> AppResult<bool> {
@@ -1283,6 +1310,22 @@ impl BrowserService {
     pub async fn history_action(&self, tab_id: &str, action: HistoryAction) -> AppResult<bool> {
         if action == HistoryAction::Stop {
             self.cancel_navigation_timeout(tab_id);
+            let (can_go_back, can_go_forward) = self
+                .nav_history
+                .lock()
+                .ok()
+                .and_then(|g| g.get(tab_id).map(|h| (h.can_go_back(), h.can_go_forward())))
+                .unwrap_or((false, false));
+            self.emitter.emit_navigation_updated(NavigationUpdatedEvent {
+                tab_id: tab_id.to_string(),
+                url: String::new(),
+                title: String::new(),
+                is_loading: false,
+                can_go_back,
+                can_go_forward,
+                is_translated: None,
+                error_message: None,
+            });
         }
         if action == HistoryAction::Back {
             let can_go_back = self
@@ -1392,6 +1435,14 @@ impl BrowserService {
 
 
 impl WebviewRuntimeHooks for BrowserService {
+    fn on_user_gesture(&self, tab_id: &str) {
+        if let Ok(mut hist) = self.nav_history.lock() {
+            hist.entry(tab_id.to_string())
+                .or_default()
+                .mark_user_gesture();
+        }
+    }
+
     fn on_navigation_started(&self, tab_id: &str, url: &str) {
         let (can_go_back, can_go_forward) = self
             .nav_history

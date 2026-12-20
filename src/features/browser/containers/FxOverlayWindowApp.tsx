@@ -108,18 +108,27 @@ export function FxOverlayWindowApp() {
     };
   }, []);
 
-  const shouldShowWindow =
-    loading || loadingVisible || splitDrag.active || curtainPhase !== 'idle';
-  const lastShownRef = useRef<boolean | null>(null);
+  const overlayMode: 'hidden' | 'loading_bar' | 'full' =
+    splitDrag.active || curtainPhase !== 'idle'
+      ? 'full'
+      : loading || loadingVisible
+        ? 'loading_bar'
+        : 'hidden';
+  const lastModeRef = useRef<'hidden' | 'loading_bar' | 'full'>('hidden');
 
   useEffect(() => {
-    // 중복 browser_sync_fx_overlay(true) 경합 방지: 상태 전환 시에만 1회 호출
-    if (lastShownRef.current === shouldShowWindow) return;
-    lastShownRef.current = shouldShowWindow;
-    if (!shouldShowWindow) {
-      void browserApi.syncFxOverlay(false, { suppressAutoFeedback: true }).catch(() => {});
+    if (lastModeRef.current === overlayMode) return;
+    lastModeRef.current = overlayMode;
+    if (overlayMode === 'hidden') {
+      void browserApi
+        .syncFxOverlay(false, 'hidden', { suppressAutoFeedback: true })
+        .catch(() => {});
+    } else if (overlayMode === 'loading_bar') {
+      void browserApi
+        .syncFxOverlay(true, 'loading_bar', { suppressAutoFeedback: true })
+        .catch(() => {});
     }
-  }, [shouldShowWindow]);
+  }, [overlayMode]);
 
   const curtainBg = darkMode ? '#141413' : '#F4F4F2';
 

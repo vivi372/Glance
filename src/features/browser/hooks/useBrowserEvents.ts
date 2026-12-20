@@ -38,7 +38,13 @@ export async function dispatchContextMenuAction(
 
       if (isTauriRuntime()) {
         const seq = ++curtainSeqCounter;
-        await browserApi.syncFxOverlay(true, { suppressAutoFeedback: true }).catch(() => {});
+        const isDarkTheme =
+          typeof window !== 'undefined' &&
+          typeof window.matchMedia === 'function' &&
+          document.documentElement.getAttribute('data-theme') === 'dark';
+        await browserApi
+          .syncFxOverlay(true, 'full', { suppressAutoFeedback: true })
+          .catch(() => {});
         let settled = false;
         let unlisten: (() => void) | undefined;
         let timer: ReturnType<typeof setTimeout> | undefined;
@@ -56,6 +62,7 @@ export async function dispatchContextMenuAction(
             }
           });
           await emitTo('fx_overlay', 'browser:fx_state', {
+            darkMode: isDarkTheme,
             curtainAction: 'start',
             curtainSeq: seq,
           });
