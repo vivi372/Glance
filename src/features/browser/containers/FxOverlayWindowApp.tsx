@@ -110,9 +110,15 @@ export function FxOverlayWindowApp() {
 
   const shouldShowWindow =
     loading || loadingVisible || splitDrag.active || curtainPhase !== 'idle';
+  const lastShownRef = useRef<boolean | null>(null);
 
   useEffect(() => {
-    void browserApi.syncFxOverlay(shouldShowWindow, { suppressAutoFeedback: true }).catch(() => {});
+    // 중복 browser_sync_fx_overlay(true) 경합 방지: 상태 전환 시에만 1회 호출
+    if (lastShownRef.current === shouldShowWindow) return;
+    lastShownRef.current = shouldShowWindow;
+    if (!shouldShowWindow) {
+      void browserApi.syncFxOverlay(false, { suppressAutoFeedback: true }).catch(() => {});
+    }
   }, [shouldShowWindow]);
 
   const curtainBg = darkMode ? '#141413' : '#F4F4F2';

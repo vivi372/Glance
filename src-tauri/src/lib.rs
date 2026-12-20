@@ -387,7 +387,7 @@ pub fn run() {
                     use windows_sys::Win32::UI::WindowsAndMessaging::{
                         GetWindowLongPtrW, SetWindowLongPtrW, SetWindowPos, GWLP_HWNDPARENT,
                         GWL_EXSTYLE, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
-                        SWP_NOZORDER, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TRANSPARENT,
+                        SWP_NOZORDER, WS_EX_NOACTIVATE, WS_EX_TRANSPARENT,
                     };
                     for label in [
                         "ai_overlay",
@@ -405,12 +405,12 @@ pub fn run() {
                                         main_hwnd.0 as isize,
                                     );
                                     if label == "fx_overlay" {
+                                        let _ = child_win.set_ignore_cursor_events(true);
                                         let ex = GetWindowLongPtrW(child_hwnd.0 as _, GWL_EXSTYLE);
                                         SetWindowLongPtrW(
                                             child_hwnd.0 as _,
                                             GWL_EXSTYLE,
-                                            ex | (WS_EX_LAYERED as isize)
-                                                | (WS_EX_TRANSPARENT as isize)
+                                            ex | (WS_EX_TRANSPARENT as isize)
                                                 | (WS_EX_NOACTIVATE as isize),
                                         );
                                     }

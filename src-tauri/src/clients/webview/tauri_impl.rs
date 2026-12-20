@@ -982,14 +982,32 @@ impl WebviewController for TauriWebviewController {
             if let (Ok(main_hwnd), Ok(bar_hwnd)) = (main_win.hwnd(), win.hwnd()) {
                 let main_raw = main_hwnd.0 as isize;
                 let bar_raw = bar_hwnd.0 as isize;
-                unsafe {
+                let need_show = !win.is_visible().unwrap_or(false);
+                let _ = self.app_handle.run_on_main_thread(move || {
                     use windows_sys::Win32::UI::WindowsAndMessaging::{
-                        GetWindow, SetWindowLongPtrW, GWLP_HWNDPARENT, GW_OWNER,
+                        GetWindow, SetWindowLongPtrW, SetWindowPos, GWLP_HWNDPARENT, GW_OWNER,
+                        HWND_TOP, SWP_NOACTIVATE, SWP_NOZORDER, SWP_SHOWWINDOW,
                     };
-                    if GetWindow(bar_raw as _, GW_OWNER) != main_raw as _ {
-                        SetWindowLongPtrW(bar_raw as _, GWLP_HWNDPARENT, main_raw);
+                    unsafe {
+                        if GetWindow(bar_raw as _, GW_OWNER) != main_raw as _ {
+                            SetWindowLongPtrW(bar_raw as _, GWLP_HWNDPARENT, main_raw);
+                        }
+                        let mut flags = SWP_NOACTIVATE | SWP_NOZORDER;
+                        if need_show {
+                            flags |= SWP_SHOWWINDOW;
+                        }
+                        SetWindowPos(
+                            bar_raw as _,
+                            HWND_TOP,
+                            px,
+                            py,
+                            pw as i32,
+                            ph as i32,
+                            flags,
+                        );
                     }
-                }
+                });
+                continue;
             }
             let _ = win.set_size(tauri::PhysicalSize::new(pw, ph));
             let _ = win.set_position(tauri::PhysicalPosition::new(px, py));
@@ -1005,9 +1023,13 @@ impl WebviewController for TauriWebviewController {
         let Some(fx) = self.app_handle.get_webview_window("fx_overlay") else {
             return Ok(());
         };
+        let was_visible = fx.is_visible().unwrap_or(false);
         if !visible {
-            if fx.is_visible().unwrap_or(false) {
-                let _ = fx.hide();
+            if was_visible {
+                let fx_hide = fx.clone();
+                let _ = self.app_handle.run_on_main_thread(move || {
+                    let _ = fx_hide.hide();
+                });
             }
             return Ok(());
         }
@@ -1015,48 +1037,45 @@ impl WebviewController for TauriWebviewController {
             if let (Ok(main_pos), Ok(main_size)) =
                 (main_win.inner_position(), main_win.inner_size())
             {
-                let _ = fx.set_position(main_pos);
-                let _ = fx.set_size(main_size);
                 #[cfg(windows)]
                 if let (Ok(main_hwnd), Ok(fx_hwnd)) = (main_win.hwnd(), fx.hwnd()) {
                     let main_raw = main_hwnd.0 as isize;
                     let fx_raw = fx_hwnd.0 as isize;
-                    unsafe {
+                    let fx_win = fx.clone();
+                    let need_show = !was_visible;
+                    let _ = self.app_handle.run_on_main_thread(move || {
                         use windows_sys::Win32::UI::WindowsAndMessaging::{
-                            GetWindow, GetWindowLongPtrW, SetWindowLongPtrW, SetWindowPos,
-                            GWLP_HWNDPARENT, GWL_EXSTYLE, GW_OWNER, SWP_FRAMECHANGED,
-                            SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, WS_EX_LAYERED,
-                            WS_EX_NOACTIVATE, WS_EX_TRANSPARENT,
+                            GetWindow, SetWindowLongPtrW, SetWindowPos, GWLP_HWNDPARENT, GW_OWNER,
+                            HWND_TOP, SWP_NOACTIVATE, SWP_NOZORDER, SWP_SHOWWINDOW,
                         };
-                        if GetWindow(fx_raw as _, GW_OWNER) != main_raw as _ {
-                            SetWindowLongPtrW(fx_raw as _, GWLP_HWNDPARENT, main_raw);
-                        }
-                        let ex = GetWindowLongPtrW(fx_raw as _, GWL_EXSTYLE);
-                        let target_ex = ex
-                            | (WS_EX_LAYERED as isize)
-                            | (WS_EX_TRANSPARENT as isize)
-                            | (WS_EX_NOACTIVATE as isize);
-                        if ex != target_ex {
-                            SetWindowLongPtrW(fx_raw as _, GWL_EXSTYLE, target_ex);
+                        let _ = fx_win.set_ignore_cursor_events(true);
+                        unsafe {
+                            if GetWindow(fx_raw as _, GW_OWNER) != main_raw as _ {
+                                SetWindowLongPtrW(fx_raw as _, GWLP_HWNDPARENT, main_raw);
+                            }
+                            let mut flags = SWP_NOACTIVATE | SWP_NOZORDER;
+                            if need_show {
+                                flags |= SWP_SHOWWINDOW;
+                            }
                             SetWindowPos(
                                 fx_raw as _,
-                                std::ptr::null_mut(),
-                                0,
-                                0,
-                                0,
-                                0,
-                                SWP_NOMOVE
-                                    | SWP_NOSIZE
-                                    | SWP_NOZORDER
-                                    | SWP_NOACTIVATE
-                                    | SWP_FRAMECHANGED,
+                                HWND_TOP,
+                                main_pos.x,
+                                main_pos.y,
+                                main_size.width as i32,
+                                main_size.height as i32,
+                                flags,
                             );
                         }
-                    }
+                    });
+                    return Ok(());
                 }
+                let _ = fx.set_position(main_pos);
+                let _ = fx.set_size(main_size);
             }
         }
-        if !fx.is_visible().unwrap_or(false) {
+        if !was_visible {
+            let _ = fx.set_ignore_cursor_events(true);
             let _ = fx.set_always_on_top(false);
             let _ = fx.show();
         }
