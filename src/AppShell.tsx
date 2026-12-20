@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef } from 'react';
-import { emitTo, listen } from '@tauri-apps/api/event';
+import { emit, emitTo, listen } from '@tauri-apps/api/event';
+import { useFeedbackStore } from './shared/api/feedbackStore';
 import { isTauriRuntime } from './shared/utils/runtime';
 import type { Unit6PublishingBindings } from './shared/types/publishingBindings';
 import { ToastBanner } from './shared/components/ToastBanner';
@@ -279,12 +280,43 @@ export function AppShell({ bindings }: { bindings?: Unit6PublishingBindings } = 
   );
 
   const isTauriEnv = Boolean(bindings?.isTauri) && isTauriRuntime();
+  const feedbackToasts = useFeedbackStore((s) => s.toasts);
+  const dismissFeedbackToast = useFeedbackStore((s) => s.dismissToast);
+  const mergedDockToasts = [
+    ...(st.toast
+      ? [
+          {
+            id: `shell-${st.toast.id}`,
+            message: st.toast.message,
+            source: 'shell' as const,
+            actionLabel: st.toast.actionLabel,
+          },
+        ]
+      : []),
+    ...feedbackToasts.map((t) => ({
+      id: t.id,
+      message: t.message,
+      source: 'feedback' as const,
+    })),
+  ];
+
+  const activeDockSummary = {
+    id: st.activeTab?.id ?? '',
+    title: st.activeTab?.title ?? '새 탭',
+    url: st.activeTab?.url ?? 'about:blank',
+    domain: st.activeTab?.domain ?? '',
+    type: st.activeTab?.type ?? 'newtab',
+    translated: Boolean(st.activeTab?.translated || bindings?.translatedByTab?.[st.activeTabId]),
+    canGoBack: Boolean(st.activeTab?.canGoBack),
+    canGoForward: Boolean(st.activeTab?.canGoForward),
+  };
 
   useEffect(() => {
     if (!isTauriEnv) return;
     void emitTo('dock', 'browser:dock_state', {
-      tabs: st.tabs,
+      tabCount: st.tabs.length,
       activeTabId: st.activeTabId,
+      activeTab: activeDockSummary,
       splitTabId: st.splitTabId,
       pinned: st.pinned,
       darkMode: st.darkMode,
@@ -295,11 +327,19 @@ export function AppShell({ bindings }: { bindings?: Unit6PublishingBindings } = 
       translatedByTab: bindings?.translatedByTab,
       findResult: bindings?.findResult,
       overlayState: bindings?.aiOverlay?.overlayState ?? 'Idle',
+      toasts: mergedDockToasts,
     }).catch(() => {});
   }, [
     isTauriEnv,
-    st.tabs,
+    st.tabs.length,
     st.activeTabId,
+    st.activeTab?.title,
+    st.activeTab?.url,
+    st.activeTab?.domain,
+    st.activeTab?.type,
+    st.activeTab?.translated,
+    st.activeTab?.canGoBack,
+    st.activeTab?.canGoForward,
     st.splitTabId,
     st.pinned,
     st.darkMode,
@@ -307,6 +347,8 @@ export function AppShell({ bindings }: { bindings?: Unit6PublishingBindings } = 
     dockVisible,
     st.activeDownload,
     st.isLoadingPage,
+    st.toast,
+    feedbackToasts,
     bindings?.translatedByTab,
     bindings?.findResult,
     bindings?.aiOverlay?.overlayState,
@@ -319,12 +361,16 @@ export function AppShell({ bindings }: { bindings?: Unit6PublishingBindings } = 
     bindings,
     dockVisible,
     st,
+    activeDockSummary,
+    toasts: mergedDockToasts,
   });
   dockSyncRef.current = {
     browserActions,
     bindings,
     dockVisible,
     st,
+    activeDockSummary,
+    toasts: mergedDockToasts,
   };
 
   useEffect(() => {
@@ -332,6 +378,7 @@ export function AppShell({ bindings }: { bindings?: Unit6PublishingBindings } = 
     let cancelled = false;
     let unlistenCmd: (() => void) | undefined;
     let unlistenReady: (() => void) | undefined;
+    let unlistenDismiss: (() => void) | undefined;
 
     const setup = async () => {
       unlistenCmd = await listen<{ type: string; payload?: any }>(
@@ -359,6 +406,18 @@ export function AppShell({ bindings }: { bindings?: Unit6PublishingBindings } = 
             void bd?.onToggleAlwaysOnTop?.(Boolean(payload));
             state.setPinned(Boolean(payload));
           } else if (type === 'toast') state.showToast(String(payload ?? ''));
+          else if (type === 'toastAction' && payload) {
+            if (payload.source === 'shell') {
+              state.toast?.onAction?.();
+              state.setToast(null);
+            }
+          } else if (type === 'dismissToast' && payload) {
+            if (payload.source === 'feedback') {
+              dismissFeedbackToast(String(payload.id ?? ''));
+            } else {
+              state.setToast(null);
+            }
+          }
         },
       );
       unlistenReady = await listen('browser:dock_ready', () => {
@@ -373,10 +432,12 @@ export function AppShell({ bindings }: { bindings?: Unit6PublishingBindings } = 
             {},
           ).catch(() => {});
         }
-        const { bindings: bd, dockVisible: dv, st: state } = dockSyncRef.current;
+        const { bindings: bd, dockVisible: dv, st: state, activeDockSummary: summary, toasts } =
+          dockSyncRef.current;
         void emitTo('dock', 'browser:dock_state', {
-          tabs: state.tabs,
+          tabCount: state.tabs.length,
           activeTabId: state.activeTabId,
+          activeTab: summary,
           splitTabId: state.splitTabId,
           pinned: state.pinned,
           darkMode: state.darkMode,
@@ -387,7 +448,15 @@ export function AppShell({ bindings }: { bindings?: Unit6PublishingBindings } = 
           translatedByTab: bd?.translatedByTab,
           findResult: bd?.findResult,
           overlayState: bd?.aiOverlay?.overlayState ?? 'Idle',
+          toasts,
         }).catch(() => {});
+      });
+      unlistenDismiss = await listen<{ source?: string }>('ui:dismiss_ephemeral', (event) => {
+        if (cancelled || event.payload?.source === 'main') return;
+        const { st: state } = dockSyncRef.current;
+        state.setContextMenu(null);
+        state.setDockMoreOpen(false);
+        state.setDockExpanded(false);
       });
       void emitTo('dock', 'browser:dock_ping', {}).catch(() => {});
     };
@@ -397,8 +466,9 @@ export function AppShell({ bindings }: { bindings?: Unit6PublishingBindings } = 
       cancelled = true;
       unlistenCmd?.();
       unlistenReady?.();
+      unlistenDismiss?.();
     };
-  }, [isTauriEnv]);
+  }, [isTauriEnv, dismissFeedbackToast]);
 
   const handleShellRootClick = useCallback(() => {
     handleRootClick();
@@ -407,10 +477,17 @@ export function AppShell({ bindings }: { bindings?: Unit6PublishingBindings } = 
     }
   }, [handleRootClick, isTauriEnv]);
 
+  const handleShellPointerDown = useCallback(() => {
+    if (isTauriEnv) {
+      void emit('ui:dismiss_ephemeral', { source: 'main' }).catch(() => {});
+    }
+  }, [isTauriEnv]);
+
   return (
     <div
       style={{ ...themeVars, fontFamily: '"Pretendard Variable", "Inter", -apple-system, sans-serif' }}
       onClick={handleShellRootClick}
+      onPointerDown={handleShellPointerDown}
       className="h-screen w-screen overflow-hidden flex flex-col bg-[var(--bg-frame)] text-[var(--text-primary)] select-none"
     >
       {activeBoostCss && <style>{activeBoostCss}</style>}
@@ -594,7 +671,9 @@ export function AppShell({ bindings }: { bindings?: Unit6PublishingBindings } = 
         onClose={handleCloseMiniPreview}
         onPromoteToTab={handlePromoteMiniPreview}
       />
-      <ToastBanner toast={st.toast} onDismiss={() => st.setToast(null)} />
+      {!isTauriEnv && (
+        <ToastBanner toast={st.toast} onDismiss={() => st.setToast(null)} />
+      )}
     </div>
   );
 }

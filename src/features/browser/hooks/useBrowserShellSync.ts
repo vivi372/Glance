@@ -381,21 +381,19 @@ export function useBrowserShellSync({
   }, [bindings, dockExpanded, addressDraft]);
 
   useEffect(() => {
+    // 복수 자동완성 후보 및 Tauri dock 창의 ··· 메뉴는 비차단 계층이므로 hide() 대상에서 제외
     bindings?.onOverlayOpenChange?.(
       Boolean(tabSwitcherOpen) ||
         Boolean(miniPreview) ||
         Boolean(readerTabId) ||
-        (dockExpanded && autocompleteData.list.length > 0) ||
-        Boolean(dockMoreOpen) ||
-        Boolean(contextMenu),
+        Boolean(contextMenu) ||
+        (!bindings?.isTauri && Boolean(dockMoreOpen)),
     );
   }, [
     bindings,
     tabSwitcherOpen,
     miniPreview,
     readerTabId,
-    dockExpanded,
-    autocompleteData.list.length,
     dockMoreOpen,
     contextMenu,
   ]);

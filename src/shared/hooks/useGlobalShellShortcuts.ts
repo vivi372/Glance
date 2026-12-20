@@ -93,35 +93,64 @@ export function useGlobalShellShortcuts(opts: UseGlobalShellShortcutsOptions): v
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        // Esc 6단계 우선순위 (소비 시 상위/타 창 전파 금지)
+        // 1. 일회성 팝업
+        if (contextMenu) {
+          setContextMenu(null);
+          return;
+        }
+        if (dockMoreOpen) {
+          setDockMoreOpen(false);
+          return;
+        }
+        if (dockExpanded) {
+          setDockExpanded(false);
+          return;
+        }
+        if (findBarOpen) {
+          setFindBarOpen(false);
+          return;
+        }
+        if (mentionMenuOpen) {
+          setMentionMenuOpen(false);
+          return;
+        }
+        // 2. 비주얼 탭 스위처 (TabSwitcherOverlay가 스택 접기 -> 스위처 닫기 처리)
         if (tabSwitcherOpen) {
           return;
-        } else if (miniPreview) {
+        }
+        // 3. 미니 팝업 프리뷰 · 영역 캡처 선택기
+        if (miniPreview) {
           void bindings?.onClosePreview?.();
           setMiniPreview(null);
-        } else if (findBarOpen) {
-          setFindBarOpen(false);
-        } else if (inlineApproval) handleAbortAi('AI 작업을 중단했습니다.');
-        else if (mentionMenuOpen) setMentionMenuOpen(false);
-        else if (bindings?.isTauri && bindings?.aiOverlay && bindings.aiOverlay.overlayState !== 'Idle') {
+          return;
+        }
+        if (capturePane) {
+          setCapturePane(null);
+          setCaptureRect(null);
+          return;
+        }
+        // 4. AI 실행 · 인라인 HITL 승인 중단
+        if (inlineApproval || aiStage === 'status') {
+          handleAbortAi('AI 작업을 중단했습니다.');
+          return;
+        }
+        // 5. Ctrl+K 커맨드 바 · 컴팩트 마크다운 결과 오버레이 닫기
+        if (bindings?.isTauri && bindings?.aiOverlay && bindings.aiOverlay.overlayState !== 'Idle') {
           bindings.aiOverlay.onSetOverlayState('Idle');
-        } else if (aiStage === 'command' || aiStage === 'interview' || aiStage === 'plan') {
+          return;
+        }
+        if (aiStage === 'command' || aiStage === 'interview' || aiStage === 'plan') {
           setAiStage('closed');
           if (bindings?.isTauri && bindings?.aiOverlay) {
             bindings.aiOverlay.onSetOverlayState('Idle');
           }
-        } else if (readerTabId) {
+          return;
+        }
+        // 6. 리더 모드 닫기 (A1: glance://settings·downloads는 Esc로 닫지 않음)
+        if (readerTabId) {
           void bindings?.onCloseReader?.();
           setReaderTabId(null);
-        } else if (capturePane) {
-          setCapturePane(null);
-          setCaptureRect(null);
-        } else if (contextMenu) setContextMenu(null);
-        else if (dockExpanded) setDockExpanded(false);
-        else if (dockMoreOpen) setDockMoreOpen(false);
-        else if (activeTab.type === 'settings' || activeTab.type === 'downloads') {
-          handleCloseTab(activeTabId);
-        } else if (aiStage === 'status') {
-          handleAbortAi('AI 작업을 중단했습니다.');
         }
         return;
       }

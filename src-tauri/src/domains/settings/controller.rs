@@ -64,6 +64,11 @@ pub async fn settings_get_all(state: State<'_, AppState>) -> AppResult<SettingsG
             resolved_theme,
             providers,
         }) => {
+            let theme_str = match resolved_theme {
+                crate::clients::os::OsTheme::Dark => "dark",
+                crate::clients::os::OsTheme::Light => "light",
+            };
+            state.webview_controller.apply_resolved_theme(theme_str);
             log_ipc_ok(
                 &trace_id,
                 "settings::controller",
@@ -108,6 +113,11 @@ pub async fn settings_update(
             settings,
             resolved_theme,
         }) => {
+            let theme_str = match resolved_theme {
+                crate::clients::os::OsTheme::Dark => "dark",
+                crate::clients::os::OsTheme::Light => "light",
+            };
+            state.webview_controller.apply_resolved_theme(theme_str);
             log_ipc_ok(
                 &trace_id,
                 "settings::controller",

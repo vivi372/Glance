@@ -57,15 +57,20 @@
       pointer.style.transition = 'left 160ms ease, top 160ms ease, transform 120ms ease';
       pointer.style.pointerEvents = 'none';
 
+      const isDark =
+        (window.__GLANCE_RESOLVED_THEME__ || ('__GLANCE_THEME__' === 'dark' ? 'dark' : 'light')) ===
+        'dark';
       const badge = document.createElement('div');
       badge.id = 'glance-cursor-label';
       badge.style.position = 'fixed';
       badge.style.padding = '2px 8px';
       badge.style.borderRadius = '6px';
-      badge.style.background = '#18181b';
-      badge.style.color = '#f4f4f5';
+      badge.style.background = isDark ? '#1A1A19' : '#FFFFFF';
+      badge.style.color = isDark ? '#F4F3EF' : '#141413';
       badge.style.fontSize = '11px';
-      badge.style.border = '1px solid rgba(255,255,255,0.16)';
+      badge.style.border = isDark
+        ? '1px solid rgba(255,255,255,0.16)'
+        : '1px solid rgba(20,20,19,0.12)';
       badge.style.pointerEvents = 'none';
       badge.style.display = 'none';
 
@@ -111,18 +116,25 @@
     popoverHost.style.zIndex = '2147483647';
     const shadow = popoverHost.attachShadow({ mode: 'open' });
 
+    const isDarkTheme =
+      (window.__GLANCE_RESOLVED_THEME__ || ('__GLANCE_THEME__' === 'dark' ? 'dark' : 'light')) ===
+      'dark';
     const card = document.createElement('div');
     card.style.position = 'fixed';
     card.style.pointerEvents = 'auto';
     card.style.width = '300px';
     card.style.left = `${Math.max(12, Math.min(coord.x + 16, window.innerWidth - 316))}px`;
     card.style.top = `${Math.max(12, Math.min(coord.y + 16, window.innerHeight - 220))}px`;
-    card.style.background = '#18181b';
-    card.style.color = '#f4f4f5';
-    card.style.border = '1px solid rgba(255,255,255,0.18)';
+    card.style.background = isDarkTheme ? '#1A1A19' : '#FFFFFF';
+    card.style.color = isDarkTheme ? '#F4F3EF' : '#141413';
+    card.style.border = isDarkTheme
+      ? '1px solid rgba(255,255,255,0.18)'
+      : '1px solid rgba(20,20,19,0.12)';
     card.style.borderRadius = '12px';
     card.style.padding = '12px';
-    card.style.boxShadow = '0 12px 32px rgba(0,0,0,0.45)';
+    card.style.boxShadow = isDarkTheme
+      ? '0 12px 32px rgba(0,0,0,0.45)'
+      : '0 12px 32px rgba(20,20,19,0.16)';
     card.style.fontSize = '12px';
 
     const title = document.createElement('div');

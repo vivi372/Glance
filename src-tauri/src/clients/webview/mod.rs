@@ -161,6 +161,7 @@ pub trait WebviewRuntimeHooks: Send + Sync {
     ) {
     }
     fn on_hitl_aborted_by_user(&self, _tab_id: &str, _task_id: &str, _trigger: &str) {}
+    fn on_capture_thumbnail_requested(&self, _tab_id: &str) {}
 }
 
 #[async_trait]
@@ -185,6 +186,7 @@ pub trait WebviewController: Send + Sync {
     async fn sync_dock_window(&self, _width: f64, _height: f64, _visible: bool) -> AppResult<()> {
         Ok(())
     }
+    fn set_resolved_theme(&self, _theme: &str) {}
     async fn set_muted(&self, webview_id: &str, muted: bool) -> AppResult<()>;
     async fn find_in_page(
         &self,

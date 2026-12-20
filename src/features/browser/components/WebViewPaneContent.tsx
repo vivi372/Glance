@@ -38,6 +38,7 @@ interface WebViewPaneContentProps {
   onDismissContextMenu: () => void;
   onShowToast: (msg: string) => void;
   onNewTab: (tabInit: { title: string; domain: string; url: string }) => void;
+  onCloseTab?: (tabId: string) => void;
   onOpenPreview: (tab: any) => void;
   onToggleSplitMode: () => void;
   onToggleTranslate: (tabId: string) => void;
@@ -84,6 +85,7 @@ export function WebViewPaneContent({
   onDismissContextMenu,
   onShowToast,
   onNewTab,
+  onCloseTab,
   onOpenPreview,
   onToggleSplitMode,
   onToggleTranslate,
@@ -277,6 +279,7 @@ export function WebViewPaneContent({
         onShowToast={onShowToast}
         onRefresh={onRefresh}
         onNewTab={onNewTab}
+        onCloseTab={onCloseTab}
         onOpenPreview={onOpenPreview}
         onToggleSplitMode={onToggleSplitMode}
         onToggleTranslate={onToggleTranslate}

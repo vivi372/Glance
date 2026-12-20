@@ -112,7 +112,8 @@ export function useAppShellState(bindings?: Unit6PublishingBindings) {
 
   useEffect(() => {
     if (!toast) return;
-    const t = setTimeout(() => setToast(null), 3200);
+    const ttl = toast.actionLabel ? 6000 : 4000;
+    const t = setTimeout(() => setToast(null), ttl);
     return () => clearTimeout(t);
   }, [toast]);
 

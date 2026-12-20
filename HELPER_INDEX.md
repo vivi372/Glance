@@ -37,3 +37,6 @@
 | `shared/utils/frontendLogger.ts` | `logFrontend`, `maskSensitiveText`, `installGlobalErrorHandlers` | 민감 정보 마스킹 후 백엔드 `app_log_frontend`로 프론트 로그·전역 미처리 예외 브리지 |
 | `shared/ui/AppErrorBoundary.tsx` | `AppErrorBoundary` | 최상위 React 렌더링 오류 포착 및 백엔드 로깅·복구 화면 제공 |
 | `shared/image_codec.rs` | `resize_to_thumbnail_jpeg` | 탭 썸네일 캡처 이미지 480px JPEG Base64 변환 |
+| `shared/logger.rs` | `flush_logger` | 백그라운드 비동기 로그 버퍼 즉시 flush (`RunEvent::Exit` 및 단위 테스트용) |
+| `clients/webview/tauri_impl.rs` | `TauriWebviewController::apply_resolved_theme` | `resolvedTheme`(`light`/`dark`)을 창 이벤트(`settings:resolved_theme_changed`) 및 열린 모든 자식 WebView2 Shadow DOM에 즉시 재전파 |
+| `features/browser/components/TabSwitcherOverlay.tsx` | `getNativePageCardMeta` | 네이티브 페이지(`glance://settings`, `glance://downloads`, `about:blank`)의 스위처 표시 제목·전용 아이콘 메타 반환 |

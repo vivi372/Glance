@@ -530,4 +530,85 @@ describe('browser lifecycle & AppShell DOM integration', () => {
     });
     expect(container.textContent).not.toContain('가로 이동');
   });
+
+  it('네이티브 페이지 카드는 전용 제목·아이콘으로 표시되고 웹 탭 썸네일은 draggable=false 및 축 잠금 스와이프 닫기가 동작한다', async () => {
+    const onCloseTab = vi.fn().mockResolvedValue(undefined);
+    const bindings: Unit6PublishingBindings = {
+      isTauri: true,
+      syncedTabs: [
+        {
+          id: 'tab-settings',
+          url: 'glance://settings',
+          title: 'glance://settings',
+          orderIndex: 0,
+          isActive: false,
+          isSleeping: false,
+          isPinned: false,
+          isMuted: false,
+          lastActiveAt: '2026-12-20T00:00:00Z',
+          createdAt: '2026-12-20T00:00:00Z',
+          updatedAt: '2026-12-20T00:00:00Z',
+        },
+        {
+          id: 'tab-downloads',
+          url: 'glance://downloads',
+          title: 'glance://downloads',
+          orderIndex: 1,
+          isActive: false,
+          isSleeping: false,
+          isPinned: false,
+          isMuted: false,
+          lastActiveAt: '2026-12-20T00:01:00Z',
+          createdAt: '2026-12-20T00:01:00Z',
+          updatedAt: '2026-12-20T00:01:00Z',
+        },
+        {
+          id: 'tab-web-1',
+          url: 'https://example.com',
+          title: 'Example Web',
+          orderIndex: 2,
+          isActive: true,
+          isSleeping: false,
+          isPinned: false,
+          isMuted: false,
+          lastActiveAt: '2026-12-20T00:02:00Z',
+          createdAt: '2026-12-20T00:02:00Z',
+          updatedAt: '2026-12-20T00:02:00Z',
+        },
+      ],
+      onGetTabThumbnails: vi.fn().mockResolvedValue({
+        'tab-web-1': 'data:image/jpeg;base64,AAA',
+      }),
+      onCloseTab,
+    };
+
+    await act(async () => {
+      root.render(<AppShell bindings={bindings} />);
+    });
+
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', ctrlKey: true, bubbles: true }));
+    });
+
+    expect(container.textContent).toContain('글랜스 설정');
+    expect(container.textContent).toContain('다운로드');
+
+    const thumbImg = container.querySelector('img[alt="Example Web"]') as HTMLImageElement | null;
+    expect(thumbImg).not.toBeNull();
+    expect(thumbImg?.getAttribute('draggable')).toBe('false');
+
+    // Y축 잠금 세로 드래그(-100px) 시 닫기 호출 확인
+    await act(async () => {
+      thumbImg?.dispatchEvent(
+        new MouseEvent('mousedown', { button: 0, clientX: 200, clientY: 300, bubbles: true }),
+      );
+      thumbImg?.dispatchEvent(
+        new MouseEvent('mousemove', { clientX: 215, clientY: 200, bubbles: true }),
+      );
+      thumbImg?.dispatchEvent(
+        new MouseEvent('mouseup', { clientX: 215, clientY: 200, bubbles: true }),
+      );
+    });
+    expect(onCloseTab).toHaveBeenCalledWith('tab-web-1');
+  });
 });

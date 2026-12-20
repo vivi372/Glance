@@ -137,6 +137,39 @@
   }
 
   let selectionHost = null;
+  let activeCaptureHost = null;
+  let currentTheme = window.__GLANCE_RESOLVED_THEME__ || ('__GLANCE_THEME__' === 'dark' ? 'dark' : 'light');
+
+  const getSelectionColors = () =>
+    currentTheme === 'dark'
+      ? { bg: '#F4F3EF', fg: '#141413', border: 'rgba(255,255,255,0.2)' }
+      : { bg: '#141413', fg: '#FFFFFF', border: 'rgba(20,20,19,0.14)' };
+
+  window.__GLANCE_THEME_LISTENERS__ = window.__GLANCE_THEME_LISTENERS__ || [];
+  window.__GLANCE_THEME_LISTENERS__.push((nextTheme) => {
+    currentTheme = nextTheme === 'dark' ? 'dark' : 'light';
+    if (selectionHost && selectionHost.shadowRoot) {
+      const btn = selectionHost.shadowRoot.querySelector('button');
+      if (btn) {
+        const c = getSelectionColors();
+        btn.style.background = c.bg;
+        btn.style.color = c.fg;
+        btn.style.border = `1px solid ${c.border}`;
+      }
+    }
+  });
+
+  window.__GLANCE_CONSUME_CAPTURE_ESCAPE__ = () => {
+    if (activeCaptureHost) {
+      if (activeCaptureHost.parentNode) {
+        activeCaptureHost.parentNode.removeChild(activeCaptureHost);
+      }
+      activeCaptureHost = null;
+      return true;
+    }
+    return false;
+  };
+
   function removeSelectionBtn() {
     if (selectionHost && selectionHost.parentNode) {
       selectionHost.parentNode.removeChild(selectionHost);
@@ -163,11 +196,12 @@
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.textContent = 'AI에게 묻기';
+    const c = getSelectionColors();
     btn.style.padding = '5px 10px';
     btn.style.borderRadius = '8px';
-    btn.style.border = '1px solid rgba(255,255,255,0.2)';
-    btn.style.background = '#18181b';
-    btn.style.color = '#ffffff';
+    btn.style.border = `1px solid ${c.border}`;
+    btn.style.background = c.bg;
+    btn.style.color = c.fg;
     btn.style.fontSize = '12px';
     btn.style.cursor = 'pointer';
     btn.addEventListener('mouseup', (e) => {
@@ -185,7 +219,11 @@
   });
 
   function startRegionCapture() {
+    if (activeCaptureHost && activeCaptureHost.parentNode) {
+      activeCaptureHost.parentNode.removeChild(activeCaptureHost);
+    }
     const host = document.createElement('div');
+    activeCaptureHost = host;
     host.style.position = 'fixed';
     host.style.inset = '0';
     host.style.zIndex = '2147483647';
@@ -241,6 +279,7 @@
       const width = Math.round(Math.abs(e.clientX - startX));
       const height = Math.round(Math.abs(e.clientY - startY));
       if (host.parentNode) host.parentNode.removeChild(host);
+      if (activeCaptureHost === host) activeCaptureHost = null;
       if (width >= 8 && height >= 8) {
         const dpr = window.devicePixelRatio || 1;
         const params = new URLSearchParams({

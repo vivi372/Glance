@@ -264,6 +264,7 @@ export function useAppShellSlots(
       onDismissContextMenu={() => st.setContextMenu(null)}
       onShowToast={(msg) => st.showToast(msg)}
       onNewTab={browserActions.handleNewTab}
+      onCloseTab={browserActions.handleCloseTab}
       onOpenPreview={handleOpenPreviewFromMenu}
       onToggleSplitMode={() => browserActions.handleToggleSplitMode()}
       onToggleTranslate={browserActions.handleToggleTranslate}

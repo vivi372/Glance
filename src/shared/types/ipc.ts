@@ -167,7 +167,9 @@ export type ContextMenuActionType =
   | 'save_image'
   | 'open_external'
   | 'open_settings'
-  | 'copy_link';
+  | 'copy_link'
+  | 'translate'
+  | 'close_tab';
 
 export interface TabDto {
   id: string;
