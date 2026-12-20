@@ -108,9 +108,7 @@ describe('AUDIT 영역 3: 탐색 · 자동완성 · 테마 · 우클릭 · CSP �
                     () => Boolean(document.querySelector('[data-testid="dock-more-menu"]')),
                 );
                 console.log(`[AUDIT_OBS] 3-2 theme=${theme} menuStillOpenAfterMainClick=${stillOpen}`);
-                if (stillOpen) {
-                    await browser.keys('Escape');
-                }
+                expect(stillOpen).toBe(false);
             }
         }
     });
@@ -143,6 +141,7 @@ describe('AUDIT 영역 3: 탐색 · 자동완성 · 테마 · 우클릭 · CSP �
 
         const logCheck = analyzeRuntimeLogsSince(startLines);
         console.log(`[AUDIT_OBS] 3-3 logCheck=${JSON.stringify({ ...logCheck, errorLinesCount: logCheck.errorLines.length })}`);
+        expect(logCheck.errorLines.length).toBe(0);
         expect(logCheck.unmaskedSecretHits).toBe(0);
         expect(logCheck.hasTraceId).toBe(true);
         expect(logCheck.hasParamsResultElapsed).toBe(true);

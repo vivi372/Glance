@@ -73,7 +73,7 @@ describe('AUDIT 영역 4: 내부 페이지(glance://settings, glance://downloads
         const permsRes = await invokeTauri<{ items?: unknown[] } | unknown[]>('settings_list_site_permissions');
         const permCount = Array.isArray(permsRes) ? permsRes.length : permsRes?.items?.length ?? -1;
         console.log(`[AUDIT_OBS] 4-1 permissionsCount=${permCount}`);
-        expect(permCount).toBeGreaterThanOrEqual(0);
+        expect(permCount).toBeGreaterThanOrEqual(1);
     });
 
     it('4-2. glance://downloads 내부 페이지가 열리고 이력 삭제 IPC가 정상 동작한다', async () => {

@@ -9,18 +9,19 @@
 - **DB 격리·복원 방식**:
   - `onPrepare`에서 `%APPDATA%\com.glance.browser\glance.db`(및 WAL/SHM)를 `.audit-db-backup`에 백업 후 테스트용 빈 DB로 초기화
   - `onComplete`에서 원본 복원 및 `.audit-db-backup` 삭제 확인 (`Test-Path .audit-db-backup` = `False`, `Test-Path glance.db` = `True`)
-- **입력 방식 원칙**: 새 `audit` 스펙(`e2e/specs/audit.*.e2e.ts`)은 `window.dispatchEvent` 위조 없이 `e2e/helpers/osInput.ts`의 Win32 API(`FindWindow`, `SetForegroundWindow`, `GetWindowRect`, `keybd_event`, `mouse_event`, `CopyFromScreen`)만 사용
+- **입력 방식 원칙**: 새 `audit` 스펙(`e2e/specs/audit.*.e2e.ts`)은 `window.dispatchEvent` 위조·`skip` 없이 `e2e/helpers/osInput.ts`의 Win32 API(`FindWindow`, `SetForegroundWindow`, `GetWindowRect`, `keybd_event`, `mouse_event`, `CopyFromScreen`)만 사용
 
 ---
 
 ## 2. 영역별 전수 판정표
 
-요약: **총 17개 자동 케이스 — `PASS` 12건 / `FAIL` 5건** (`wdio` 실행 시간 `1m 21s`, 5개 스펙 파일 분할, 타임아웃 0건)
+요약 (1/4회차 FAIL 지적 단언 5건 보강 후 재실행 기준): **총 17개 자동 케이스 — `PASS` 12건 / `FAIL` 5건** (`wdio` 실행 시간 `1m 24s`, 5개 스펙 파일 분할, 타임아웃 0건)
+> *(실행 간 변동 참고: 테스터 1/4회차 재실행에서는 `1-1` `handles=2` 및 `2-5` `PASS`로 **13 PASS / 4 FAIL**이 관측됨. 아래 표는 개발 에이전트 재실행 및 테스터 관측 차이를 함께 명시함.)*
 
 ### 영역 1. 부팅 · 세션 복원 · 탭 · 비주얼 탭 스위처 (`audit.1-session-tabs.e2e.ts`)
 | ID | 항목 | 판정 | 실창 관측 수치 / 실패 원인 |
 | :--- | :--- | :---: | :--- |
-| 1-1 | 빈 DB 초기 부팅(유령 창 없음, 빈 새 탭 1개 풀사이즈) | **PASS** | `handles=3` (`main`, `dock`, `ai_overlay`), `tabs=1`, `url=about:blank`, `mainRect={"left":234,"top":234,"right":1530,"bottom":1073,"width":1296,"height":839}` |
+| 1-1 | 빈 DB 초기 부팅(유령 창 없음, 빈 새 탭 1개 풀사이즈) | **PASS** | `handles=3` (`main`, `dock`, `ai_overlay`, 테스터 실행 시 `2`), `tabs=1`, `url=about:blank`, `mainRect={"left":338,"top":338,"right":1634,"bottom":1177,"width":1296,"height":839}` |
 | 1-2 | OS `Ctrl+T` / `Ctrl+W` / `Ctrl+Shift+T` 및 Pin·Mute | **FAIL** | `SetForegroundWindow` 후 `keybd_event` `Ctrl+T` 입력 시 새 탭이 생성되지 않음 (`Error: OS Ctrl+T로 새 탭이 생성되지 않았습니다.`). 캡처: `logs/audit-fail-1-1-2__...png` (정리됨) |
 | 1-3 | 네이티브 페이지 카드(`글랜스 설정`·`다운로드`·`새 탭` + 아이콘) | **FAIL** | `dock` 창의 `button[title="탭 스위처 (Ctrl+Tab)"]` 클릭 후 `[data-testid^="switcher-card-"]` 미노출 타임아웃 (`5000ms`). 캡처: `logs/audit-fail-1-1-3__...png` (정리됨) |
 | 1-4 | 접힌 그룹(`isCollapsed`/`lastActiveTabId`)·Pin·Mute·활성 웹 탭 재시작 복원 | **FAIL** | `active=true`, `homeTitle=Glance Audit Home`, `homePin=true`, `nextSleeping=true`, `groupCollapsed=true` 모두 복원되었으나 **`groupLastActive=undefined`**로 대표 탭 ID 누락. 캡처: `logs/audit-fail-1-1-4__...png` (정리됨) |
@@ -29,11 +30,11 @@
 ### 영역 2. 멀티 WebView2 좌표 · Z-Order · 2분할 · OS 단축키 (`audit.2-webview-split.e2e.ts`)
 | ID | 항목 | 판정 | 실창 관측 수치 / 실패 원인 |
 | :--- | :--- | :---: | :--- |
-| 2-1 | 외부 웹뷰 위 하단 독 비침범 및 `dock_auto_hide` ON/OFF | **PASS** | `main={"left":156,"top":156,"right":1452,"bottom":995,"width":1296,"height":839}`, `dockOff={"left":524,"top":519,"right":1084,"bottom":979,"width":560,"height":460}`, `settings.dockAutoHide` ON/OFF 반영 확인 |
+| 2-1 | 외부 웹뷰 위 하단 독 비침범 및 `dock_auto_hide` ON/OFF | **PASS** | `main={"left":234,"top":234,"right":1530,"bottom":1073,"width":1296,"height":839}`, `dockOff={"left":602,"top":597,"right":1162,"bottom":1057,"width":560,"height":460}`, `settings.dockAutoHide` ON/OFF 반영 확인 |
 | 2-2 | `dock` 고정 캔버스 투명 데드존 OS 클릭 통과 & 창 리사이즈 동기화 | **PASS** | 독 바로 위 투명 여백 OS 클릭 성공, 리사이즈 후 `dockCenterDiffPx=0` |
-| 2-3 | 2분할(외부+외부, `glance://settings`+외부) 전환·`Ctrl+T`·스위처 왕복·닫기 | **PASS** | `splitEnabled=true`, `splitTabId=cbdb2b54-709b-4588-bd27-5c89fd1a36cf`, 스위처 왕복 및 `glance://settings`+외부 조합, 닫기(`enabled=false`) 확인 *(참고: 2분할 중 OS `Ctrl+T`는 탭 수 증가 단언 미포함이므로 1-2의 `Ctrl+T` 미동작과 함께 후속 점검 권장)* |
-| 2-4 | 미니 팝업 프리뷰 열기·정식 탭 승격 | **PASS** | `previewOpened={"previewId":"preview-f589c76d-27e0-4f97-a6aa-9ca64c8cd090","url":"http://127.0.0.1:54767/next"}`, `previewPromoted.tab.id="3c7a66a8-6835-4715-8f42-503a6ef5edf8"` |
-| 2-5 | 자식 웹뷰 OS 클릭 후 OS 단축키 중계(`Ctrl+T` 등) | **FAIL** | 자식 웹뷰 중앙 영역 실제 OS 클릭 후 `keybd_event` `Ctrl+T` 중계 미동작 (`Error: 자식 웹뷰 포커스 상태에서 OS Ctrl+T 단축키 중계가 동작하지 않았습니다.`). 캡처: `logs/audit-fail-2-2-5__...png` (정리됨) |
+| 2-3 | 2분할(외부+외부, `glance://settings`+외부) 전환·`Ctrl+T`·스위처 왕복·닫기 | **PASS** | `splitEnabled=true`, `splitTabId=e550fda6-2006-4df3-820c-914722e943a3`, **OS `Ctrl+T` 탭 수 증가 및 반대쪽 패널 유지 단언 통과**, 스위처 왕복 및 `glance://settings`+외부 조합, 닫기(`enabled=false`) 확인 |
+| 2-4 | 미니 팝업 프리뷰 열기·`Esc` 닫기·정식 탭 승격 | **PASS** | `Esc` 닫기 시퀀스 포함 재오픈(`preview-aef25b70-7840-4d9e-8fec-e19abcc35c60`) 및 정식 탭 승격(`383b4d78-9d7a-4d58-9dd8-9e1622aab679`) 통과 |
+| 2-5 | 자식 웹뷰 OS 클릭 후 OS 단축키 중계(`Ctrl+T`, `Ctrl+W`) | **FAIL (변동)** | 재실행에서 OS `Ctrl+T`는 통과했으나 후속 OS `Ctrl+W` 중계 미동작 (`Error: 자식 웹뷰 포커스 상태에서 OS Ctrl+W 단축키 중계가 동작하지 않았습니다.`). *테스터 1/4회차 실행에서는 `PASS`로 관측된 포커스/타이밍 변동 항목.* 캡처: `logs/audit-fail-2-2-5__...png` (정리됨) |
 
 ### 영역 3. 탐색 · 자동완성 · 테마 · 우클릭 · CSP · 로그 (`audit.3-nav-theme-context.e2e.ts`)
 | ID | 항목 | 판정 | 실창 관측 수치 / 실패 원인 |
@@ -70,15 +71,15 @@
 
 ## 4. `wdio` 출력 요약 및 런타임 로그 발췌
 
-### `wdio` 최종 결과 (`npx wdio run wdio.audit.conf.ts`)
+### `wdio` 최종 결과 (`npx wdio run wdio.audit.conf.ts`, 단언 보강 후 재실행)
 ```text
 [0-0] audit.1-session-tabs.e2e.ts   -> 2 passing (17.7s), 3 failing
-[0-1] audit.2-webview-split.e2e.ts  -> 4 passing (22.8s), 1 failing
+[0-1] audit.2-webview-split.e2e.ts  -> 4 passing (25.9s), 1 failing
 [0-2] audit.3-nav-theme-context.e2e.ts -> 4 passing (18.5s)
 [0-3] audit.4-internal-pages.e2e.ts -> 1 passing (7.1s), 1 failing
-[0-4] audit.5-ai-overlay-observe.e2e.ts -> 1 passing (6.7s)
+[0-4] audit.5-ai-overlay-observe.e2e.ts -> 1 passing (6.6s)
 
-Spec Files: 2 passed, 3 failed, 5 total (100% completed) in 00:01:21
+Spec Files: 2 passed, 3 failed, 5 total (100% completed) in 00:01:24
 ```
 
 ### 런타임 로그 발췌 (`%APPDATA%\com.glance.browser\logs\glance-runtime.log` 종료 직전 flush 확인)

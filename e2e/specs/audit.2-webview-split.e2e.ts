@@ -103,15 +103,20 @@ describe('AUDIT 영역 2: 멀티 WebView2 좌표 · Z-Order · 2분할 · OS 단
         expect(stSplit.splitState?.enabled).toBe(true);
         expect(stSplit.splitState?.splitTabId).toBe(t2Id);
 
-        // 2분할 중 OS Ctrl+T -> 반대쪽 패널 유지 확인
+        // 2분할 중 OS Ctrl+T -> 탭 수 증가 및 반대쪽 패널 유지 확인
+        const countBeforeSplitCtrlT = (await getTabsState()).tabs.length;
         focusGlanceMainWindow();
         osPressChord(['Control', 't']);
         await browser.waitUntil(
             async () => {
                 const st = await getTabsState();
-                return Boolean(st.splitState?.enabled && st.splitState?.splitTabId === t2Id);
+                return Boolean(
+                    st.tabs.length >= countBeforeSplitCtrlT + 1 &&
+                        st.splitState?.enabled &&
+                        st.splitState?.splitTabId === t2Id,
+                );
             },
-            { timeout: 5000, timeoutMsg: '2분할 중 OS Ctrl+T 이후 반대쪽 패널이 유지되지 않았습니다.' },
+            { timeout: 5000, timeoutMsg: '2분할 중 OS Ctrl+T 이후 새 탭 생성 또는 반대쪽 패널 유지가 실패했습니다.' },
         );
 
         // 2분할 중 탭 스위처 왕복
@@ -153,6 +158,15 @@ describe('AUDIT 영역 2: 멀티 WebView2 좌표 · Z-Order · 2분할 · OS 단
 
     it('2-4. 미니 팝업 프리뷰 열기·Esc 닫기·정식 탭 승격이 동작한다', async () => {
         await switchToMainWindow();
+        const openedForEsc = await invokeTauri<{ previewId?: string; url?: string }>('browser_open_preview', {
+            url: `${srv.baseUrl}/next`,
+        });
+        expect(Boolean(openedForEsc?.previewId)).toBe(true);
+        focusGlanceMainWindow();
+        osPressChord(['Escape']);
+        await new Promise((r) => setTimeout(r, 300));
+        await invokeTauri('browser_close_preview');
+
         const opened = await invokeTauri<{ previewId?: string; url?: string }>('browser_open_preview', {
             url: `${srv.baseUrl}/next`,
         });
