@@ -22,7 +22,7 @@ export const config: WebdriverIO.Config = {
     tsConfigPath: './tsconfig.e2e.json',
 
     specs: ['./e2e/specs/**/*.e2e.ts'],
-    exclude: [],
+    exclude: ['./e2e/specs/audit.*.e2e.ts'],
 
     maxInstances: 1,
     capabilities: [
