@@ -573,7 +573,7 @@ export function DockWindowApp() {
       onPointerDown={() => {
         void emit('ui:dismiss_ephemeral', { source: 'dock' }).catch(() => {});
       }}
-      className="w-screen h-screen flex items-end justify-center pb-2 bg-transparent overflow-hidden select-none"
+      className="w-screen h-screen flex items-end justify-center pb-2 bg-transparent text-[var(--text-primary)] overflow-hidden select-none"
     >
       <div
         ref={dockMeasureRef}

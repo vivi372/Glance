@@ -352,22 +352,34 @@ impl BrowserService {
                     && g.viewport_bounds.width >= MIN_PANE_WIDTH * 2.0
             });
             if replace_right_split {
-                let (left_id, right_bounds, global_visible, ratio) = {
+                let (left_id, left_bounds, right_bounds, global_visible) = {
                     let mut guard = self
                         .state
                         .lock()
                         .map_err(|_| AppError::internal_toast("분할 상태를 갱신할 수 없습니다."))?;
                     guard.split_tab_id = Some(created.id.clone());
-                    let r_bounds =
-                        compute_split_bounds(guard.viewport_bounds, guard.split_ratio).1;
+                    let (l_bounds, r_bounds) =
+                        compute_split_bounds(guard.viewport_bounds, guard.split_ratio);
                     (
                         guard.active_tab_id.clone(),
+                        l_bounds,
                         r_bounds,
                         guard.webview_visible,
-                        guard.split_ratio,
                     )
                 };
+                let mut keep = Vec::new();
+                if let Some(ref lid) = left_id {
+                    if let Some(ltab) = self.repo.get_tab(lid).await? {
+                        if !is_internal_glance_url(&ltab.url) {
+                            keep.push(ltab.id.clone());
+                            self.webview
+                                .ensure_tab_webview(&ltab.id, &ltab.url, left_bounds, global_visible)
+                                .await?;
+                        }
+                    }
+                }
                 if !is_internal_glance_url(&created.url) {
+                    keep.push(created.id.clone());
                     self.webview
                         .ensure_tab_webview(
                             &created.id,
@@ -377,14 +389,11 @@ impl BrowserService {
                         )
                         .await?;
                 }
-                let mut keep = vec![created.id.clone()];
-                if let Some(lid) = left_id {
-                    keep.push(lid);
-                }
                 if global_visible {
                     let _ = self.webview.hide_all_webviews_except(&keep).await;
+                } else {
+                    let _ = self.webview.hide_all_webviews_except(&[]).await;
                 }
-                let _ = ratio;
                 Ok(created)
             } else {
                 self.activate_tab(&created.id).await
@@ -503,7 +512,7 @@ impl BrowserService {
         let tab = self.repo.set_active_tab(tab_id).await?;
         let is_internal = is_internal_glance_url(&tab.url);
 
-        let (bounds, global_visible, focused_pane, keep_ids) = {
+        let (bounds, right_opt, right_bounds, global_visible, focused_pane, mut keep_ids) = {
             let mut guard = self
                 .state
                 .lock()
@@ -514,25 +523,26 @@ impl BrowserService {
                 guard.focused_pane = FocusedPane::Left;
             }
             guard.active_tab_id = Some(tab.id.clone());
-            let target_bounds =
-                if guard.split_enabled && guard.viewport_bounds.width >= MIN_PANE_WIDTH * 2.0 {
-                    compute_split_bounds(guard.viewport_bounds, guard.split_ratio).0
-                } else {
-                    guard.viewport_bounds
-                };
+            let is_split =
+                guard.split_enabled && guard.viewport_bounds.width >= MIN_PANE_WIDTH * 2.0;
+            let (l_bounds, r_bounds) = if is_split {
+                compute_split_bounds(guard.viewport_bounds, guard.split_ratio)
+            } else {
+                (guard.viewport_bounds, guard.viewport_bounds)
+            };
             let mut ids = Vec::new();
             if !is_internal {
                 ids.push(tab.id.clone());
             }
-            if guard.split_enabled {
-                if let Some(sid) = &guard.split_tab_id {
-                    ids.push(sid.clone());
-                }
-            }
+            let r_opt = if is_split {
+                guard.split_tab_id.clone()
+            } else {
+                None
+            };
             if let Some(pid) = &guard.preview {
                 ids.push(pid.preview_id.clone());
             }
-            (target_bounds, guard.webview_visible, guard.focused_pane, ids)
+            (l_bounds, r_opt, r_bounds, guard.webview_visible, guard.focused_pane, ids)
         };
 
         let should_show = global_visible && !is_internal;
@@ -542,6 +552,16 @@ impl BrowserService {
                 .await?;
             if tab.is_muted {
                 let _ = self.webview.set_muted(&tab.id, true).await;
+            }
+        }
+        if let Some(rid) = right_opt {
+            if let Some(rtab) = self.repo.get_tab(&rid).await? {
+                if !is_internal_glance_url(&rtab.url) {
+                    keep_ids.push(rtab.id.clone());
+                    self.webview
+                        .ensure_tab_webview(&rtab.id, &rtab.url, right_bounds, global_visible)
+                        .await?;
+                }
             }
         }
         if global_visible {

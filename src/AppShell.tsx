@@ -298,7 +298,7 @@ export function AppShell({ bindings }: { bindings?: Unit6PublishingBindings } = 
       message: t.message,
       source: 'feedback' as const,
     })),
-  ];
+  ].slice(-2);
 
   const activeDockSummary = {
     id: st.activeTab?.id ?? '',

@@ -509,22 +509,7 @@ describe('Glance Desktop E2E Smoke', () => {
     });
 
     it('7. 비주얼 탭 스위처 썸네일 렌더링 및 위 스와이프 닫기가 동작한다', async () => {
-        // 새 탭 생성(이전 웹 탭 썸네일 자동 캡처) 후 탭 스위처 열기 -> 썸네일 렌더링 및 스와이프 닫기 검증
-        await browser.execute(() => {
-            window.dispatchEvent(new KeyboardEvent('keydown', { key: 't', ctrlKey: true, bubbles: true }));
-        });
-        await browser.waitUntil(
-            async () =>
-                browser.execute(async () => {
-                    const tauri = (window as unknown as {
-                        __TAURI__?: { core?: { invoke: (cmd: string) => Promise<GetTabsResult> } };
-                    }).__TAURI__;
-                    const res = await tauri?.core?.invoke('browser_get_tabs');
-                    return (res?.tabs?.length ?? 0) >= 2;
-                }),
-            { timeout: 5000 },
-        );
-
+        // 재시작 직후 복원된 웹 탭의 비동기 썸네일 캡처(on_navigation_finished + 250ms) 완료 대기 후 새 탭 생성
         await browser.waitUntil(
             async () =>
                 browser.execute(async () => {
@@ -538,7 +523,22 @@ describe('Glance Desktop E2E Smoke', () => {
                     const res = await tauri?.core?.invoke('browser_get_tab_thumbnails');
                     return Object.keys(res?.thumbnails ?? {}).length >= 1;
                 }),
-            { timeout: 5000, timeoutMsg: '백그라운드 탭 썸네일이 생성되지 않았습니다.' },
+            { timeout: 8000, timeoutMsg: '백그라운드 탭 썸네일이 생성되지 않았습니다.' },
+        );
+
+        await browser.execute(() => {
+            window.dispatchEvent(new KeyboardEvent('keydown', { key: 't', ctrlKey: true, bubbles: true }));
+        });
+        await browser.waitUntil(
+            async () =>
+                browser.execute(async () => {
+                    const tauri = (window as unknown as {
+                        __TAURI__?: { core?: { invoke: (cmd: string) => Promise<GetTabsResult> } };
+                    }).__TAURI__;
+                    const res = await tauri?.core?.invoke('browser_get_tabs');
+                    return (res?.tabs?.length ?? 0) >= 2;
+                }),
+            { timeout: 5000 },
         );
 
         await switchToDockWindow();
@@ -687,5 +687,113 @@ describe('Glance Desktop E2E Smoke', () => {
         } catch {
             // 항목이 없거나 삭제 권한이 없는 환경은 무시
         }
+    });
+
+    it('9. 다크 모드 dock ··· 더보기 메뉴의 배경색·글자색 대비가 확보된다', async () => {
+        await browser.execute(async () => {
+            const tauri = (window as unknown as {
+                __TAURI__?: { core?: { invoke: (cmd: string, args?: unknown) => Promise<unknown> } };
+            }).__TAURI__;
+            await tauri?.core?.invoke('settings_update', { patch: { theme: 'dark' } });
+        });
+        await switchToDockWindow();
+        const moreBtn = await browser.$('button[title="더보기"]');
+        await moreBtn.click();
+
+        const contrastInfo = await browser.execute(() => {
+            const menu = document.querySelector('[data-testid="dock-more-menu"]') as HTMLElement | null;
+            if (!menu) return null;
+            const btn = menu.querySelector('button') as HTMLElement | null;
+            const bg = getComputedStyle(menu).backgroundColor;
+            const fg = btn ? getComputedStyle(btn).color : getComputedStyle(menu).color;
+            const bgMatch = bg.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)/);
+            const fgMatch = fg.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)/);
+            const bgLum = bgMatch
+                ? 0.299 * Number(bgMatch[1]) + 0.587 * Number(bgMatch[2]) + 0.114 * Number(bgMatch[3])
+                : 0;
+            const fgLum = fgMatch
+                ? 0.299 * Number(fgMatch[1]) + 0.587 * Number(fgMatch[2]) + 0.114 * Number(fgMatch[3])
+                : 0;
+            return { bg, fg, diff: Math.abs(bgLum - fgLum) };
+        });
+        expect(contrastInfo).not.toBeNull();
+        expect(contrastInfo!.diff).toBeGreaterThan(100);
+        await browser.keys('Escape');
+        await switchToMainWindow();
+    });
+
+    it('10. 독 주소창 입력 시 자동완성 후보 목록 노출 및 ArrowDown+Enter 이동이 동작한다', async () => {
+        await switchToDockWindow();
+        await browser.execute(() => {
+            window.dispatchEvent(new KeyboardEvent('keydown', { key: 'l', ctrlKey: true, bubbles: true }));
+        });
+        const addrInput = await browser.$('[data-testid="dock-address-input"]');
+        await addrInput.waitForExist({ timeout: 3000 });
+        await addrInput.setValue('127.0.0.1');
+
+        await browser.waitUntil(
+            async () =>
+                browser.execute(
+                    () => document.querySelectorAll('[data-testid="dock-autocomplete-item"]').length >= 1,
+                ),
+            { timeout: 4000, timeoutMsg: '독 주소창 자동완성 추천 목록이 표시되지 않았습니다.' },
+        );
+
+        await browser.keys('ArrowDown');
+        await browser.keys('Enter');
+        await switchToMainWindow();
+        await browser.waitUntil(
+            async () =>
+                browser.execute(async () => {
+                    const tauri = (window as unknown as {
+                        __TAURI__?: { core?: { invoke: (cmd: string) => Promise<GetTabsResult> } };
+                    }).__TAURI__;
+                    const res = await tauri?.core?.invoke('browser_get_tabs');
+                    const active = res?.tabs?.find((t) => t.isActive) ?? res?.tabs?.[0];
+                    return Boolean(active?.url?.includes('127.0.0.1'));
+                }),
+            { timeout: 5000, timeoutMsg: 'ArrowDown+Enter 자동완성 이동이 반영되지 않았습니다.' },
+        );
+    });
+
+    it('11. 2분할 상태에서 Ctrl+T 새 탭 열기 시 반대쪽 패널이 유지된다', async () => {
+        const setupRes = await browser.execute(async () => {
+            const tauri = (window as unknown as {
+                __TAURI__?: { core?: { invoke: (cmd: string, args?: unknown) => Promise<GetTabsResult & { splitState?: { enabled: boolean; splitTabId?: string } }> } };
+            }).__TAURI__;
+            await tauri?.core?.invoke('browser_create_tab', { url: 'http://127.0.0.1:1/', activate: false });
+            const list = await tauri?.core?.invoke('browser_get_tabs');
+            const tabs = list?.tabs ?? [];
+            const active = tabs.find((t) => t.isActive) ?? tabs[0];
+            const other = tabs.find((t) => t.id !== active?.id);
+            if (!active || !other) return { ok: false, otherId: '' };
+            await tauri?.core?.invoke('browser_set_split_view', {
+                enabled: true,
+                splitTabId: other.id,
+                focusedPane: 'left',
+                splitRatio: 0.5,
+            });
+            return { ok: true, otherId: other.id };
+        });
+        expect(setupRes.ok).toBe(true);
+
+        await browser.execute(() => {
+            window.dispatchEvent(new KeyboardEvent('keydown', { key: 't', ctrlKey: true, bubbles: true }));
+        });
+
+        await browser.waitUntil(
+            async () =>
+                browser.execute(async (expectedRightId: string) => {
+                    const tauri = (window as unknown as {
+                        __TAURI__?: { core?: { invoke: (cmd: string) => Promise<GetTabsResult> } };
+                    }).__TAURI__;
+                    const res = await tauri?.core?.invoke('browser_get_tabs');
+                    return Boolean(
+                        res?.splitState?.enabled &&
+                            res?.splitState?.splitTabId === expectedRightId,
+                    );
+                }, setupRes.otherId),
+            { timeout: 5000, timeoutMsg: '2분할 중 Ctrl+T 이후 반대쪽 패널 splitTabId가 유지되지 않았습니다.' },
+        );
     });
 });
