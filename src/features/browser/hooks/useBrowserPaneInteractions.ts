@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useRef } from 'react';
+import { emitTo } from '@tauri-apps/api/event';
 import type { Unit6PublishingBindings } from '../../../shared/types/publishingBindings';
+import { isTauriRuntime } from '../../../shared/utils/runtime';
+import { browserApi } from '../api/browserApi';
 
 interface UseBrowserPaneInteractionsOptions {
   bindings?: Unit6PublishingBindings;
@@ -62,6 +65,14 @@ export function useBrowserPaneInteractions({
   useEffect(() => {
     if (!isSplitResizing) return;
     let latestRatio = splitRatioRef.current;
+    const isTauri = Boolean(bindings?.isTauri) && isTauriRuntime();
+    if (isTauri) {
+      void browserApi.setSplitBarsVisible(false, { suppressAutoFeedback: true }).catch(() => {});
+      void browserApi.syncFxOverlay(true, 'full', { suppressAutoFeedback: true }).catch(() => {});
+      void emitTo('fx_overlay', 'browser:fx_state', {
+        splitDrag: { active: true, ratioPct: latestRatio },
+      }).catch(() => {});
+    }
     const onMove = (e: MouseEvent) => {
       if (!mainStageRef.current) return;
       const rect = mainStageRef.current.getBoundingClientRect();
@@ -71,11 +82,23 @@ export function useBrowserPaneInteractions({
       const pct = ((e.clientX - rect.left) / rect.width) * 100;
       latestRatio = Math.min(maxPct, Math.max(minPct, pct));
       setSplitRatio(latestRatio);
+      if (isTauri) {
+        void emitTo('fx_overlay', 'browser:fx_state', {
+          splitDrag: { active: true, ratioPct: latestRatio },
+        }).catch(() => {});
+      }
     };
     const onUp = () => {
       setIsSplitResizing(false);
+      if (isTauri) {
+        void emitTo('fx_overlay', 'browser:fx_state', {
+          splitDrag: { active: false, ratioPct: latestRatio },
+        }).catch(() => {});
+      }
       if (splitTabId) {
         void bindings?.onToggleSplitView?.(true, splitTabId, latestRatio / 100);
+      } else if (isTauri) {
+        void browserApi.setSplitBarsVisible(true, { suppressAutoFeedback: true }).catch(() => {});
       }
     };
     window.addEventListener('mousemove', onMove);
@@ -193,24 +216,39 @@ export function useBrowserPaneInteractions({
       e.stopPropagation();
       const paneEl = getPaneRef(pane).current;
       if (!paneEl) return;
-      const bubbleEl = (e.currentTarget as HTMLElement).closest('[data-split-bubble]');
+      const bubbleEl = (e.currentTarget as HTMLElement).closest('[data-split-bubble]') as HTMLElement | null;
       if (!bubbleEl) return;
       const bubbleBox = bubbleEl.getBoundingClientRect();
       const offsetX = e.clientX - bubbleBox.left;
       const offsetY = e.clientY - bubbleBox.top;
+      let latestPos = { x: bubbleBox.left - paneEl.getBoundingClientRect().left, y: bubbleBox.top - paneEl.getBoundingClientRect().top };
+      let rafId: number | null = null;
       setDraggingBubblePane(pane);
+
+      const applyDomPos = () => {
+        rafId = null;
+        bubbleEl.style.left = `${latestPos.x}px`;
+        bubbleEl.style.top = `${latestPos.y}px`;
+        bubbleEl.style.right = 'auto';
+      };
 
       const onMove = (mv: MouseEvent) => {
         const curPaneBox = paneEl.getBoundingClientRect();
         const maxX = Math.max(8, curPaneBox.width - bubbleBox.width - 8);
         const maxY = Math.max(8, curPaneBox.height - bubbleBox.height - 8);
-        const nextX = Math.min(Math.max(8, mv.clientX - curPaneBox.left - offsetX), maxX);
-        const nextY = Math.min(Math.max(8, mv.clientY - curPaneBox.top - offsetY), maxY);
-        setSplitBubblePos((prev: any) => ({ ...prev, [pane]: { x: nextX, y: nextY } }));
+        latestPos = {
+          x: Math.min(Math.max(8, mv.clientX - curPaneBox.left - offsetX), maxX),
+          y: Math.min(Math.max(8, mv.clientY - curPaneBox.top - offsetY), maxY),
+        };
+        if (rafId === null) {
+          rafId = requestAnimationFrame(applyDomPos);
+        }
       };
       const onUp = () => {
         window.removeEventListener('mousemove', onMove);
         window.removeEventListener('mouseup', onUp);
+        if (rafId !== null) cancelAnimationFrame(rafId);
+        setSplitBubblePos((prev: any) => ({ ...prev, [pane]: latestPos }));
         setDraggingBubblePane(null);
       };
       window.addEventListener('mousemove', onMove);

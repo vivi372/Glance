@@ -111,6 +111,24 @@ pub struct RegionCapturedEvent {
     pub height: u32,
 }
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum ThumbnailStatus {
+    Idle,
+    Capturing,
+    Ready,
+    Failed,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ThumbnailUpdatedEvent {
+    pub tab_id: String,
+    pub status: ThumbnailStatus,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub data_url: Option<String>,
+}
+
 pub trait BrowserEventEmitter: Send + Sync {
     fn emit_navigation_updated(&self, payload: NavigationUpdatedEvent);
     fn emit_tab_state_changed(&self, payload: TabStateChangedEvent);
@@ -120,6 +138,7 @@ pub trait BrowserEventEmitter: Send + Sync {
     fn emit_download_updated(&self, payload: DownloadUpdatedEvent);
     fn emit_selection_asked(&self, payload: SelectionAskedEvent);
     fn emit_region_captured(&self, payload: RegionCapturedEvent);
+    fn emit_thumbnail_updated(&self, _payload: ThumbnailUpdatedEvent) {}
 }
 
 #[derive(Default)]
@@ -199,6 +218,86 @@ struct PreviewSession {
     url: String,
 }
 
+#[derive(Debug, Clone, Default)]
+struct NavHistoryState {
+    entries: Vec<String>,
+    index: usize,
+    pending: Option<HistoryAction>,
+    user_gesture_at: Option<std::time::Instant>,
+}
+
+impl NavHistoryState {
+    fn with_initial(url: &str) -> Self {
+        Self {
+            entries: vec![url.to_string()],
+            index: 0,
+            pending: None,
+            user_gesture_at: None,
+        }
+    }
+
+    fn mark_user_gesture(&mut self) {
+        self.user_gesture_at = Some(std::time::Instant::now());
+    }
+
+    fn can_go_back(&self) -> bool {
+        self.index > 0
+    }
+
+    fn can_go_forward(&self) -> bool {
+        self.index + 1 < self.entries.len()
+    }
+
+    fn record_navigation_finished(&mut self, url: &str) {
+        if let Some(step) = self.pending.take() {
+            match step {
+                HistoryAction::Back => {
+                    if self.index > 0 {
+                        self.index -= 1;
+                    }
+                    if let Some(cur) = self.entries.get_mut(self.index) {
+                        *cur = url.to_string();
+                    }
+                    return;
+                }
+                HistoryAction::Forward => {
+                    if self.index + 1 < self.entries.len() {
+                        self.index += 1;
+                    }
+                    if let Some(cur) = self.entries.get_mut(self.index) {
+                        *cur = url.to_string();
+                    }
+                    return;
+                }
+                HistoryAction::Reload | HistoryAction::Stop => return,
+            }
+        }
+        if self.entries.is_empty() {
+            self.entries.push(url.to_string());
+            self.index = 0;
+            return;
+        }
+        if self.entries.get(self.index).map(String::as_str) == Some(url) {
+            return;
+        }
+        // 사용자 제스처(클릭/Enter/submit/주소창 이동) 없는 리다이렉트(예: ader.naver.com -> smartstore)는
+        // 새 히스토리로 쌓지 않고 현재 엔트리(entries[index])를 교체해 파생 탭 뒤로가기 닫힘을 보장한다.
+        let is_user_initiated = self
+            .user_gesture_at
+            .take()
+            .is_some_and(|t| t.elapsed() <= std::time::Duration::from_secs(5));
+        if !is_user_initiated {
+            if let Some(cur) = self.entries.get_mut(self.index) {
+                *cur = url.to_string();
+            }
+            return;
+        }
+        self.entries.truncate(self.index + 1);
+        self.entries.push(url.to_string());
+        self.index = self.entries.len().saturating_sub(1);
+    }
+}
+
 #[derive(Debug)]
 struct BrowserRuntimeState {
     active_tab_id: Option<String>,
@@ -208,6 +307,7 @@ struct BrowserRuntimeState {
     split_ratio: f64,
     viewport_bounds: ViewportBounds,
     webview_visible: bool,
+    split_bars_suppressed: bool,
     preview: Option<PreviewSession>,
     translated_originals: HashMap<String, String>,
 }
@@ -227,6 +327,7 @@ impl Default for BrowserRuntimeState {
                 height: 720.0,
             },
             webview_visible: true,
+            split_bars_suppressed: false,
             preview: None,
             translated_originals: HashMap::new(),
         }
@@ -248,9 +349,12 @@ pub struct BrowserService {
     state: Arc<Mutex<BrowserRuntimeState>>,
     timeout_tasks: Mutex<HashMap<String, JoinHandle<()>>>,
     closed_tabs: Mutex<Vec<ClosedTabSnapshot>>,
+    opener_tabs: Mutex<HashMap<String, String>>,
+    nav_history: Mutex<HashMap<String, NavHistoryState>>,
     recent_queries: Mutex<Vec<String>>,
     download_cancellations: Mutex<HashMap<String, Arc<AtomicBool>>>,
     thumbnails: Arc<Mutex<HashMap<String, String>>>,
+    thumbnail_statuses: Arc<Mutex<HashMap<String, ThumbnailStatus>>>,
     visibility_seq: std::sync::atomic::AtomicU64,
     hitl_resolve_cb: std::sync::RwLock<Option<HitlResolveCallback>>,
     hitl_abort_cb: std::sync::RwLock<Option<HitlAbortCallback>>,
@@ -291,9 +395,12 @@ impl BrowserService {
             state: Arc::new(Mutex::new(BrowserRuntimeState::default())),
             timeout_tasks: Mutex::new(HashMap::new()),
             closed_tabs: Mutex::new(Vec::new()),
+            opener_tabs: Mutex::new(HashMap::new()),
+            nav_history: Mutex::new(HashMap::new()),
             recent_queries: Mutex::new(Vec::new()),
             download_cancellations: Mutex::new(HashMap::new()),
             thumbnails: Arc::new(Mutex::new(HashMap::new())),
+            thumbnail_statuses: Arc::new(Mutex::new(HashMap::new())),
             visibility_seq: std::sync::atomic::AtomicU64::new(0),
             hitl_resolve_cb: std::sync::RwLock::new(None),
             hitl_abort_cb: std::sync::RwLock::new(None),
@@ -345,28 +452,46 @@ impl BrowserService {
             .repo
             .create_tab_with_meta(&resolved, &title, group_id.as_deref(), false, false, false)
             .await?;
+        if !is_internal_glance_url(&created.url) {
+            if let Ok(mut hist) = self.nav_history.lock() {
+                hist.insert(created.id.clone(), NavHistoryState::with_initial(&created.url));
+            }
+        }
         if activate.unwrap_or(true) {
-            let replace_right_split = self.state.lock().ok().is_some_and(|g| {
-                g.split_enabled
-                    && g.focused_pane == FocusedPane::Right
-                    && g.viewport_bounds.width >= MIN_PANE_WIDTH * 2.0
+            let split_replace_pane = self.state.lock().ok().and_then(|g| {
+                if g.split_enabled && g.viewport_bounds.width >= MIN_PANE_WIDTH * 2.0 {
+                    Some(g.focused_pane)
+                } else {
+                    None
+                }
             });
-            if replace_right_split {
-                let (left_id, left_bounds, right_bounds, global_visible) = {
+            if let Some(target_pane) = split_replace_pane {
+                let (left_id, right_id, left_bounds, right_bounds, global_visible) = {
                     let mut guard = self
                         .state
                         .lock()
                         .map_err(|_| AppError::internal_toast("분할 상태를 갱신할 수 없습니다."))?;
-                    guard.split_tab_id = Some(created.id.clone());
+                    match target_pane {
+                        FocusedPane::Left => {
+                            guard.active_tab_id = Some(created.id.clone());
+                        }
+                        FocusedPane::Right => {
+                            guard.split_tab_id = Some(created.id.clone());
+                        }
+                    }
                     let (l_bounds, r_bounds) =
                         compute_split_bounds(guard.viewport_bounds, guard.split_ratio);
                     (
                         guard.active_tab_id.clone(),
+                        guard.split_tab_id.clone(),
                         l_bounds,
                         r_bounds,
                         guard.webview_visible,
                     )
                 };
+                if target_pane == FocusedPane::Left {
+                    let _ = self.repo.set_active_tab(&created.id).await;
+                }
                 let mut keep = Vec::new();
                 if let Some(ref lid) = left_id {
                     if let Some(ltab) = self.repo.get_tab(lid).await? {
@@ -378,27 +503,36 @@ impl BrowserService {
                         }
                     }
                 }
-                if !is_internal_glance_url(&created.url) {
-                    keep.push(created.id.clone());
-                    self.webview
-                        .ensure_tab_webview(
-                            &created.id,
-                            &created.url,
-                            right_bounds,
-                            global_visible,
-                        )
-                        .await?;
+                if let Some(ref rid) = right_id {
+                    if let Some(rtab) = self.repo.get_tab(rid).await? {
+                        if !is_internal_glance_url(&rtab.url) {
+                            keep.push(rtab.id.clone());
+                            self.webview
+                                .ensure_tab_webview(&rtab.id, &rtab.url, right_bounds, global_visible)
+                                .await?;
+                        }
+                    }
                 }
                 if global_visible {
                     let _ = self.webview.hide_all_webviews_except(&keep).await;
                 } else {
                     let _ = self.webview.hide_all_webviews_except(&[]).await;
                 }
+                let _ = self.refresh_split_bars_position().await;
                 Ok(created)
             } else {
                 self.activate_tab(&created.id).await
             }
         } else {
+            self.emitter.emit_tab_state_changed(TabStateChangedEvent {
+                tab_id: created.id.clone(),
+                is_active: false,
+                is_sleeping: created.is_sleeping,
+                is_pinned: created.is_pinned,
+                is_muted: created.is_muted,
+                is_audible: false,
+                focused_pane: None,
+            });
             Ok(created)
         }
     }
@@ -584,6 +718,7 @@ impl BrowserService {
     }
 
     pub async fn navigate(&self, tab_id: &str, input: &str) -> AppResult<String> {
+        self.on_user_gesture(tab_id);
         let search_engine = self.repo.get_default_search_engine().await?;
         let resolved_url = resolve_navigation_input(input, &search_engine)?;
         self.repo.update_tab_url(tab_id, &resolved_url).await?;
@@ -856,6 +991,10 @@ impl BrowserService {
             }
         }
 
+        if let Ok(mut guard) = self.state.lock() {
+            guard.split_bars_suppressed = false;
+        }
+        let _ = self.refresh_split_bars_position().await;
         Ok(dto)
     }
 
@@ -918,7 +1057,52 @@ impl BrowserService {
                 .await?;
         }
 
+        let _ = self.refresh_split_bars_position().await;
         Ok(true)
+    }
+
+    /// 백엔드 단일 좌표(`compute_split_bounds`) 기준으로 `split_bar_left/right` 오버레이 창을 배치·표시/숨김합니다.
+    pub async fn refresh_split_bars_position(&self) -> AppResult<()> {
+        let (show, lb, rb) = {
+            let guard = self
+                .state
+                .lock()
+                .map_err(|_| AppError::internal_toast("분할 상태를 읽을 수 없습니다."))?;
+            let can_show = guard.split_enabled
+                && guard.webview_visible
+                && !guard.split_bars_suppressed
+                && guard.viewport_bounds.width >= MIN_PANE_WIDTH * 2.0;
+            if can_show {
+                let (l, r) = compute_split_bounds(guard.viewport_bounds, guard.split_ratio);
+                (true, Some(l), Some(r))
+            } else {
+                (false, None, None)
+            }
+        };
+        self.webview.sync_split_bars(show, lb, rb).await
+    }
+
+    /// 경계선 드래그 등 일시적으로 `split_bar_left/right`를 숨기거나 복귀시킵니다.
+    pub async fn set_split_bars_visible(&self, visible: bool) -> AppResult<bool> {
+        if let Ok(mut guard) = self.state.lock() {
+            guard.split_bars_suppressed = !visible;
+        }
+        self.refresh_split_bars_position().await?;
+        Ok(visible)
+    }
+
+    /// `fx_overlay` OS 창 표시 상태/모드를 동기화합니다(평상시 `hide()`, 로딩바 전용 `4px`, 커튼·드래그 `full`).
+    pub async fn sync_fx_overlay(&self, visible: bool) -> AppResult<bool> {
+        self.webview.sync_fx_overlay(visible).await?;
+        Ok(visible)
+    }
+
+    pub async fn sync_fx_overlay_mode(
+        &self,
+        mode: crate::clients::webview::FxOverlayMode,
+    ) -> AppResult<bool> {
+        self.webview.sync_fx_overlay_mode(mode).await?;
+        Ok(mode != crate::clients::webview::FxOverlayMode::Hidden)
     }
 
     pub async fn set_webview_visibility(&self, visible: bool) -> AppResult<bool> {
@@ -935,6 +1119,7 @@ impl BrowserService {
                 guard.webview_visible = false;
             }
             self.webview.hide_all_webviews_except(&[]).await?;
+            let _ = self.webview.sync_split_bars(false, None, None).await;
             return Ok(true);
         }
 
@@ -1038,6 +1223,7 @@ impl BrowserService {
             return Ok(false);
         }
         self.webview.hide_all_webviews_except(&keep_ids).await?;
+        let _ = self.refresh_split_bars_position().await;
 
         Ok(true)
     }
@@ -1113,9 +1299,69 @@ impl BrowserService {
         self.activate_tab(&tab.id).await
     }
 
+    pub fn record_opener_tab(&self, tab_id: &str, opener_tab_id: &str) {
+        if tab_id != opener_tab_id {
+            if let Ok(mut guard) = self.opener_tabs.lock() {
+                guard.insert(tab_id.to_string(), opener_tab_id.to_string());
+            }
+        }
+    }
+
     pub async fn history_action(&self, tab_id: &str, action: HistoryAction) -> AppResult<bool> {
         if action == HistoryAction::Stop {
             self.cancel_navigation_timeout(tab_id);
+            let (can_go_back, can_go_forward) = self
+                .nav_history
+                .lock()
+                .ok()
+                .and_then(|g| g.get(tab_id).map(|h| (h.can_go_back(), h.can_go_forward())))
+                .unwrap_or((false, false));
+            self.emitter.emit_navigation_updated(NavigationUpdatedEvent {
+                tab_id: tab_id.to_string(),
+                url: String::new(),
+                title: String::new(),
+                is_loading: false,
+                can_go_back,
+                can_go_forward,
+                is_translated: None,
+                error_message: None,
+            });
+        }
+        if action == HistoryAction::Back {
+            let can_go_back = self
+                .nav_history
+                .lock()
+                .ok()
+                .and_then(|g| g.get(tab_id).map(NavHistoryState::can_go_back))
+                .unwrap_or(false);
+            if !can_go_back {
+                let opener_opt = self
+                    .opener_tabs
+                    .lock()
+                    .ok()
+                    .and_then(|g| g.get(tab_id).cloned());
+                if let Some(opener_id) = opener_opt {
+                    if let Ok(mut guard) = self.opener_tabs.lock() {
+                        guard.remove(tab_id);
+                    }
+                    let opener_alive = self.repo.get_tab(&opener_id).await?.is_some();
+                    let _ = self.close_tab(tab_id).await;
+                    if opener_alive {
+                        let _ = self.activate_tab(&opener_id).await;
+                    }
+                    return Ok(true);
+                }
+            } else if let Ok(mut hist) = self.nav_history.lock() {
+                if let Some(entry) = hist.get_mut(tab_id) {
+                    entry.pending = Some(HistoryAction::Back);
+                }
+            }
+        } else if action == HistoryAction::Forward {
+            if let Ok(mut hist) = self.nav_history.lock() {
+                if let Some(entry) = hist.get_mut(tab_id) {
+                    entry.pending = Some(HistoryAction::Forward);
+                }
+            }
         }
         self.webview.history_action(tab_id, action).await?;
         Ok(true)
@@ -1190,8 +1436,55 @@ impl BrowserService {
 
 
 impl WebviewRuntimeHooks for BrowserService {
+    fn on_user_gesture(&self, tab_id: &str) {
+        if let Ok(mut hist) = self.nav_history.lock() {
+            hist.entry(tab_id.to_string())
+                .or_default()
+                .mark_user_gesture();
+        }
+    }
+
+    fn on_navigation_started(&self, tab_id: &str, url: &str) {
+        let (can_go_back, can_go_forward) = self
+            .nav_history
+            .lock()
+            .ok()
+            .and_then(|g| {
+                g.get(tab_id)
+                    .map(|h| (h.can_go_back(), h.can_go_forward()))
+            })
+            .unwrap_or((false, false));
+        let title = Url::parse(url)
+            .ok()
+            .and_then(|u| u.host_str().map(String::from))
+            .unwrap_or_else(|| "페이지".to_string());
+        self.emitter.emit_navigation_updated(NavigationUpdatedEvent {
+            tab_id: tab_id.to_string(),
+            url: url.to_string(),
+            title,
+            is_loading: true,
+            can_go_back,
+            can_go_forward,
+            is_translated: None,
+            error_message: None,
+        });
+    }
+
     fn on_navigation_finished(&self, tab_id: &str, url: &str) {
         self.mark_navigation_completed(tab_id);
+        let (can_go_back, can_go_forward) = if !is_internal_glance_url(url) && url != "about:blank" {
+            if let Ok(mut hist) = self.nav_history.lock() {
+                let entry = hist
+                    .entry(tab_id.to_string())
+                    .or_insert_with(|| NavHistoryState::with_initial(url));
+                entry.record_navigation_finished(url);
+                (entry.can_go_back(), entry.can_go_forward())
+            } else {
+                (false, false)
+            }
+        } else {
+            (false, false)
+        };
         let repo = self.repo.clone();
         let tid = tab_id.to_string();
         let url_owned = url.to_string();
@@ -1199,40 +1492,91 @@ impl WebviewRuntimeHooks for BrowserService {
             let _ = repo.update_tab_url_and_title(&tid, &url_owned, None).await;
         });
         if !is_internal_glance_url(url) && url != "about:blank" {
+            if let Ok(mut statuses) = self.thumbnail_statuses.lock() {
+                statuses.insert(tab_id.to_string(), ThumbnailStatus::Capturing);
+            }
+            self.emitter.emit_thumbnail_updated(ThumbnailUpdatedEvent {
+                tab_id: tab_id.to_string(),
+                status: ThumbnailStatus::Capturing,
+                data_url: None,
+            });
             let webview = Arc::clone(&self.webview);
             let thumbs = Arc::clone(&self.thumbnails);
+            let statuses = Arc::clone(&self.thumbnail_statuses);
+            let emitter = Arc::clone(&self.emitter);
             let state = Arc::clone(&self.state);
+            let repo_cap = self.repo.clone();
             let tid_cap = tab_id.to_string();
             tauri::async_runtime::spawn(async move {
                 tokio::time::sleep(std::time::Duration::from_millis(250)).await;
-                let can_capture = state.lock().ok().is_some_and(|g| {
-                    g.webview_visible
-                        && (g.active_tab_id.as_deref() == Some(tid_cap.as_str())
-                            || g.split_tab_id.as_deref() == Some(tid_cap.as_str()))
-                });
+                let is_sleeping = repo_cap
+                    .get_tab(&tid_cap)
+                    .await
+                    .ok()
+                    .flatten()
+                    .is_some_and(|t| t.is_sleeping);
+                let can_capture = !is_sleeping
+                    && state.lock().ok().is_some_and(|g| {
+                        g.webview_visible
+                            && (g.active_tab_id.as_deref() == Some(tid_cap.as_str())
+                                || g.split_tab_id.as_deref() == Some(tid_cap.as_str()))
+                    });
                 if !can_capture {
+                    if let Ok(mut st) = statuses.lock() {
+                        st.insert(tid_cap.clone(), ThumbnailStatus::Failed);
+                    }
+                    emitter.emit_thumbnail_updated(ThumbnailUpdatedEvent {
+                        tab_id: tid_cap,
+                        status: ThumbnailStatus::Failed,
+                        data_url: None,
+                    });
                     return;
                 }
-                if let Ok(png) = webview.capture_screenshot_png(&tid_cap, false).await {
-                    if !png.is_empty() {
-                        if let Ok(jpeg) = crate::shared::image_codec::resize_to_thumbnail_jpeg(&png) {
+                let capture_res = tokio::time::timeout(
+                    std::time::Duration::from_secs(3),
+                    webview.capture_screenshot_png(&tid_cap, false),
+                )
+                .await;
+                let encoded = match capture_res {
+                    Ok(Ok(png)) if !png.is_empty() => {
+                        crate::shared::image_codec::resize_to_thumbnail_jpeg(&png).ok().map(|jpeg| {
                             use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
-                            let data_url = format!("data:image/jpeg;base64,{}", BASE64.encode(jpeg));
-                            if let Ok(mut guard) = thumbs.lock() {
-                                guard.insert(tid_cap, data_url);
-                            }
-                        }
+                            format!("data:image/jpeg;base64,{}", BASE64.encode(jpeg))
+                        })
                     }
+                    _ => None,
+                };
+                if let Some(data_url) = encoded {
+                    if let Ok(mut guard) = thumbs.lock() {
+                        guard.insert(tid_cap.clone(), data_url.clone());
+                    }
+                    if let Ok(mut st) = statuses.lock() {
+                        st.insert(tid_cap.clone(), ThumbnailStatus::Ready);
+                    }
+                    emitter.emit_thumbnail_updated(ThumbnailUpdatedEvent {
+                        tab_id: tid_cap,
+                        status: ThumbnailStatus::Ready,
+                        data_url: Some(data_url),
+                    });
+                } else {
+                    if let Ok(mut st) = statuses.lock() {
+                        st.insert(tid_cap.clone(), ThumbnailStatus::Failed);
+                    }
+                    emitter.emit_thumbnail_updated(ThumbnailUpdatedEvent {
+                        tab_id: tid_cap,
+                        status: ThumbnailStatus::Failed,
+                        data_url: None,
+                    });
                 }
             });
         }
         self.emitter.emit_navigation_updated(NavigationUpdatedEvent {
             tab_id: tab_id.to_string(),
             url: url.to_string(),
-            title: url.to_string(),
+            title: String::new(),
             is_loading: false,
-            can_go_back: false,
-            can_go_forward: false,
+            can_go_back,
+            can_go_forward,
             is_translated: None,
             error_message: None,
         });
@@ -1393,9 +1737,14 @@ fn clamp_split_ratio(ratio: f64, total_width: f64) -> f64 {
     ratio.clamp(min_ratio, max_ratio)
 }
 
+const SPLIT_DIVIDER_GAP: f64 = 6.0;
+
 fn compute_split_bounds(total: ViewportBounds, ratio: f64) -> (ViewportBounds, ViewportBounds) {
-    let left_width = (total.width * ratio).round();
-    let right_width = (total.width - left_width).max(MIN_PANE_WIDTH);
+    let available_width = (total.width - SPLIT_DIVIDER_GAP).max(MIN_PANE_WIDTH * 2.0);
+    let left_width = (available_width * ratio)
+        .round()
+        .clamp(MIN_PANE_WIDTH, available_width - MIN_PANE_WIDTH);
+    let right_width = (total.width - left_width - SPLIT_DIVIDER_GAP).max(MIN_PANE_WIDTH);
     (
         ViewportBounds {
             x: total.x,
@@ -1404,7 +1753,7 @@ fn compute_split_bounds(total: ViewportBounds, ratio: f64) -> (ViewportBounds, V
             height: total.height,
         },
         ViewportBounds {
-            x: total.x + left_width,
+            x: total.x + left_width + SPLIT_DIVIDER_GAP,
             y: total.y,
             width: right_width,
             height: total.height,

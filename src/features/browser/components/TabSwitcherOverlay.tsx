@@ -35,8 +35,12 @@ const TabSwitcherOverlay = ({
   groups,
   closedTabs,
   activeTabId,
+  leftTabId,
   splitTabId,
   thumbnails = {},
+  thumbnailStatusByTab = {},
+  loadingByTab = {},
+  splitPickerTargetPane = null,
   openedViaCtrlTab,
   onSelectTab,
   onOpenInSplit,
@@ -52,13 +56,20 @@ const TabSwitcherOverlay = ({
   onNewTab,
   onDismiss,
 }: any) => {
-  // 캐러셀 슬롯 구성: 선두 고정 탭 -> 접힌 그룹은 세로 스택 1슬롯, 펼친 그룹은 개별 카드 -> 미분류 탭
+  // 캐러셀 슬롯 구성: 선두 고정 탭 -> 접힌 그룹은 세로 스택 1슬롯, 펼친 그룹은 개별 카드 -> 미분류 탭 (분할 선택 모드에서는 이미 열린 양쪽 탭 제외)
+  const visibleTabs = useMemo(() => {
+    if (!splitPickerTargetPane) return tabs;
+    return tabs.filter(
+      (t: any) => t.id !== activeTabId && t.id !== leftTabId && t.id !== splitTabId,
+    );
+  }, [tabs, splitPickerTargetPane, activeTabId, leftTabId, splitTabId]);
+
   const deckItems = useMemo(() => {
-    const pinnedItems = tabs
+    const pinnedItems = visibleTabs
       .filter((t: any) => t.pinned)
       .map((t: any) => ({ kind: 'tab', id: t.id, tab: t, group: null }));
 
-    const unpinned = tabs.filter((t: any) => !t.pinned);
+    const unpinned = visibleTabs.filter((t: any) => !t.pinned);
     const groupedItems: any[] = [];
     const consumedIds = new Set();
 
@@ -88,7 +99,7 @@ const TabSwitcherOverlay = ({
       .map((t: any) => ({ kind: 'tab', id: t.id, tab: t, group: null }));
 
     return [...pinnedItems, ...groupedItems, ...ungroupedItems];
-  }, [tabs, groups, activeTabId]);
+  }, [visibleTabs, groups, activeTabId]);
 
   const initialIndex = useMemo(() => {
     const idx = deckItems.findIndex((item) =>
@@ -413,6 +424,21 @@ const TabSwitcherOverlay = ({
         </div>
       );
     }
+    const thumbStatus = thumbnailStatusByTab?.[tab.id];
+    const isSleeping = Boolean(tab.isSleeping ?? tab.is_sleeping);
+    if (!isSleeping && thumbStatus !== 'failed' && (loadingByTab?.[tab.id] || thumbStatus === 'capturing')) {
+      return (
+        <div className="pt-2">
+          <div
+            data-testid="switcher-card-loading"
+            className="h-24 w-full rounded-lg bg-[var(--bg-subtle)] ring-1 ring-inset ring-[var(--ring-subtle)] flex flex-col items-center justify-center gap-2 animate-pulse"
+          >
+            <span className="w-5 h-5 rounded-full border-2 border-[var(--text-muted)]/30 border-t-[var(--accent-signal)] animate-spin" />
+            <span className="text-[10.5px] text-[var(--text-muted)]">미리보기 불러오는 중</span>
+          </div>
+        </div>
+      );
+    }
     return (
       <div className="pt-2 space-y-2">
         <div className="h-3 w-3/4 rounded bg-[var(--text-primary)]/15" />
@@ -439,7 +465,15 @@ const TabSwitcherOverlay = ({
           className="absolute inset-0 w-full h-full object-cover scale-105 opacity-30 blur-xl pointer-events-none"
         />
       )}
-      {/* 상단 탭 그룹 관리 바 */}
+      {/* 상단 탭 그룹 관리 바 / 분할 선택 모드 안내 */}
+      {splitPickerTargetPane && (
+        <div
+          data-testid="switcher-split-picker-banner"
+          className="absolute top-16 left-1/2 -translate-x-1/2 z-50 px-3 py-1 rounded-full bg-[var(--bg-dock)] text-[var(--text-on-dock)] text-[11.5px] font-medium shadow-md"
+        >
+          {splitPickerTargetPane === 'left' ? '왼쪽 패널에 표시할 탭 선택' : '오른쪽 패널에 표시할 탭 선택'}
+        </div>
+      )}
       <div
         onMouseDown={(e) => e.stopPropagation()}
         className="absolute top-5 left-1/2 -translate-x-1/2 flex items-center gap-1.5 px-2.5 py-1.5 rounded-full bg-[var(--bg-surface)]/95 ring-1 ring-inset ring-[var(--ring-subtle)] shadow-md max-w-[92vw] overflow-x-auto"
@@ -545,6 +579,23 @@ const TabSwitcherOverlay = ({
 
       {/* 가로 카드 캐러셀 + 세로 스택 탭 그룹 */}
       <div className="relative w-full h-[360px] flex items-center justify-center pointer-events-none">
+        {splitPickerTargetPane && deckItems.length === 0 && (
+          <div
+            data-testid="switcher-split-empty-card"
+            onMouseDown={(e) => e.stopPropagation()}
+            className="pointer-events-auto w-[284px] h-[236px] rounded-xl bg-[var(--bg-surface)] ring-2 ring-[var(--text-primary)] shadow-2xl flex flex-col items-center justify-center gap-3 p-5 text-center"
+          >
+            <Plus className="w-8 h-8 text-[var(--text-muted)]" strokeWidth={1.5} />
+            <p className="text-[12.5px] text-[var(--text-muted)]">분할할 다른 탭이 없습니다.</p>
+            <button
+              type="button"
+              onClick={onNewTab}
+              className="h-8 px-4 rounded-full bg-[var(--bg-dock)] text-[var(--text-on-dock)] text-[12px] font-medium"
+            >
+              새 탭으로 분할
+            </button>
+          </div>
+        )}
         {deckItems.map((item, idx) => {
           const offsetFromCenter = idx - focusedIndex;
           const isCenter = offsetFromCenter === 0;

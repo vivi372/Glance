@@ -5,6 +5,8 @@ import './styles/glanceShell.css';
 import { App } from './App';
 import { AiOverlayWindowApp } from './features/ai_overlay/containers/AiOverlayWindowApp';
 import { DockWindowApp } from './features/browser/containers/DockWindowApp';
+import { SplitBarWindowApp } from './features/browser/containers/SplitBarWindowApp';
+import { FxOverlayWindowApp } from './features/browser/containers/FxOverlayWindowApp';
 import { AppErrorBoundary } from '@shared/ui/AppErrorBoundary';
 import { installGlobalErrorHandlers } from '@shared/utils/frontendLogger';
 import { getTauriWindowLabel, isTauriRuntime } from '@shared/utils/runtime';
@@ -38,6 +40,10 @@ if (rootEl) {
             <App />
           ) : label === 'dock' ? (
             <DockWindowApp />
+          ) : label === 'split_bar_left' || label === 'split_bar_right' ? (
+            <SplitBarWindowApp />
+          ) : label === 'fx_overlay' ? (
+            <FxOverlayWindowApp />
           ) : (
             <AiOverlayWindowApp />
           )}

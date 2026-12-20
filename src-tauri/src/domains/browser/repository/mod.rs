@@ -31,6 +31,8 @@ pub struct TabGroupDto {
     pub color: String,
     pub is_collapsed: bool,
     pub order_index: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_active_tab_id: Option<String>,
     pub created_at: String,
     pub updated_at: String,
 }
@@ -156,6 +158,7 @@ impl From<TabGroupRow> for TabGroupDto {
             color: row.color,
             is_collapsed: row.is_collapsed != 0,
             order_index: row.order_index,
+            last_active_tab_id: None,
             created_at: row.created_at,
             updated_at: row.updated_at,
         }

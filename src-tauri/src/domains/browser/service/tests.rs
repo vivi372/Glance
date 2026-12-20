@@ -906,3 +906,77 @@ async fn create_tab과_about_blank_및_신규_웹뷰_navigate가_정상_동작�
         .map(|m| m.get(&blank_tab.id).is_some_and(|w| !w.visible))
         .unwrap_or(false));
 }
+
+#[tokio::test]
+async fn 리다이렉트_파생탭은_초기_뒤로가기시_닫히고_사용자_제스처_탐색후엔_이전페이지로_이동한다() {
+    let Some((service, repo, _, _)) = create_test_browser().await else {
+        panic!("브라우저 테스트 서비스 생성 실패");
+    };
+
+    let Ok(parent) = service
+        .create_tab(Some("https://parent.example.com".to_string()), None, Some(true))
+        .await
+    else {
+        panic!("부모 탭 생성 실패");
+    };
+    let Ok(derived) = service
+        .create_tab(
+            Some("https://ader.example.com/v1/track".to_string()),
+            None,
+            Some(true),
+        )
+        .await
+    else {
+        panic!("파생 탭 생성 실패");
+    };
+    service.record_opener_tab(&derived.id, &parent.id);
+
+    // 사용자 제스처 없는 광고 리다이렉트 -> entries[0] 교체로 can_go_back == false 유지
+    service.on_navigation_finished(&derived.id, "https://smartstore.example.com/item/1");
+    assert!(service.history_action(&derived.id, HistoryAction::Back).await.is_ok());
+    assert!(repo.get_tab(&derived.id).await.ok().flatten().is_none());
+    assert!(repo
+        .get_tab(&parent.id)
+        .await
+        .ok()
+        .flatten()
+        .is_some_and(|t| t.is_active));
+
+    // 사용자 제스처 이후 추가 탐색 -> 첫 뒤로가기는 탭을 닫지 않고 유지
+    let Ok(derived2) = service
+        .create_tab(
+            Some("https://smartstore.example.com/item/2".to_string()),
+            None,
+            Some(true),
+        )
+        .await
+    else {
+        panic!("두 번째 파생 탭 생성 실패");
+    };
+    service.record_opener_tab(&derived2.id, &parent.id);
+    service.on_user_gesture(&derived2.id);
+    service.on_navigation_finished(&derived2.id, "https://smartstore.example.com/item/3");
+    assert!(service.history_action(&derived2.id, HistoryAction::Back).await.is_ok());
+    assert!(repo.get_tab(&derived2.id).await.ok().flatten().is_some());
+
+    // 일반 새 탭(opener 없음)은 뒤로가기 시 절대 닫히지 않음
+    let Ok(normal) = service
+        .create_tab(Some("https://normal.example.com".to_string()), None, Some(true))
+        .await
+    else {
+        panic!("일반 탭 생성 실패");
+    };
+    assert!(service.history_action(&normal.id, HistoryAction::Back).await.is_ok());
+    assert!(repo.get_tab(&normal.id).await.ok().flatten().is_some());
+
+    // 부모 탭이 이미 닫힌 파생 탭도 뒤로가기 시 오류 없이 닫히고 nextActive로 전환됨
+    let Ok(orphan) = service
+        .create_tab(Some("https://orphan.example.com".to_string()), None, Some(true))
+        .await
+    else {
+        panic!("고아 파생 탭 생성 실패");
+    };
+    service.record_opener_tab(&orphan.id, "non-existent-opener-id");
+    assert!(service.history_action(&orphan.id, HistoryAction::Back).await.is_ok());
+    assert!(repo.get_tab(&orphan.id).await.ok().flatten().is_none());
+}

@@ -34,6 +34,7 @@ export interface BrowserCreateTabRequest {
   url?: string;
   groupId?: string;
   activate?: boolean;
+  openerTabId?: string;
 }
 
 export interface BrowserCloseTabResponse {
@@ -276,6 +277,18 @@ export const browserApi = {
       undefined,
       options,
     );
+  },
+
+  syncFxOverlay(
+    visible: boolean,
+    mode?: 'hidden' | 'loading_bar' | 'full',
+    options?: InvokeOptions<boolean>,
+  ) {
+    return invokeCommand<boolean>('browser_sync_fx_overlay', { visible, mode }, options);
+  },
+
+  setSplitBarsVisible(visible: boolean, options?: InvokeOptions<boolean>) {
+    return invokeCommand<boolean>('browser_set_split_bars_visible', { visible }, options);
   },
 
   listBoosts(options?: InvokeOptions<{ items: SiteBoostDto[] }>) {

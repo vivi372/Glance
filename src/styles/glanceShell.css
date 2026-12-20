@@ -155,3 +155,8 @@
   opacity: 0;
   animation: glanceSoftStream 280ms ease-out forwards;
 }
+/* 200ms 새 탭 전환 커튼 좌->우 슬라이드 */
+@keyframes curtainIn {
+  0% { transform: translateX(-100%); }
+  100% { transform: translateX(0); }
+}

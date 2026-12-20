@@ -44,6 +44,45 @@
         "alwaysOnTop": false,
         "skipTaskbar": true,
         "resizable": false
+      },
+      {
+        "label": "split_bar_left",
+        "title": "Glance Split Bar Left",
+        "width": 260,
+        "height": 36,
+        "visible": false,
+        "transparent": true,
+        "decorations": false,
+        "shadow": false,
+        "alwaysOnTop": false,
+        "skipTaskbar": true,
+        "resizable": false
+      },
+      {
+        "label": "split_bar_right",
+        "title": "Glance Split Bar Right",
+        "width": 260,
+        "height": 36,
+        "visible": false,
+        "transparent": true,
+        "decorations": false,
+        "shadow": false,
+        "alwaysOnTop": false,
+        "skipTaskbar": true,
+        "resizable": false
+      },
+      {
+        "label": "fx_overlay",
+        "title": "Glance FX Overlay",
+        "width": 1280,
+        "height": 800,
+        "visible": false,
+        "transparent": true,
+        "decorations": false,
+        "shadow": false,
+        "alwaysOnTop": false,
+        "skipTaskbar": true,
+        "resizable": false
       }
     ],
     "security": {

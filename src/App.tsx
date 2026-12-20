@@ -29,11 +29,14 @@ import { useSettingsStore } from './features/settings/store/settingsStore';
 /**
  * Tauri 런타임에서만 IPC 액션을 실행하고 브라우저 프리뷰에서는 안전하게 무시한다.
  */
-function guardTauri(fn: () => Promise<unknown>): void {
+function guardTauri(fn: () => Promise<unknown>): Promise<void> {
   if (!isTauriRuntime()) {
-    return;
+    return Promise.resolve();
   }
-  void fn().catch(() => {});
+  return Promise.resolve(fn()).then(
+    () => undefined,
+    () => undefined,
+  );
 }
 
 /**
@@ -53,6 +56,7 @@ export function App() {
   const readerContent = useBrowserStore((s) => s.readerContent);
   const miniPreview = useBrowserStore((s) => s.miniPreview);
   const errorByTab = useBrowserStore((s) => s.errorByTab);
+  const loadingByTab = useBrowserStore((s) => s.loadingByTab);
   const translatedByTab = useBrowserStore((s) => s.translatedByTab);
   const audibleByTab = useBrowserStore((s) => s.audibleByTab);
   const zoomByTab = useBrowserStore((s) => s.zoomByTab);
@@ -211,6 +215,7 @@ export function App() {
       dockDownloadProgress: downloads.dockProgress,
       resolvedTheme: generalSettings.resolvedTheme,
       errorByTab,
+      loadingByTab,
       translatedByTab,
       audibleByTab,
       zoomByTab,
@@ -307,6 +312,7 @@ export function App() {
       readerContent,
       sitePermissions,
       splitState,
+      loadingByTab,
       tabSwitcher,
       tabs,
       translatedByTab,

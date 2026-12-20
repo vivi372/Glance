@@ -35,7 +35,14 @@ impl BrowserService {
 
     pub async fn get_tabs(&self) -> AppResult<(Vec<TabDto>, Vec<TabGroupDto>, SplitStateDto)> {
         let tabs = self.repo.list_tabs().await?;
-        let groups = self.repo.list_tab_groups().await?;
+        let mut groups = self.repo.list_tab_groups().await?;
+        for group in &mut groups {
+            group.last_active_tab_id = tabs
+                .iter()
+                .filter(|t| t.group_id.as_deref() == Some(group.id.as_str()))
+                .max_by(|a, b| a.last_active_at.cmp(&b.last_active_at))
+                .map(|t| t.id.clone());
+        }
         let split_state = {
             let guard = self
                 .state
@@ -58,6 +65,16 @@ impl BrowserService {
         let _ = self.webview.destroy_webview(tab_id).await;
         if let Ok(mut thumbs) = self.thumbnails.lock() {
             thumbs.remove(tab_id);
+        }
+        if let Ok(mut statuses) = self.thumbnail_statuses.lock() {
+            statuses.remove(tab_id);
+        }
+        if let Ok(mut hist) = self.nav_history.lock() {
+            hist.remove(tab_id);
+        }
+        if let Ok(mut openers) = self.opener_tabs.lock() {
+            openers.remove(tab_id);
+            openers.retain(|_, v| v != tab_id);
         }
 
         if let Ok(mut stack) = self.closed_tabs.lock() {
@@ -92,6 +109,7 @@ impl BrowserService {
 
         if let Some((lid, full_bounds)) = restore_left_bounds {
             let _ = self.webview.set_webview_bounds(&lid, full_bounds).await;
+            let _ = self.refresh_split_bars_position().await;
         }
 
         if let Some(ref nid) = next_id {
@@ -640,6 +658,8 @@ impl BrowserService {
                 | "preview"
                 | "reader_mode"
                 | "split_view"
+                | "translate"
+                | "close_tab"
                 | "print"
                 | "save_page"
                 | "save_image"

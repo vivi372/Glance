@@ -29,6 +29,12 @@ export async function startAuditTestServer(): Promise<AuditTestServer> {
     const server = http.createServer((req, res) => {
         const reqUrl = (req.url ?? '/').split('?')[0];
 
+        if (reqUrl === '/redirect') {
+            res.writeHead(302, { Location: '/next' });
+            res.end();
+            return;
+        }
+
         if (reqUrl === '/500') {
             res.writeHead(500, { 'Content-Type': 'text/html; charset=utf-8' });
             res.end('<!doctype html><title>Glance Error 500</title><h1>Internal Server Error</h1>');

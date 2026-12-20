@@ -184,6 +184,7 @@ export interface Unit6PublishingBindings {
   dockDownloadProgress?: number | null;
   resolvedTheme?: ResolvedTheme;
   errorByTab?: Record<string, string | undefined>;
+  loadingByTab?: Record<string, boolean>;
   translatedByTab?: Record<string, boolean>;
   audibleByTab?: Record<string, boolean>;
   zoomByTab?: Record<string, number>;

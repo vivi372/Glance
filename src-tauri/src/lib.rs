@@ -24,7 +24,7 @@ use crate::domains::browser::repository::BrowserRepository;
 use crate::domains::browser::service::{
     BrowserEventEmitter, BrowserService, ContextMenuActionEvent, DownloadUpdatedEvent,
     FindResultEvent, NavigationUpdatedEvent, RegionCapturedEvent, SelectionAskedEvent,
-    TabStateChangedEvent, WebviewCrashedEvent,
+    TabStateChangedEvent, ThumbnailUpdatedEvent, WebviewCrashedEvent,
 };
 use crate::domains::context::service::{ContextReaderService, ContextService};
 use crate::domains::security::repository::SecurityRepository;
@@ -86,6 +86,10 @@ impl BrowserEventEmitter for TauriBrowserEmitter {
 
     fn emit_region_captured(&self, payload: RegionCapturedEvent) {
         let _ = self.app_handle.emit("browser:region_captured", payload);
+    }
+
+    fn emit_thumbnail_updated(&self, payload: ThumbnailUpdatedEvent) {
+        let _ = self.app_handle.emit("browser:thumbnail_updated", payload);
     }
 }
 
@@ -319,12 +323,38 @@ pub fn run() {
                     return;
                 }
                 for (label, wv) in app_handle_for_dismiss.webviews() {
-                    if label == "main" || label == "dock" || label == "ai_overlay" {
+                    if matches!(
+                        label.as_str(),
+                        "main"
+                            | "dock"
+                            | "ai_overlay"
+                            | "split_bar_left"
+                            | "split_bar_right"
+                            | "fx_overlay"
+                    ) {
                         continue;
                     }
                     let _ = wv.eval(
                         "window.__GLANCE_DISMISS_EPHEMERAL__ && window.__GLANCE_DISMISS_EPHEMERAL__();",
                     );
+                }
+            });
+
+            let app_handle_for_dock_focus = app.handle().clone();
+            app.listen("browser:dock_focus_address", move |_| {
+                if let Some(dock) = app_handle_for_dock_focus.get_webview_window("dock") {
+                    let _ = dock.show();
+                    let _ = dock.set_focus();
+                    #[cfg(windows)]
+                    if let Ok(hwnd) = dock.hwnd() {
+                        #[link(name = "user32")]
+                        extern "system" {
+                            fn SetForegroundWindow(h: *mut core::ffi::c_void) -> i32;
+                        }
+                        unsafe {
+                            let _ = SetForegroundWindow(hwnd.0 as *mut core::ffi::c_void);
+                        }
+                    }
                 }
             });
 
@@ -355,10 +385,17 @@ pub fn run() {
             if let Some(main_win) = app.get_window("main") {
                 if let Ok(main_hwnd) = main_win.hwnd() {
                     use windows_sys::Win32::UI::WindowsAndMessaging::{
-                        SetWindowLongPtrW, SetWindowPos, GWLP_HWNDPARENT, SWP_FRAMECHANGED,
-                        SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
+                        GetWindowLongPtrW, SetWindowLongPtrW, SetWindowPos, GWLP_HWNDPARENT,
+                        GWL_EXSTYLE, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+                        SWP_NOZORDER, WS_EX_NOACTIVATE, WS_EX_TRANSPARENT,
                     };
-                    for label in ["ai_overlay", "dock"] {
+                    for label in [
+                        "ai_overlay",
+                        "dock",
+                        "split_bar_left",
+                        "split_bar_right",
+                        "fx_overlay",
+                    ] {
                         if let Some(child_win) = app.get_webview_window(label) {
                             if let Ok(child_hwnd) = child_win.hwnd() {
                                 unsafe {
@@ -367,6 +404,16 @@ pub fn run() {
                                         GWLP_HWNDPARENT,
                                         main_hwnd.0 as isize,
                                     );
+                                    if label == "fx_overlay" {
+                                        let _ = child_win.set_ignore_cursor_events(true);
+                                        let ex = GetWindowLongPtrW(child_hwnd.0 as _, GWL_EXSTYLE);
+                                        SetWindowLongPtrW(
+                                            child_hwnd.0 as _,
+                                            GWL_EXSTYLE,
+                                            ex | (WS_EX_TRANSPARENT as isize)
+                                                | (WS_EX_NOACTIVATE as isize),
+                                        );
+                                    }
                                     SetWindowPos(
                                         child_hwnd.0 as _,
                                         std::ptr::null_mut(),
@@ -460,6 +507,8 @@ pub fn run() {
             domains::browser::controller::browser_clear_download_history,
             domains::browser::controller::browser_get_tab_thumbnails,
             domains::browser::controller::browser_sync_dock_window,
+            domains::browser::controller::browser_sync_fx_overlay,
+            domains::browser::controller::browser_set_split_bars_visible,
             domains::ai_agent::controller::ai_set_overlay_window,
             domains::ai_agent::controller::ai_get_active_session,
             domains::ai_agent::controller::ai_reset_session,
@@ -479,11 +528,18 @@ pub fn run() {
                 if label == "main" {
                     match event {
                         tauri::WindowEvent::CloseRequested { .. } => {
-                            if let Some(overlay) = window.app_handle().get_webview_window("ai_overlay") {
-                                let _ = overlay.close();
-                            }
-                            if let Some(dock) = window.app_handle().get_webview_window("dock") {
-                                let _ = dock.close();
+                            for child_label in [
+                                "ai_overlay",
+                                "dock",
+                                "split_bar_left",
+                                "split_bar_right",
+                                "fx_overlay",
+                            ] {
+                                if let Some(child) =
+                                    window.app_handle().get_webview_window(child_label)
+                                {
+                                    let _ = child.close();
+                                }
                             }
                             crate::shared::logger::flush_logger();
                             window.app_handle().exit(0);
@@ -499,7 +555,13 @@ pub fn run() {
                             };
                             if let Some((dx, dy)) = delta {
                                 if dx != 0 || dy != 0 {
-                                    for label in ["ai_overlay", "dock"] {
+                                    for label in [
+                                        "ai_overlay",
+                                        "dock",
+                                        "split_bar_left",
+                                        "split_bar_right",
+                                        "fx_overlay",
+                                    ] {
                                         if let Some(child_win) =
                                             window.app_handle().get_webview_window(label)
                                         {
@@ -530,6 +592,22 @@ pub fn run() {
                                     let y = mp.y + ms.height as i32 - ds.height as i32 - (8.0 * scale) as i32;
                                     let _ = dock.set_position(tauri::PhysicalPosition::new(x, y));
                                 }
+                            }
+                            if let (Some(fx), Ok(mp), Ok(ms)) = (
+                                window.app_handle().get_webview_window("fx_overlay"),
+                                window.inner_position(),
+                                window.inner_size(),
+                            ) {
+                                if fx.is_visible().unwrap_or(false) {
+                                    let _ = fx.set_position(mp);
+                                    let _ = fx.set_size(ms);
+                                }
+                            }
+                            if let Some(app_state) = window.app_handle().try_state::<AppState>() {
+                                let browser = Arc::clone(&app_state.browser);
+                                tauri::async_runtime::spawn(async move {
+                                    let _ = browser.refresh_split_bars_position().await;
+                                });
                             }
                         }
                         _ => {}

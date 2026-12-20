@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { emit, emitTo, listen } from '@tauri-apps/api/event';
 import { useFeedbackStore } from './shared/api/feedbackStore';
 import { isTauriRuntime } from './shared/utils/runtime';
@@ -12,6 +12,8 @@ import { useBrowserShellSync } from './features/browser/hooks/useBrowserShellSyn
 import { useBrowserShellActions } from './features/browser/hooks/useBrowserShellActions';
 import { useBrowserPaneInteractions } from './features/browser/hooks/useBrowserPaneInteractions';
 import { useTabSwitcherActions } from './features/browser/hooks/useTabSwitcherActions';
+import { useBrowserStore } from './features/browser/store/browserStore';
+import { browserApi } from './features/browser/api/browserApi';
 import { AiFloatingOverlay } from './features/ai_overlay/components/AiFloatingOverlay';
 import { useAiRichEditor } from './features/ai_overlay/hooks/useAiRichEditor';
 import { useAiOverlaySync } from './features/ai_overlay/hooks/useAiOverlaySync';
@@ -27,6 +29,7 @@ import { useShellCommandSearch } from './hooks/useShellCommandSearch';
  */
 export function AppShell({ bindings }: { bindings?: Unit6PublishingBindings } = {}) {
   const st = useAppShellState(bindings);
+  const [splitPickerTargetPane, setSplitPickerTargetPane] = useState<'left' | 'right' | null>(null);
 
   const handleClearCapturedClip = () => st.setCapturedClip((prev: any) => (prev ? null : prev));
 
@@ -248,8 +251,7 @@ export function AppShell({ bindings }: { bindings?: Unit6PublishingBindings } = 
     handleToggleSplitMode: browserActions.handleToggleSplitMode,
     onRequestDockFocus: (kind: 'address' | 'find') => {
       if (dockReadyRef.current) {
-        void emitTo(
-          'dock',
+        void emit(
           kind === 'address' ? 'browser:dock_focus_address' : 'browser:dock_focus_find',
           {},
         ).catch(() => {});
@@ -258,6 +260,52 @@ export function AppShell({ bindings }: { bindings?: Unit6PublishingBindings } = 
       }
     },
   });
+
+  const handleOpenSplitPicker = useCallback(
+    (pane: 'left' | 'right') => {
+      setSplitPickerTargetPane(pane);
+      st.setSwitcherViaCtrlTab(false);
+      st.setTabSwitcherOpen(true);
+    },
+    [st],
+  );
+
+  const handleSelectSwitcherTab = useCallback(
+    (id: string) => {
+      if (splitPickerTargetPane === 'left') {
+        st.setLeftTabId(id);
+        const keepRight = st.splitTabId;
+        setSplitPickerTargetPane(null);
+        st.setTabSwitcherOpen(false);
+        if (keepRight) {
+          void (async () => {
+            await bindings?.onActivateTab?.(id);
+            await bindings?.onToggleSplitView?.(true, keepRight, st.splitRatio / 100, 'left');
+          })();
+        }
+        return;
+      }
+      if (splitPickerTargetPane === 'right') {
+        st.setSplitTabId(id);
+        void bindings?.onToggleSplitView?.(true, id, st.splitRatio / 100, 'right');
+        setSplitPickerTargetPane(null);
+        st.setTabSwitcherOpen(false);
+        return;
+      }
+      switcherActions.onSelectTab(id);
+    },
+    [bindings, splitPickerTargetPane, st, switcherActions],
+  );
+
+  const handleSwitcherNewTab = useCallback(() => {
+    setSplitPickerTargetPane(null);
+    browserActions.handleNewTab();
+  }, [browserActions]);
+
+  const handleDismissSwitcher = useCallback(() => {
+    setSplitPickerTargetPane(null);
+    switcherActions.onDismiss();
+  }, [switcherActions]);
 
   const {
     renderPane,
@@ -277,9 +325,22 @@ export function AppShell({ bindings }: { bindings?: Unit6PublishingBindings } = 
     browserActions,
     paneInteractions,
     richEditor,
+    handleOpenSplitPicker,
   );
 
   const isTauriEnv = Boolean(bindings?.isTauri) && isTauriRuntime();
+  const thumbnailStatusByTab = useBrowserStore((s) => s.thumbnailStatusByTab);
+  const thumbnailDataByTab = useBrowserStore((s) => s.thumbnailDataByTab);
+  const isExternalTab = (url?: string) =>
+    Boolean(url && (url.startsWith('http://') || url.startsWith('https://')));
+  const isLoadingAnyTab =
+    (isExternalTab(st.activeTab?.url) &&
+      (st.isLoadingPage || Boolean(bindings?.loadingByTab?.[st.activeTabId]))) ||
+    Boolean(
+      st.splitTabId &&
+        isExternalTab(st.rightTab?.url) &&
+        bindings?.loadingByTab?.[st.splitTabId],
+    );
   const feedbackToasts = useFeedbackStore((s) => s.toasts);
   const dismissFeedbackToast = useFeedbackStore((s) => s.dismissToast);
   const mergedDockToasts = [
@@ -398,6 +459,9 @@ export function AppShell({ bindings }: { bindings?: Unit6PublishingBindings } = 
           else if (type === 'toggleTranslate') ba.handleToggleTranslate(state.activeTabId);
           else if (type === 'openInternalTab') ba.openInternalTab(payload);
           else if (type === 'openSwitcher') {
+            state.setContextMenu(null);
+            state.setDockMoreOpen(false);
+            state.setDockExpanded(false);
             state.setSwitcherViaCtrlTab(false);
             state.setTabSwitcherOpen(true);
           } else if (type === 'revealDock') state.revealDockNow();
@@ -470,6 +534,125 @@ export function AppShell({ bindings }: { bindings?: Unit6PublishingBindings } = 
     };
   }, [isTauriEnv, dismissFeedbackToast]);
 
+  // 백엔드 테마 해석 결과(settings:resolved_theme_changed) 수신 시 즉시 data-theme·darkMode 동기화
+  useEffect(() => {
+    if (!isTauriEnv) return;
+    let cancelled = false;
+    let unlistenTheme: (() => void) | undefined;
+    void (async () => {
+      unlistenTheme = await listen<{ resolvedTheme: 'light' | 'dark' }>(
+        'settings:resolved_theme_changed',
+        (event) => {
+          if (cancelled || !event.payload?.resolvedTheme) return;
+          const isDark = event.payload.resolvedTheme === 'dark';
+          st.setDarkMode(isDark);
+          document.documentElement.setAttribute('data-theme', isDark ? 'dark' : 'light');
+        },
+      );
+    })();
+    return () => {
+      cancelled = true;
+      unlistenTheme?.();
+    };
+  }, [isTauriEnv, st.setDarkMode]);
+
+  // fx_overlay 상단 로딩바(4px 전용)·다크모드 동기화 (평상시 hide()는 FxOverlayWindowApp이 커튼·드래그 상태를 종합해 단일 수행)
+  useEffect(() => {
+    if (!isTauriEnv) return;
+    document.documentElement.setAttribute('data-theme', st.darkMode ? 'dark' : 'light');
+    if (isLoadingAnyTab) {
+      if (!st.isSplitResizing) {
+        void browserApi
+          .syncFxOverlay(true, 'loading_bar', { suppressAutoFeedback: true })
+          .catch(() => {});
+      }
+      void emitTo('fx_overlay', 'browser:fx_state', {
+        loading: true,
+        darkMode: st.darkMode,
+      }).catch(() => {});
+      return;
+    }
+    void emitTo('fx_overlay', 'browser:fx_state', {
+      loading: false,
+      darkMode: st.darkMode,
+    }).catch(() => {});
+  }, [isTauriEnv, isLoadingAnyTab, st.darkMode, st.isSplitResizing]);
+
+  // 2분할 플로팅 바 창 상태 동기화 및 명령 수신
+  const emitSplitBarStates = useCallback(() => {
+    if (!isTauriEnv || !st.splitTabId) return;
+    const formatTitle = (tab: any) => {
+      if (!tab) return '새 탭';
+      if (tab.url === 'glance://settings') return '글랜스 설정';
+      if (tab.url === 'glance://downloads') return '다운로드';
+      if (tab.url === 'about:blank') return '새 탭';
+      if (tab.title && tab.title !== tab.url) return tab.title;
+      return tab.domain || tab.title || '새 탭';
+    };
+    void emitTo('split_bar_left', 'browser:split_bar_state', {
+      pane: 'left',
+      title: formatTitle(st.leftTab),
+      focused: st.focusedPane === 'left',
+      darkMode: st.darkMode,
+    }).catch(() => {});
+    void emitTo('split_bar_right', 'browser:split_bar_state', {
+      pane: 'right',
+      title: formatTitle(st.rightTab),
+      focused: st.focusedPane === 'right',
+      darkMode: st.darkMode,
+    }).catch(() => {});
+  }, [isTauriEnv, st.splitTabId, st.leftTab, st.rightTab, st.focusedPane, st.darkMode]);
+
+  const splitBarCallbacksRef = useRef({
+    emitSplitBarStates,
+    handleOpenSplitPicker,
+  });
+  splitBarCallbacksRef.current = {
+    emitSplitBarStates,
+    handleOpenSplitPicker,
+  };
+
+  useEffect(() => {
+    emitSplitBarStates();
+  }, [emitSplitBarStates]);
+
+  useEffect(() => {
+    if (!isTauriEnv) return;
+    let cancelled = false;
+    let unlistenBarCmd: (() => void) | undefined;
+    let unlistenBarReady: (() => void) | undefined;
+    void (async () => {
+      unlistenBarCmd = await listen<{
+        pane: 'left' | 'right';
+        command: 'focus' | 'openPicker' | 'swap' | 'close';
+      }>('browser:split_bar_command', (event) => {
+        if (cancelled || !event.payload) return;
+        const { pane, command } = event.payload;
+        const { browserActions: ba, bindings: bd, st: state } = dockSyncRef.current;
+        if (command === 'focus') {
+          state.setFocusedPane(pane);
+          if (state.splitTabId) {
+            void bd?.onToggleSplitView?.(true, state.splitTabId, state.splitRatio / 100, pane);
+          }
+        } else if (command === 'openPicker') {
+          splitBarCallbacksRef.current.handleOpenSplitPicker(pane);
+        } else if (command === 'swap') {
+          ba.handleSwapSplitPanes();
+        } else if (command === 'close') {
+          ba.handleCloseSplitPane(pane);
+        }
+      });
+      unlistenBarReady = await listen('browser:split_bar_ready', () => {
+        if (!cancelled) splitBarCallbacksRef.current.emitSplitBarStates();
+      });
+    })();
+    return () => {
+      cancelled = true;
+      unlistenBarCmd?.();
+      unlistenBarReady?.();
+    };
+  }, [isTauriEnv]);
+
   const handleShellRootClick = useCallback(() => {
     handleRootClick();
     if (isTauriEnv) {
@@ -492,18 +675,32 @@ export function AppShell({ bindings }: { bindings?: Unit6PublishingBindings } = 
     >
       {activeBoostCss && <style>{activeBoostCss}</style>}
 
+      {/* 비-Tauri 미리보기 환경 전용 상단 4px 오버레이 로딩바 (Tauri 실창에서는 fx_overlay 창이 Z축 위에서 렌더링) */}
+      {!isTauriEnv &&
+        (st.isLoadingPage ||
+          Boolean(bindings?.loadingByTab?.[st.activeTabId]) ||
+          Boolean(st.splitTabId && bindings?.loadingByTab?.[st.splitTabId])) && (
+          <div
+            data-testid="frame-loading-bar"
+            className="pointer-events-none fixed top-0 left-0 right-0 z-50 h-[4px] bg-[#2563EB] animate-pulse"
+          />
+        )}
+
       <div ref={st.mainStageRef} className="glance-root flex-1 flex min-h-0 relative">
         {st.splitTabId && st.rightTab ? (
           <>
-            {renderPane('left', st.leftTab, { width: `${st.splitRatio}%`, flexShrink: 0 })}
+            {renderPane('left', st.leftTab, { width: `calc(${st.splitRatio}% - 3px)`, flexShrink: 0 })}
             <div
+              data-testid="split-divider"
               onMouseDown={() => st.setIsSplitResizing(true)}
               title="드래그하여 분할 비율 조절"
-              className="w-1.5 bg-[var(--bg-frame)] flex items-center justify-center cursor-col-resize group shrink-0"
+              className="w-[6px] bg-[var(--ring-subtle)] flex items-center justify-center cursor-col-resize group shrink-0"
             >
               <div
-                className={`w-[2px] h-10 rounded-full transition-all ${
-                  st.isSplitResizing ? 'h-20 bg-[var(--accent-signal)]' : 'bg-transparent group-hover:bg-[var(--text-muted)]/50'
+                className={`w-[2px] rounded-full transition-all ${
+                  st.isSplitResizing
+                    ? 'h-20 bg-[#2563EB]'
+                    : 'h-12 bg-[var(--text-muted)]/60 group-hover:bg-[var(--text-primary)]/80'
                 }`}
               />
             </div>
@@ -519,10 +716,14 @@ export function AppShell({ bindings }: { bindings?: Unit6PublishingBindings } = 
             groups={st.groups}
             closedTabs={st.closedTabs}
             activeTabId={st.activeTabId}
+            leftTabId={st.leftTabId}
             splitTabId={st.splitTabId}
-            thumbnails={st.tabThumbnails}
+            thumbnails={{ ...st.tabThumbnails, ...thumbnailDataByTab }}
+            thumbnailStatusByTab={thumbnailStatusByTab}
+            loadingByTab={bindings?.loadingByTab}
+            splitPickerTargetPane={splitPickerTargetPane}
             openedViaCtrlTab={st.switcherViaCtrlTab}
-            onSelectTab={switcherActions.onSelectTab}
+            onSelectTab={handleSelectSwitcherTab}
             onOpenInSplit={(id: string) => browserActions.handleToggleSplitMode(id)}
             onCloseTab={browserActions.handleCloseTab}
             onTogglePinTab={switcherActions.onTogglePinTab}
@@ -533,8 +734,8 @@ export function AppShell({ bindings }: { bindings?: Unit6PublishingBindings } = 
             onDeleteGroup={switcherActions.onDeleteGroup}
             onToggleGroupCollapse={switcherActions.onToggleGroupCollapse}
             onReopenClosedTab={browserActions.handleReopenClosedTab}
-            onNewTab={() => browserActions.handleNewTab()}
-            onDismiss={switcherActions.onDismiss}
+            onNewTab={handleSwitcherNewTab}
+            onDismiss={handleDismissSwitcher}
           />
         )}
 

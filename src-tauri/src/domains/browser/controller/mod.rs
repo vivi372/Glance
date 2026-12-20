@@ -148,12 +148,18 @@ pub async fn browser_create_tab(
     url: Option<String>,
     group_id: Option<String>,
     activate: Option<bool>,
+    opener_tab_id: Option<String>,
 ) -> AppResult<ActivateTabResponse> {
     let trace_id = Uuid::new_v4().to_string();
     let started = Instant::now();
-    let params = format!("url={url:?},groupId={group_id:?},activate={activate:?}");
+    let params = format!(
+        "url={url:?},groupId={group_id:?},activate={activate:?},openerTabId={opener_tab_id:?}"
+    );
     match state.browser.create_tab(url, group_id, activate).await {
         Ok(tab) => {
+            if let Some(ref opener_id) = opener_tab_id {
+                state.browser.record_opener_tab(&tab.id, opener_id);
+            }
             log_ipc_ok(
                 &trace_id,
                 "browser::controller",
@@ -618,6 +624,54 @@ pub async fn browser_toggle_mute_tab(
     }
 }
 
+
+#[tauri::command]
+pub async fn browser_sync_fx_overlay(
+    state: State<'_, AppState>,
+    visible: bool,
+    mode: Option<String>,
+) -> AppResult<bool> {
+    let trace_id = Uuid::new_v4().to_string();
+    let started = Instant::now();
+    let params = format!("visible={visible},mode={mode:?}");
+    let resolved_mode = match mode.as_deref() {
+        Some("loading_bar") if visible => crate::clients::webview::FxOverlayMode::LoadingBar,
+        Some("full") if visible => crate::clients::webview::FxOverlayMode::Full,
+        Some("hidden") => crate::clients::webview::FxOverlayMode::Hidden,
+        _ if visible => crate::clients::webview::FxOverlayMode::Full,
+        _ => crate::clients::webview::FxOverlayMode::Hidden,
+    };
+    match state.browser.sync_fx_overlay_mode(resolved_mode).await {
+        Ok(ok) => {
+            log_ipc_ok(&trace_id, "browser::controller", "browser_sync_fx_overlay", &params, &format!("ok={ok}"), started.elapsed().as_millis());
+            Ok(ok)
+        }
+        Err(err) => {
+            log_ipc_err(&trace_id, "browser::controller", "browser_sync_fx_overlay", &params, &err, started.elapsed().as_millis());
+            Err(err)
+        }
+    }
+}
+
+#[tauri::command]
+pub async fn browser_set_split_bars_visible(
+    state: State<'_, AppState>,
+    visible: bool,
+) -> AppResult<bool> {
+    let trace_id = Uuid::new_v4().to_string();
+    let started = Instant::now();
+    let params = format!("visible={visible}");
+    match state.browser.set_split_bars_visible(visible).await {
+        Ok(ok) => {
+            log_ipc_ok(&trace_id, "browser::controller", "browser_set_split_bars_visible", &params, &format!("ok={ok}"), started.elapsed().as_millis());
+            Ok(ok)
+        }
+        Err(err) => {
+            log_ipc_err(&trace_id, "browser::controller", "browser_set_split_bars_visible", &params, &err, started.elapsed().as_millis());
+            Err(err)
+        }
+    }
+}
 
 pub mod extras;
 pub use extras::*;

@@ -55,6 +55,10 @@ export async function switchToAiOverlayWindow(): Promise<boolean> {
     return switchToWindowByTitle('Glance Overlay');
 }
 
+export async function switchToSplitBarRightWindow(): Promise<boolean> {
+    return switchToWindowByTitle('Glance Split Bar Right');
+}
+
 export async function invokeTauri<T = unknown>(command: string, args?: Record<string, unknown>): Promise<T> {
     return browser.execute(
         async (cmd: string, payload: Record<string, unknown> | undefined) => {

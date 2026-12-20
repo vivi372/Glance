@@ -31,6 +31,7 @@ interface WebViewPaneContentProps {
   onBubbleDragStart: (e: React.MouseEvent, pane: 'left' | 'right') => void;
   onSwapSplitPanes: () => void;
   onCloseSplitPane: (pane: 'left' | 'right') => void;
+  onOpenSplitPicker?: (pane: 'left' | 'right') => void;
   onAskSelectionQuote: (text: string) => void;
   onRefresh: () => void;
   onExitReader: () => void;
@@ -48,6 +49,14 @@ interface WebViewPaneContentProps {
   onOpenSettings: () => void;
 }
 
+function resolvePaneBubbleLabel(tab: any): string {
+  if (tab.url === 'glance://settings') return '글랜스 설정';
+  if (tab.url === 'glance://downloads') return '다운로드';
+  if (tab.url === 'about:blank') return '새 탭';
+  if (tab.title && tab.title !== tab.url) return tab.title;
+  return tab.domain || tab.title || '새 탭';
+}
+
 /**
  * 단일/2분할 웹뷰 패널(포커스 버블, 선택 인용, 오류 폴백, 리더/설정/다운로드/새 탭 페이지, 캡처 오버레이, 우클릭 메뉴)을 렌더링한다.
  */
@@ -60,7 +69,7 @@ export function WebViewPaneContent({
   splitTabId,
   focusedPane,
   splitRatio,
-  splitBubblePos,
+  splitBubblePos: _splitBubblePos,
   draggingBubblePane,
   pinned,
   readerTabId,
@@ -75,9 +84,10 @@ export function WebViewPaneContent({
   onFocusPane,
   onPaneContextMenu,
   onPaneMouseUp,
-  onBubbleDragStart,
+  onBubbleDragStart: _onBubbleDragStart,
   onSwapSplitPanes,
   onCloseSplitPane,
+  onOpenSplitPicker,
   onAskSelectionQuote,
   onRefresh,
   onExitReader,
@@ -95,7 +105,6 @@ export function WebViewPaneContent({
   onOpenSettings,
 }: WebViewPaneContentProps) {
   const isFocused = !splitTabId || focusedPane === pane;
-  const bubblePos = splitBubblePos[pane];
   const isDraggingThisBubble = draggingBubblePane === pane;
   const isReaderOpenHere = readerTabId === tab.id;
 
@@ -117,12 +126,13 @@ export function WebViewPaneContent({
   };
 
   let bubbleClass =
-    'opacity-0 group-hover/pane:opacity-100 bg-[var(--bg-surface)]/95 text-[var(--text-primary)] ring-1 ring-inset ring-[var(--ring-subtle)]';
+    'bg-[var(--bg-frame)] text-[var(--text-primary)] border-b border-[var(--ring-subtle)]';
   if (isFocused) {
-    bubbleClass = 'opacity-100 bg-[var(--bg-dock)] text-[var(--text-on-dock)]';
+    bubbleClass =
+      'bg-[var(--bg-dock)] text-[var(--text-on-dock)] border-b border-transparent';
   } else if (isDraggingThisBubble) {
     bubbleClass =
-      'opacity-100 bg-[var(--bg-surface)]/95 text-[var(--text-primary)] ring-1 ring-inset ring-[var(--accent-signal)]/50';
+      'bg-[var(--bg-frame)] text-[var(--text-primary)] border-b border-[var(--accent-signal)]';
   }
 
   return (
@@ -135,37 +145,44 @@ export function WebViewPaneContent({
       onMouseUp={() => onPaneMouseUp(pane)}
       className="relative min-w-0 bg-[var(--bg-surface)] overflow-hidden flex flex-col group/pane"
     >
-      {splitTabId && (
+      {/* 비-Tauri 미리보기 환경 전용 우측 상단 플로팅 바 (Tauri 실창에서는 백엔드 단일 좌표 기반 split_bar_left/right 오버레이 창 사용) */}
+      {splitTabId && !bindings?.isTauri && (
         <div
           data-split-bubble
-          style={bubblePos ? { left: bubblePos.x, top: bubblePos.y } : { right: 10, top: 10 }}
-          className={`absolute z-30 flex items-center gap-1 px-1.5 h-7 rounded-full shadow-md backdrop-blur-sm transition-all duration-150 ${bubbleClass}`}
+          data-testid={`split-header-${pane}`}
+          className={`absolute top-3 right-3 z-20 h-7 rounded-full flex items-center gap-1.5 px-2.5 shadow-md select-none transition-colors ${bubbleClass}`}
         >
-          <div
-            onMouseDown={(e) => onBubbleDragStart(e, pane)}
-            title="드래그하여 위치 이동"
-            className={`flex items-center gap-1 pl-0.5 pr-1 cursor-grab active:cursor-grabbing ${
-              isFocused
-                ? 'opacity-85 hover:opacity-100'
-                : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
-            }`}
-          >
-            <GripVertical className="w-3 h-3 shrink-0" strokeWidth={1.5} />
-            <span className="text-[10.5px] font-medium max-w-[105px] truncate">
-              {tab.domain || tab.title}
-            </span>
-          </div>
+          <GripVertical className="w-3 h-3 shrink-0 opacity-60" strokeWidth={1.5} />
+          <span className="max-w-[140px] text-[11px] font-medium truncate">
+            {resolvePaneBubbleLabel(tab)}
+          </span>
+          {onOpenSplitPicker && (
+            <button
+              type="button"
+              data-testid={`split-change-tab-${pane}`}
+              onClick={(e) => {
+                e.stopPropagation();
+                onOpenSplitPicker(pane);
+              }}
+              title="탭 변경"
+              className="h-5 px-2 rounded-full text-[10.5px] font-medium opacity-85 hover:opacity-100 hover:bg-black/10 dark:hover:bg-white/15"
+            >
+              탭 변경
+            </button>
+          )}
           <button
+            type="button"
             onClick={handleSwapClick}
             title="좌우 교체"
-            className="w-5 h-5 rounded-full flex items-center justify-center opacity-75 hover:opacity-100 hover:bg-white/15"
+            className="w-5 h-5 rounded-full flex items-center justify-center opacity-80 hover:opacity-100 hover:bg-black/10 dark:hover:bg-white/15"
           >
             <ArrowLeftRight className="w-3 h-3" strokeWidth={1.5} />
           </button>
           <button
+            type="button"
             onClick={handleCloseSplitClick}
             title="분할 닫기"
-            className="w-5 h-5 rounded-full flex items-center justify-center opacity-75 hover:opacity-100 hover:bg-white/15"
+            className="w-5 h-5 rounded-full flex items-center justify-center opacity-80 hover:opacity-100 hover:bg-black/10 dark:hover:bg-white/15"
           >
             <X className="w-3 h-3" strokeWidth={1.5} />
           </button>

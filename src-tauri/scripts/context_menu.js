@@ -267,6 +267,7 @@
   }
 
   window.__GLANCE_DISMISS_EPHEMERAL__ = removeMenu;
+
   window.__GLANCE_CONSUME_MENU_ESCAPE__ = () => {
     if (!hostEl) return false;
     removeMenu();
@@ -429,4 +430,27 @@
     },
     true,
   );
+
+  // 사용자 주도 탐색(클릭/Enter/submit) 신호를 백엔드에 전달해 리다이렉트와 구분 (on_web_resource_request에서 204로 로컬 처리)
+  let lastGesturePingAt = 0;
+  function notifyUserGesture(e) {
+    if (!e || !e.isTrusted) return;
+    if (hostEl && typeof e.composedPath === 'function' && e.composedPath().includes(hostEl)) {
+      return;
+    }
+    const now = Date.now();
+    if (now - lastGesturePingAt < 400) return;
+    lastGesturePingAt = now;
+    const img = new Image();
+    img.src = `https://glance-gesture.invalid/?token=${encodeURIComponent(CTX_TOKEN)}&t=${now}`;
+  }
+  window.addEventListener('pointerdown', notifyUserGesture, true);
+  window.addEventListener(
+    'keydown',
+    (e) => {
+      if (e.key === 'Enter') notifyUserGesture(e);
+    },
+    true,
+  );
+  window.addEventListener('submit', notifyUserGesture, true);
 })();

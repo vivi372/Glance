@@ -120,20 +120,36 @@ export function useBrowserShellActions({
   const handleSwapSplitPanes = useCallback(() => {
     if (!splitTabId) return;
     const prevLeft = leftTabId;
-    setLeftTabId(splitTabId);
+    const prevRight = splitTabId;
+    const nextFocused: 'left' | 'right' = focusedPane === 'left' ? 'right' : 'left';
+    setLeftTabId(prevRight);
     setSplitTabId(prevLeft);
-    setFocusedPane((p: string) => (p === 'left' ? 'right' : 'left'));
-  }, [leftTabId, setFocusedPane, setLeftTabId, setSplitTabId, splitTabId]);
+    setFocusedPane(nextFocused);
+    if (bindings?.isTauri) {
+      void (async () => {
+        await bindings.onActivateTab?.(prevRight);
+        await bindings.onToggleSplitView?.(true, prevLeft, splitRatio / 100, nextFocused);
+      })();
+    }
+  }, [bindings, focusedPane, leftTabId, setFocusedPane, setLeftTabId, setSplitTabId, splitRatio, splitTabId]);
 
   const handleCloseSplitPane = useCallback(
     (pane: 'left' | 'right') => {
       if (!splitTabId) return;
-      void bindings?.onToggleSplitView?.(false);
+      const survivingId = pane === 'left' ? splitTabId : leftTabId;
       if (pane === 'left') setLeftTabId(splitTabId);
       setSplitTabId(null);
       setFocusedPane('left');
+      if (bindings?.isTauri) {
+        void (async () => {
+          await bindings.onToggleSplitView?.(false);
+          if (pane === 'left' && survivingId) {
+            await bindings.onActivateTab?.(survivingId);
+          }
+        })();
+      }
     },
-    [bindings, setFocusedPane, setLeftTabId, setSplitTabId, splitTabId],
+    [bindings, leftTabId, setFocusedPane, setLeftTabId, setSplitTabId, splitTabId],
   );
 
   const handleNewTab = useCallback(
