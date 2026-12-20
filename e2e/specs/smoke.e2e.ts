@@ -1,6 +1,12 @@
 import { expect } from '@wdio/globals';
 import { startAuditTestServer, type AuditTestServer } from '../helpers/testServer';
-import { getTabsState, invokeTauri, switchToDockWindow, switchToMainWindow } from '../helpers/windowUtils';
+import {
+    getTabsState,
+    invokeTauri,
+    switchToDockWindow,
+    switchToMainWindow,
+    switchToSplitBarRightWindow,
+} from '../helpers/windowUtils';
 
 describe('Glance Desktop E2E Smoke (DB 격리 + 실제 OS 입력)', () => {
     let srv: AuditTestServer;
@@ -16,7 +22,7 @@ describe('Glance Desktop E2E Smoke (DB 격리 + 실제 OS 입력)', () => {
 
     it('1. 빈 DB 초기 부팅 시 유령 창 없이 빈 새 탭 1개로 진입한다', async () => {
         const handles = await browser.getWindowHandles();
-        expect(handles.length).toBeLessThanOrEqual(3);
+        expect(handles.length).toBeLessThanOrEqual(6);
 
         await switchToMainWindow();
         await browser.waitUntil(async () => (await getTabsState()).tabs.length >= 1, {
@@ -153,10 +159,13 @@ describe('Glance Desktop E2E Smoke (DB 격리 + 실제 OS 입력)', () => {
                 browser.execute(
                     () =>
                         Boolean(document.querySelector('[data-testid="split-divider"]')) &&
-                        Boolean(document.querySelector('[data-testid="split-header-left"]')) &&
-                        Boolean(document.querySelector('[data-testid="split-header-right"]')),
+                        !document.querySelector('[data-testid="split-header-left"]') &&
+                        !document.querySelector('[data-testid="split-header-right"]'),
                 ),
-            { timeout: 5000, timeoutMsg: '2분할 경계선(divider) 또는 상단 고정 분할 헤더가 렌더링되지 않았습니다.' },
+            {
+                timeout: 5000,
+                timeoutMsg: '2분할 경계선(divider)이 없거나 32px DOM 헤더가 남아 있습니다.',
+            },
         );
 
         const initialSplit = await getTabsState();
@@ -165,11 +174,19 @@ describe('Glance Desktop E2E Smoke (DB 격리 + 실제 OS 입력)', () => {
         expect(initialSplit.splitState?.enabled).toBe(true);
         expect(Boolean(extTab.tab.id)).toBe(true);
 
-        // [탭 변경] 클릭 -> 분할 선택 모드 오픈 & 이미 열린 양쪽 탭 중복 제외 확인
+        // 백엔드 오버레이 split_bar_right 창에서 [탭 변경] 클릭 -> 분할 선택 모드 오픈 & 중복 제외 확인
+        const foundRightBar = await switchToSplitBarRightWindow();
+        expect(foundRightBar).toBe(true);
+        await browser.waitUntil(
+            async () =>
+                browser.execute(() => Boolean(document.querySelector('[data-testid="split-change-tab-right"]'))),
+            { timeout: 4000, timeoutMsg: 'split_bar_right 창의 [탭 변경] 버튼이 렌더링되지 않았습니다.' },
+        );
         await browser.execute(() => {
             const btn = document.querySelector('[data-testid="split-change-tab-right"]') as HTMLButtonElement | null;
             btn?.click();
         });
+        await switchToMainWindow();
         await browser.waitUntil(
             async () =>
                 browser.execute(() => Boolean(document.querySelector('[data-testid="switcher-split-picker-banner"]'))),
@@ -189,11 +206,13 @@ describe('Glance Desktop E2E Smoke (DB 격리 + 실제 OS 입력)', () => {
             { timeout: 4000 },
         );
 
-        // 좌우 교체(Swap) 버튼 클릭 후 백엔드 active/split 탭이 서로 교체되었는지 확인
+        // split_bar_right 좌우 교체(Swap) 버튼 클릭 후 백엔드 active/split 탭이 서로 교체되었는지 확인
+        await switchToSplitBarRightWindow();
         await browser.execute(() => {
-            const btn = document.querySelector('button[title="좌우 교체"]') as HTMLButtonElement | null;
+            const btn = document.querySelector('[data-testid="split-swap-right"]') as HTMLButtonElement | null;
             btn?.click();
         });
+        await switchToMainWindow();
         await browser.waitUntil(
             async () => {
                 const st = await getTabsState();
@@ -202,11 +221,13 @@ describe('Glance Desktop E2E Smoke (DB 격리 + 실제 OS 입력)', () => {
             { timeout: 5000, timeoutMsg: '2분할 교체(Swap) 후 백엔드 탭 배치가 갱신되지 않았습니다.' },
         );
 
-        // 분할 닫기(X) 버튼 클릭 후 단일 모드로 복귀 확인
+        // split_bar_right 분할 닫기(X) 버튼 클릭 후 단일 모드로 복귀 확인
+        await switchToSplitBarRightWindow();
         await browser.execute(() => {
-            const btn = document.querySelector('button[title="분할 닫기"]') as HTMLButtonElement | null;
+            const btn = document.querySelector('[data-testid="split-close-right"]') as HTMLButtonElement | null;
             btn?.click();
         });
+        await switchToMainWindow();
         await browser.waitUntil(
             async () => !(await getTabsState()).splitState?.enabled,
             { timeout: 5000, timeoutMsg: '2분할 X 닫기 후 분할 모드가 해제되지 않았습니다.' },

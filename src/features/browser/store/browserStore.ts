@@ -19,12 +19,22 @@ export interface MiniPreviewState {
   url: string;
 }
 
+export type ThumbnailStatus = 'idle' | 'capturing' | 'ready' | 'failed';
+
+export interface ThumbnailUpdatedPayload {
+  tabId: string;
+  status: ThumbnailStatus;
+  dataUrl?: string;
+}
+
 export interface BrowserState {
   tabs: TabDto[];
   groups: TabGroupDto[];
   activeTabId: string | null;
   splitState: SplitStateDto;
   loadingByTab: Record<string, boolean>;
+  thumbnailStatusByTab: Record<string, ThumbnailStatus>;
+  thumbnailDataByTab: Record<string, string>;
   canGoBackByTab: Record<string, boolean>;
   canGoForwardByTab: Record<string, boolean>;
   translatedByTab: Record<string, boolean>;
@@ -48,6 +58,7 @@ export interface BrowserState {
   setSplitState: (splitState: SplitStateDto) => void;
   applyTabStateChanged: (payload: BrowserTabStateChangedPayload) => void;
   applyNavigationUpdated: (payload: BrowserNavigationUpdatedPayload) => void;
+  applyThumbnailUpdated: (payload: ThumbnailUpdatedPayload) => void;
   setBookmarks: (items: BookmarkDto[]) => void;
   setHistoryItems: (items: HistoryDto[]) => void;
   setBoosts: (items: SiteBoostDto[]) => void;
@@ -74,6 +85,8 @@ export const useBrowserStore = create<BrowserState>((set) => ({
   activeTabId: null,
   splitState: DEFAULT_SPLIT_STATE,
   loadingByTab: {},
+  thumbnailStatusByTab: {},
+  thumbnailDataByTab: {},
   canGoBackByTab: {},
   canGoForwardByTab: {},
   translatedByTab: {},
@@ -164,6 +177,18 @@ export const useBrowserStore = create<BrowserState>((set) => ({
       },
     })),
 
+  applyThumbnailUpdated: (payload) =>
+    set((state) => ({
+      thumbnailStatusByTab: {
+        ...state.thumbnailStatusByTab,
+        [payload.tabId]: payload.status,
+      },
+      thumbnailDataByTab:
+        payload.status === 'ready' && payload.dataUrl
+          ? { ...state.thumbnailDataByTab, [payload.tabId]: payload.dataUrl }
+          : state.thumbnailDataByTab,
+    })),
+
   setBookmarks: (bookmarks) => set({ bookmarks }),
   setHistoryItems: (historyItems) => set({ historyItems }),
   setBoosts: (boosts) => set({ boosts }),
@@ -185,6 +210,8 @@ export const useBrowserStore = create<BrowserState>((set) => ({
       activeTabId: null,
       splitState: DEFAULT_SPLIT_STATE,
       loadingByTab: {},
+      thumbnailStatusByTab: {},
+      thumbnailDataByTab: {},
       canGoBackByTab: {},
       canGoForwardByTab: {},
       translatedByTab: {},

@@ -12,6 +12,8 @@ import { useBrowserShellSync } from './features/browser/hooks/useBrowserShellSyn
 import { useBrowserShellActions } from './features/browser/hooks/useBrowserShellActions';
 import { useBrowserPaneInteractions } from './features/browser/hooks/useBrowserPaneInteractions';
 import { useTabSwitcherActions } from './features/browser/hooks/useTabSwitcherActions';
+import { useBrowserStore } from './features/browser/store/browserStore';
+import { browserApi } from './features/browser/api/browserApi';
 import { AiFloatingOverlay } from './features/ai_overlay/components/AiFloatingOverlay';
 import { useAiRichEditor } from './features/ai_overlay/hooks/useAiRichEditor';
 import { useAiOverlaySync } from './features/ai_overlay/hooks/useAiOverlaySync';
@@ -327,6 +329,12 @@ export function AppShell({ bindings }: { bindings?: Unit6PublishingBindings } = 
   );
 
   const isTauriEnv = Boolean(bindings?.isTauri) && isTauriRuntime();
+  const thumbnailStatusByTab = useBrowserStore((s) => s.thumbnailStatusByTab);
+  const thumbnailDataByTab = useBrowserStore((s) => s.thumbnailDataByTab);
+  const isLoadingAnyTab =
+    st.isLoadingPage ||
+    Boolean(bindings?.loadingByTab?.[st.activeTabId]) ||
+    Boolean(st.splitTabId && bindings?.loadingByTab?.[st.splitTabId]);
   const feedbackToasts = useFeedbackStore((s) => s.toasts);
   const dismissFeedbackToast = useFeedbackStore((s) => s.dismissToast);
   const mergedDockToasts = [
@@ -520,6 +528,93 @@ export function AppShell({ bindings }: { bindings?: Unit6PublishingBindings } = 
     };
   }, [isTauriEnv, dismissFeedbackToast]);
 
+  // fx_overlay 상단 로딩바·다크모드 동기화 (평상시는 FxOverlayWindowApp이 OS hide() 유지)
+  useEffect(() => {
+    if (!isTauriEnv) return;
+    if (isLoadingAnyTab) {
+      void browserApi.syncFxOverlay(true, { suppressAutoFeedback: true }).catch(() => {});
+    }
+    void emitTo('fx_overlay', 'browser:fx_state', {
+      loading: isLoadingAnyTab,
+      darkMode: st.darkMode,
+    }).catch(() => {});
+  }, [isTauriEnv, isLoadingAnyTab, st.darkMode]);
+
+  // 2분할 플로팅 바 창 상태 동기화 및 명령 수신
+  const emitSplitBarStates = useCallback(() => {
+    if (!isTauriEnv || !st.splitTabId) return;
+    const formatTitle = (tab: any) => {
+      if (!tab) return '새 탭';
+      if (tab.url === 'glance://settings') return '글랜스 설정';
+      if (tab.url === 'glance://downloads') return '다운로드';
+      if (tab.url === 'about:blank') return '새 탭';
+      if (tab.title && tab.title !== tab.url) return tab.title;
+      return tab.domain || tab.title || '새 탭';
+    };
+    void emitTo('split_bar_left', 'browser:split_bar_state', {
+      pane: 'left',
+      title: formatTitle(st.leftTab),
+      focused: st.focusedPane === 'left',
+      darkMode: st.darkMode,
+    }).catch(() => {});
+    void emitTo('split_bar_right', 'browser:split_bar_state', {
+      pane: 'right',
+      title: formatTitle(st.rightTab),
+      focused: st.focusedPane === 'right',
+      darkMode: st.darkMode,
+    }).catch(() => {});
+  }, [isTauriEnv, st.splitTabId, st.leftTab, st.rightTab, st.focusedPane, st.darkMode]);
+
+  const splitBarCallbacksRef = useRef({
+    emitSplitBarStates,
+    handleOpenSplitPicker,
+  });
+  splitBarCallbacksRef.current = {
+    emitSplitBarStates,
+    handleOpenSplitPicker,
+  };
+
+  useEffect(() => {
+    emitSplitBarStates();
+  }, [emitSplitBarStates]);
+
+  useEffect(() => {
+    if (!isTauriEnv) return;
+    let cancelled = false;
+    let unlistenBarCmd: (() => void) | undefined;
+    let unlistenBarReady: (() => void) | undefined;
+    void (async () => {
+      unlistenBarCmd = await listen<{
+        pane: 'left' | 'right';
+        command: 'focus' | 'openPicker' | 'swap' | 'close';
+      }>('browser:split_bar_command', (event) => {
+        if (cancelled || !event.payload) return;
+        const { pane, command } = event.payload;
+        const { browserActions: ba, bindings: bd, st: state } = dockSyncRef.current;
+        if (command === 'focus') {
+          state.setFocusedPane(pane);
+          if (state.splitTabId) {
+            void bd?.onToggleSplitView?.(true, state.splitTabId, state.splitRatio / 100, pane);
+          }
+        } else if (command === 'openPicker') {
+          splitBarCallbacksRef.current.handleOpenSplitPicker(pane);
+        } else if (command === 'swap') {
+          ba.handleSwapSplitPanes();
+        } else if (command === 'close') {
+          ba.handleCloseSplitPane(pane);
+        }
+      });
+      unlistenBarReady = await listen('browser:split_bar_ready', () => {
+        if (!cancelled) splitBarCallbacksRef.current.emitSplitBarStates();
+      });
+    })();
+    return () => {
+      cancelled = true;
+      unlistenBarCmd?.();
+      unlistenBarReady?.();
+    };
+  }, [isTauriEnv]);
+
   const handleShellRootClick = useCallback(() => {
     handleRootClick();
     if (isTauriEnv) {
@@ -542,17 +637,16 @@ export function AppShell({ bindings }: { bindings?: Unit6PublishingBindings } = 
     >
       {activeBoostCss && <style>{activeBoostCss}</style>}
 
-      {/* 외곽 매트 프레임 상단 경계 4px 로딩 바 (자식 WebView2 bounds 외부 단일 배치) */}
-      <div className="h-[4px] w-full shrink-0 overflow-hidden bg-transparent">
-        {(st.isLoadingPage ||
+      {/* 비-Tauri 미리보기 환경 전용 상단 4px 오버레이 로딩바 (Tauri 실창에서는 fx_overlay 창이 Z축 위에서 렌더링) */}
+      {!isTauriEnv &&
+        (st.isLoadingPage ||
           Boolean(bindings?.loadingByTab?.[st.activeTabId]) ||
           Boolean(st.splitTabId && bindings?.loadingByTab?.[st.splitTabId])) && (
           <div
             data-testid="frame-loading-bar"
-            className="h-full w-full bg-[#2563EB] animate-pulse"
+            className="pointer-events-none fixed top-0 left-0 right-0 z-50 h-[4px] bg-[#2563EB] animate-pulse"
           />
         )}
-      </div>
 
       <div ref={st.mainStageRef} className="glance-root flex-1 flex min-h-0 relative">
         {st.splitTabId && st.rightTab ? (
@@ -586,7 +680,8 @@ export function AppShell({ bindings }: { bindings?: Unit6PublishingBindings } = 
             activeTabId={st.activeTabId}
             leftTabId={st.leftTabId}
             splitTabId={st.splitTabId}
-            thumbnails={st.tabThumbnails}
+            thumbnails={{ ...st.tabThumbnails, ...thumbnailDataByTab }}
+            thumbnailStatusByTab={thumbnailStatusByTab}
             loadingByTab={bindings?.loadingByTab}
             splitPickerTargetPane={splitPickerTargetPane}
             openedViaCtrlTab={st.switcherViaCtrlTab}

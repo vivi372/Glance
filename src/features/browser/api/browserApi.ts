@@ -279,6 +279,14 @@ export const browserApi = {
     );
   },
 
+  syncFxOverlay(visible: boolean, options?: InvokeOptions<boolean>) {
+    return invokeCommand<boolean>('browser_sync_fx_overlay', { visible }, options);
+  },
+
+  setSplitBarsVisible(visible: boolean, options?: InvokeOptions<boolean>) {
+    return invokeCommand<boolean>('browser_set_split_bars_visible', { visible }, options);
+  },
+
   listBoosts(options?: InvokeOptions<{ items: SiteBoostDto[] }>) {
     return invokeCommand<{ items: SiteBoostDto[] }>('browser_list_boosts', undefined, options);
   },

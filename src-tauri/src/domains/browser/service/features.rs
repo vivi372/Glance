@@ -66,6 +66,12 @@ impl BrowserService {
         if let Ok(mut thumbs) = self.thumbnails.lock() {
             thumbs.remove(tab_id);
         }
+        if let Ok(mut statuses) = self.thumbnail_statuses.lock() {
+            statuses.remove(tab_id);
+        }
+        if let Ok(mut hist) = self.nav_history.lock() {
+            hist.remove(tab_id);
+        }
         if let Ok(mut openers) = self.opener_tabs.lock() {
             openers.remove(tab_id);
             openers.retain(|_, v| v != tab_id);
@@ -103,6 +109,7 @@ impl BrowserService {
 
         if let Some((lid, full_bounds)) = restore_left_bounds {
             let _ = self.webview.set_webview_bounds(&lid, full_bounds).await;
+            let _ = self.refresh_split_bars_position().await;
         }
 
         if let Some(ref nid) = next_id {

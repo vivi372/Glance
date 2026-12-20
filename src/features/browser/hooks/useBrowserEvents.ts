@@ -1,6 +1,8 @@
 import { useEffect } from 'react';
+import { emitTo, listen } from '@tauri-apps/api/event';
 import { useFeedbackStore } from '../../../shared/api/feedbackStore';
 import { listenEvent } from '../../../shared/api/tauriClient';
+import { isTauriRuntime } from '../../../shared/utils/runtime';
 import type {
   BrowserContextMenuActionPayload,
   BrowserFindResultPayload,
@@ -9,10 +11,13 @@ import type {
   BrowserWebviewCrashedPayload,
 } from '../../../shared/types/ipc';
 import { browserApi } from '../api/browserApi';
-import { useBrowserStore } from '../store/browserStore';
+import { useBrowserStore, type ThumbnailUpdatedPayload } from '../store/browserStore';
+
+let curtainSeqCounter = 0;
 
 /**
- * `browser:context_menu_action` 10종 액션을 해당 IPC·스토어 동작으로 라우팅한다.
+ * `browser:context_menu_action` 액션을 해당 IPC·스토어 동작으로 라우팅한다.
+ * Tauri 실창에서 파생 탭(`new_tab`) 생성 시 `fx_overlay` 커튼 슬라이드(200ms 진입 -> 전환 -> 120ms 페이드아웃 / 600ms 타임아웃)를 거친다.
  */
 export async function dispatchContextMenuAction(
   payload: BrowserContextMenuActionPayload,
@@ -21,13 +26,49 @@ export async function dispatchContextMenuAction(
 
   switch (payload.action) {
     case 'new_tab': {
-      await browserApi.createTab({
-        url: payload.linkUrl,
-        activate: true,
-        openerTabId: payload.tabId,
-      });
-      const tabsRes = await browserApi.getTabs({ suppressAutoFeedback: true });
-      store.hydrateTabs(tabsRes.tabs, tabsRes.groups, tabsRes.splitState);
+      const performCreate = async () => {
+        await browserApi.createTab({
+          url: payload.linkUrl,
+          activate: true,
+          openerTabId: payload.tabId,
+        });
+        const tabsRes = await browserApi.getTabs({ suppressAutoFeedback: true });
+        store.hydrateTabs(tabsRes.tabs, tabsRes.groups, tabsRes.splitState);
+      };
+
+      if (isTauriRuntime()) {
+        const seq = ++curtainSeqCounter;
+        await browserApi.syncFxOverlay(true, { suppressAutoFeedback: true }).catch(() => {});
+        let settled = false;
+        let unlisten: (() => void) | undefined;
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const finish = async () => {
+          if (settled) return;
+          settled = true;
+          if (timer) clearTimeout(timer);
+          unlisten?.();
+          await performCreate();
+        };
+        try {
+          unlisten = await listen<{ seq: number }>('browser:curtain_covered', (ev) => {
+            if (ev.payload?.seq === seq) {
+              void finish();
+            }
+          });
+          await emitTo('fx_overlay', 'browser:fx_state', {
+            curtainAction: 'start',
+            curtainSeq: seq,
+          });
+          timer = setTimeout(() => {
+            void finish();
+          }, 260);
+          return;
+        } catch {
+          unlisten?.();
+          if (timer) clearTimeout(timer);
+        }
+      }
+      await performCreate();
       return;
     }
     case 'preview': {
@@ -110,6 +151,7 @@ export async function dispatchContextMenuAction(
 export function useBrowserEvents(): void {
   const applyTabStateChanged = useBrowserStore((s) => s.applyTabStateChanged);
   const applyNavigationUpdated = useBrowserStore((s) => s.applyNavigationUpdated);
+  const applyThumbnailUpdated = useBrowserStore((s) => s.applyThumbnailUpdated);
   const setFindResult = useBrowserStore((s) => s.setFindResult);
   const showModal = useFeedbackStore((s) => s.showModal);
 
@@ -158,15 +200,21 @@ export function useBrowserEvents(): void {
         },
       );
 
+      const u6 = await listenEvent<ThumbnailUpdatedPayload>(
+        'browser:thumbnail_updated',
+        (payload) => applyThumbnailUpdated(payload),
+      );
+
       if (disposed) {
         u1();
         u2();
         u3();
         u4();
         u5();
+        u6();
         return;
       }
-      unlisteners.push(u1, u2, u3, u4, u5);
+      unlisteners.push(u1, u2, u3, u4, u5, u6);
     };
 
     void register();
@@ -177,5 +225,5 @@ export function useBrowserEvents(): void {
         unlisten();
       }
     };
-  }, [applyNavigationUpdated, applyTabStateChanged, setFindResult, showModal]);
+  }, [applyNavigationUpdated, applyTabStateChanged, applyThumbnailUpdated, setFindResult, showModal]);
 }

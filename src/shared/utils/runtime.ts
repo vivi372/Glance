@@ -10,10 +10,16 @@ export function isTauriRuntime(): boolean {
   return typeof win.__TAURI_INTERNALS__ !== 'undefined';
 }
 
-export type GlanceWindowLabel = 'main' | 'ai_overlay' | 'dock';
+export type GlanceWindowLabel =
+  | 'main'
+  | 'ai_overlay'
+  | 'dock'
+  | 'split_bar_left'
+  | 'split_bar_right'
+  | 'fx_overlay';
 
 /**
- * 현재 Tauri 창의 라벨(`main` | `ai_overlay` | `dock`)을 반환한다.
+ * 현재 Tauri 창의 라벨(`main` | `ai_overlay` | `dock` | `split_bar_left` | `split_bar_right` | `fx_overlay`)을 반환한다.
  */
 export function getTauriWindowLabel(): GlanceWindowLabel {
   if (!isTauriRuntime()) {
@@ -23,7 +29,13 @@ export function getTauriWindowLabel(): GlanceWindowLabel {
     __TAURI_INTERNALS__?: { metadata?: { currentWindow?: { label?: string } } };
   };
   const label = win.__TAURI_INTERNALS__?.metadata?.currentWindow?.label;
-  if (label === 'ai_overlay' || label === 'dock') {
+  if (
+    label === 'ai_overlay' ||
+    label === 'dock' ||
+    label === 'split_bar_left' ||
+    label === 'split_bar_right' ||
+    label === 'fx_overlay'
+  ) {
     return label;
   }
   return 'main';

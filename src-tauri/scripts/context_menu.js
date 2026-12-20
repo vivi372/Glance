@@ -267,28 +267,6 @@
   }
 
   window.__GLANCE_DISMISS_EPHEMERAL__ = removeMenu;
-  // 새 탭 전환 시 테마 배경색 커튼을 좌->우로 150ms 슬라이드 (순수 DOM API, innerHTML 미사용)
-  window.__GLANCE_CURTAIN_SLIDE__ = () => {
-    const existing = document.getElementById('__glance_curtain__');
-    if (existing) existing.remove();
-    const isDark = (window.__GLANCE_THEME__ || 'light') === 'dark';
-    const curtain = document.createElement('div');
-    curtain.id = '__glance_curtain__';
-    curtain.style.position = 'fixed';
-    curtain.style.inset = '0';
-    curtain.style.zIndex = '2147483646';
-    curtain.style.pointerEvents = 'none';
-    curtain.style.backgroundColor = isDark ? '#141413' : '#F4F4F2';
-    curtain.style.transform = 'translateX(-100%)';
-    curtain.style.transition = 'transform 150ms cubic-bezier(0.22, 1, 0.36, 1)';
-    document.documentElement.appendChild(curtain);
-    requestAnimationFrame(() => {
-      curtain.style.transform = 'translateX(0)';
-    });
-    setTimeout(() => {
-      curtain.remove();
-    }, 220);
-  };
 
   window.__GLANCE_CONSUME_MENU_ESCAPE__ = () => {
     if (!hostEl) return false;
@@ -315,10 +293,7 @@
 
     const params = new URLSearchParams({ token: CTX_TOKEN, action });
     if (action === 'new_tab') {
-      // 링크 위면 해당 링크로 새 탭, 빈 공간이면 현재 URL 탭 복제(A4) + 커튼 슬라이드
-      if (window.__GLANCE_CURTAIN_SLIDE__) {
-        window.__GLANCE_CURTAIN_SLIDE__();
-      }
+      // 링크 위면 해당 링크로 새 탭, 빈 공간이면 현재 URL 탭 복제(A4)
       params.set('linkUrl', linkUrl || window.location.href);
     } else if (linkUrl) {
       params.set('linkUrl', linkUrl);

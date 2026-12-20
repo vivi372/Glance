@@ -38,6 +38,7 @@ const TabSwitcherOverlay = ({
   leftTabId,
   splitTabId,
   thumbnails = {},
+  thumbnailStatusByTab = {},
   loadingByTab = {},
   splitPickerTargetPane = null,
   openedViaCtrlTab,
@@ -423,7 +424,9 @@ const TabSwitcherOverlay = ({
         </div>
       );
     }
-    if (loadingByTab?.[tab.id]) {
+    const thumbStatus = thumbnailStatusByTab?.[tab.id];
+    const isSleeping = Boolean(tab.isSleeping ?? tab.is_sleeping);
+    if (!isSleeping && thumbStatus !== 'failed' && (loadingByTab?.[tab.id] || thumbStatus === 'capturing')) {
       return (
         <div className="pt-2">
           <div

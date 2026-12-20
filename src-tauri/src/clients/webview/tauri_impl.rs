@@ -494,6 +494,12 @@ impl WebviewController for TauriWebviewController {
                     );
                 }
 
+                if let Ok(guard) = hooks_for_nav.read() {
+                    if let Some(hooks) = guard.as_ref() {
+                        hooks.on_navigation_started(&tab_for_nav, nav_url.as_str());
+                        return true;
+                    }
+                }
                 let _ = app_for_nav.emit(
                     "browser:navigation_updated",
                     serde_json::json!({
@@ -557,11 +563,6 @@ impl WebviewController for TauriWebviewController {
                 if is_oauth_popup_url(url_str) {
                     NewWindowResponse::Allow
                 } else {
-                    if let Some(wv) = app_for_popup.get_webview(&tab_for_popup) {
-                        let _ = wv.eval(
-                            "window.__GLANCE_CURTAIN_SLIDE__ && window.__GLANCE_CURTAIN_SLIDE__();",
-                        );
-                    }
                     let _ = app_for_popup.emit(
                         "browser:context_menu_action",
                         serde_json::json!({
@@ -656,7 +657,10 @@ impl WebviewController for TauriWebviewController {
 
     async fn hide_all_webviews_except(&self, keep_ids: &[String]) -> AppResult<()> {
         for (label, wv) in self.app_handle.webviews() {
-            if label == "main" || label == "ai_overlay" || label == "dock" {
+            if matches!(
+                label.as_str(),
+                "main" | "ai_overlay" | "dock" | "split_bar_left" | "split_bar_right" | "fx_overlay"
+            ) {
                 continue;
             }
             if !keep_ids.iter().any(|keep| keep == &label) {
@@ -921,6 +925,140 @@ impl WebviewController for TauriWebviewController {
         if !was_visible {
             let _ = dock.set_always_on_top(false);
             let _ = dock.show();
+        }
+        Ok(())
+    }
+
+    async fn sync_split_bars(
+        &self,
+        visible: bool,
+        left_bounds: Option<ViewportBounds>,
+        right_bounds: Option<ViewportBounds>,
+    ) -> AppResult<()> {
+        const BAR_W: f64 = 260.0;
+        const BAR_H: f64 = 36.0;
+        const INSET: f64 = 12.0;
+
+        let pairs = [
+            ("split_bar_left", left_bounds),
+            ("split_bar_right", right_bounds),
+        ];
+
+        let Ok(main_win) = self.main_window() else {
+            return Ok(());
+        };
+        let Ok(main_pos) = main_win.inner_position() else {
+            return Ok(());
+        };
+        let Ok(scale) = main_win.scale_factor() else {
+            return Ok(());
+        };
+
+        for (label, bounds_opt) in pairs {
+            let Some(win) = self.app_handle.get_webview_window(label) else {
+                continue;
+            };
+            if !visible {
+                if win.is_visible().unwrap_or(false) {
+                    let _ = win.hide();
+                }
+                continue;
+            }
+            let Some(b) = bounds_opt else {
+                if win.is_visible().unwrap_or(false) {
+                    let _ = win.hide();
+                }
+                continue;
+            };
+            let bar_w = BAR_W.min((b.width - INSET * 2.0).max(160.0));
+            let lx = (b.x + b.width - bar_w - INSET).max(b.x + 4.0);
+            let ly = b.y + INSET;
+            let px = main_pos.x + (lx * scale).round() as i32;
+            let py = main_pos.y + (ly * scale).round() as i32;
+            let pw = (bar_w * scale).round() as u32;
+            let ph = (BAR_H * scale).round() as u32;
+
+            #[cfg(windows)]
+            if let (Ok(main_hwnd), Ok(bar_hwnd)) = (main_win.hwnd(), win.hwnd()) {
+                let main_raw = main_hwnd.0 as isize;
+                let bar_raw = bar_hwnd.0 as isize;
+                unsafe {
+                    use windows_sys::Win32::UI::WindowsAndMessaging::{
+                        GetWindow, SetWindowLongPtrW, GWLP_HWNDPARENT, GW_OWNER,
+                    };
+                    if GetWindow(bar_raw as _, GW_OWNER) != main_raw as _ {
+                        SetWindowLongPtrW(bar_raw as _, GWLP_HWNDPARENT, main_raw);
+                    }
+                }
+            }
+            let _ = win.set_size(tauri::PhysicalSize::new(pw, ph));
+            let _ = win.set_position(tauri::PhysicalPosition::new(px, py));
+            if !win.is_visible().unwrap_or(false) {
+                let _ = win.set_always_on_top(false);
+                let _ = win.show();
+            }
+        }
+        Ok(())
+    }
+
+    async fn sync_fx_overlay(&self, visible: bool) -> AppResult<()> {
+        let Some(fx) = self.app_handle.get_webview_window("fx_overlay") else {
+            return Ok(());
+        };
+        if !visible {
+            if fx.is_visible().unwrap_or(false) {
+                let _ = fx.hide();
+            }
+            return Ok(());
+        }
+        if let Ok(main_win) = self.main_window() {
+            if let (Ok(main_pos), Ok(main_size)) =
+                (main_win.inner_position(), main_win.inner_size())
+            {
+                let _ = fx.set_position(main_pos);
+                let _ = fx.set_size(main_size);
+                #[cfg(windows)]
+                if let (Ok(main_hwnd), Ok(fx_hwnd)) = (main_win.hwnd(), fx.hwnd()) {
+                    let main_raw = main_hwnd.0 as isize;
+                    let fx_raw = fx_hwnd.0 as isize;
+                    unsafe {
+                        use windows_sys::Win32::UI::WindowsAndMessaging::{
+                            GetWindow, GetWindowLongPtrW, SetWindowLongPtrW, SetWindowPos,
+                            GWLP_HWNDPARENT, GWL_EXSTYLE, GW_OWNER, SWP_FRAMECHANGED,
+                            SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, WS_EX_LAYERED,
+                            WS_EX_NOACTIVATE, WS_EX_TRANSPARENT,
+                        };
+                        if GetWindow(fx_raw as _, GW_OWNER) != main_raw as _ {
+                            SetWindowLongPtrW(fx_raw as _, GWLP_HWNDPARENT, main_raw);
+                        }
+                        let ex = GetWindowLongPtrW(fx_raw as _, GWL_EXSTYLE);
+                        let target_ex = ex
+                            | (WS_EX_LAYERED as isize)
+                            | (WS_EX_TRANSPARENT as isize)
+                            | (WS_EX_NOACTIVATE as isize);
+                        if ex != target_ex {
+                            SetWindowLongPtrW(fx_raw as _, GWL_EXSTYLE, target_ex);
+                            SetWindowPos(
+                                fx_raw as _,
+                                std::ptr::null_mut(),
+                                0,
+                                0,
+                                0,
+                                0,
+                                SWP_NOMOVE
+                                    | SWP_NOSIZE
+                                    | SWP_NOZORDER
+                                    | SWP_NOACTIVATE
+                                    | SWP_FRAMECHANGED,
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        if !fx.is_visible().unwrap_or(false) {
+            let _ = fx.set_always_on_top(false);
+            let _ = fx.show();
         }
         Ok(())
     }

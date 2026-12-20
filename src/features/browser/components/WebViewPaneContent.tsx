@@ -145,51 +145,47 @@ export function WebViewPaneContent({
       onMouseUp={() => onPaneMouseUp(pane)}
       className="relative min-w-0 bg-[var(--bg-surface)] overflow-hidden flex flex-col group/pane"
     >
-      {/* 2분할 상단 고정 헤더 (웹뷰 bounds 32px 외부 배치로 Z-Order 가림·드래그 끊김·미추종 제거) */}
-      {splitTabId && (
+      {/* 비-Tauri 미리보기 환경 전용 우측 상단 플로팅 바 (Tauri 실창에서는 백엔드 단일 좌표 기반 split_bar_left/right 오버레이 창 사용) */}
+      {splitTabId && !bindings?.isTauri && (
         <div
           data-split-bubble
           data-testid={`split-header-${pane}`}
-          className={`h-8 shrink-0 flex items-center justify-between gap-2 px-2.5 select-none transition-colors ${bubbleClass}`}
+          className={`absolute top-3 right-3 z-20 h-7 rounded-full flex items-center gap-1.5 px-2.5 shadow-md select-none transition-colors ${bubbleClass}`}
         >
-          <div className="flex items-center gap-1.5 min-w-0">
-            <GripVertical className="w-3 h-3 shrink-0 opacity-60" strokeWidth={1.5} />
-            <span className="text-[11px] font-medium truncate">
-              {resolvePaneBubbleLabel(tab)}
-            </span>
-          </div>
-          <div className="flex items-center gap-1 shrink-0">
-            {onOpenSplitPicker && (
-              <button
-                type="button"
-                data-testid={`split-change-tab-${pane}`}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onOpenSplitPicker(pane);
-                }}
-                title="탭 변경"
-                className="h-5 px-2 rounded-md text-[10.5px] font-medium opacity-85 hover:opacity-100 hover:bg-black/10 dark:hover:bg-white/15"
-              >
-                탭 변경
-              </button>
-            )}
+          <GripVertical className="w-3 h-3 shrink-0 opacity-60" strokeWidth={1.5} />
+          <span className="max-w-[140px] text-[11px] font-medium truncate">
+            {resolvePaneBubbleLabel(tab)}
+          </span>
+          {onOpenSplitPicker && (
             <button
               type="button"
-              onClick={handleSwapClick}
-              title="좌우 교체"
-              className="w-5 h-5 rounded-md flex items-center justify-center opacity-80 hover:opacity-100 hover:bg-black/10 dark:hover:bg-white/15"
+              data-testid={`split-change-tab-${pane}`}
+              onClick={(e) => {
+                e.stopPropagation();
+                onOpenSplitPicker(pane);
+              }}
+              title="탭 변경"
+              className="h-5 px-2 rounded-full text-[10.5px] font-medium opacity-85 hover:opacity-100 hover:bg-black/10 dark:hover:bg-white/15"
             >
-              <ArrowLeftRight className="w-3 h-3" strokeWidth={1.5} />
+              탭 변경
             </button>
-            <button
-              type="button"
-              onClick={handleCloseSplitClick}
-              title="분할 닫기"
-              className="w-5 h-5 rounded-md flex items-center justify-center opacity-80 hover:opacity-100 hover:bg-black/10 dark:hover:bg-white/15"
-            >
-              <X className="w-3 h-3" strokeWidth={1.5} />
-            </button>
-          </div>
+          )}
+          <button
+            type="button"
+            onClick={handleSwapClick}
+            title="좌우 교체"
+            className="w-5 h-5 rounded-full flex items-center justify-center opacity-80 hover:opacity-100 hover:bg-black/10 dark:hover:bg-white/15"
+          >
+            <ArrowLeftRight className="w-3 h-3" strokeWidth={1.5} />
+          </button>
+          <button
+            type="button"
+            onClick={handleCloseSplitClick}
+            title="분할 닫기"
+            className="w-5 h-5 rounded-full flex items-center justify-center opacity-80 hover:opacity-100 hover:bg-black/10 dark:hover:bg-white/15"
+          >
+            <X className="w-3 h-3" strokeWidth={1.5} />
+          </button>
         </div>
       )}
 
