@@ -149,14 +149,45 @@ describe('Glance Desktop E2E Smoke (DB 격리 + 실제 OS 입력)', () => {
         await switchToMainWindow();
 
         await browser.waitUntil(
-            async () => browser.execute(() => Boolean(document.querySelector('[data-testid="split-divider"]'))),
-            { timeout: 5000, timeoutMsg: '2분할 경계선(divider)이 렌더링되지 않았습니다.' },
+            async () =>
+                browser.execute(
+                    () =>
+                        Boolean(document.querySelector('[data-testid="split-divider"]')) &&
+                        Boolean(document.querySelector('[data-testid="split-header-left"]')) &&
+                        Boolean(document.querySelector('[data-testid="split-header-right"]')),
+                ),
+            { timeout: 5000, timeoutMsg: '2분할 경계선(divider) 또는 상단 고정 분할 헤더가 렌더링되지 않았습니다.' },
         );
 
         const initialSplit = await getTabsState();
         const initialLeftId = initialSplit.tabs.find((t) => t.isActive)?.id;
+        const initialRightId = initialSplit.splitState?.splitTabId;
         expect(initialSplit.splitState?.enabled).toBe(true);
         expect(Boolean(extTab.tab.id)).toBe(true);
+
+        // [탭 변경] 클릭 -> 분할 선택 모드 오픈 & 이미 열린 양쪽 탭 중복 제외 확인
+        await browser.execute(() => {
+            const btn = document.querySelector('[data-testid="split-change-tab-right"]') as HTMLButtonElement | null;
+            btn?.click();
+        });
+        await browser.waitUntil(
+            async () =>
+                browser.execute(() => Boolean(document.querySelector('[data-testid="switcher-split-picker-banner"]'))),
+            { timeout: 4000, timeoutMsg: '분할 선택 모드 배너가 표시되지 않았습니다.' },
+        );
+        const pickerIds = await browser.execute(() =>
+            Array.from(document.querySelectorAll('[data-testid^="switcher-card-"]')).map((el) =>
+                el.getAttribute('data-testid')?.replace('switcher-card-', '') ?? '',
+            ),
+        );
+        expect(pickerIds.includes(initialLeftId ?? '__none__')).toBe(false);
+        expect(pickerIds.includes(initialRightId ?? '__none__')).toBe(false);
+        await browser.keys('Escape');
+        await browser.waitUntil(
+            async () =>
+                browser.execute(() => !document.querySelector('[data-testid="switcher-split-picker-banner"]')),
+            { timeout: 4000 },
+        );
 
         // 좌우 교체(Swap) 버튼 클릭 후 백엔드 active/split 탭이 서로 교체되었는지 확인
         await browser.execute(() => {
@@ -238,6 +269,27 @@ describe('Glance Desktop E2E Smoke (DB 격리 + 실제 OS 입력)', () => {
                 return Boolean(active?.url?.includes('127.0.0.1'));
             },
             { timeout: 5000, timeoutMsg: '자동완성 ArrowDown+Enter 이동이 반영되지 않았습니다.' },
+        );
+    });
+
+    it('8. 외부 페이지 우클릭 close_tab 액션이 실제 탭 닫기(browser_close_tab)로 이어진다', async () => {
+        await switchToMainWindow();
+        const created = await invokeTauri<{ tab: { id: string } }>('browser_create_tab', {
+            url: `${srv.baseUrl}/next`,
+            activate: true,
+        });
+        const targetId = created.tab.id;
+
+        await invokeTauri('browser_dispatch_context_menu_action', {
+            tabId: targetId,
+            action: 'close_tab',
+            linkUrl: null,
+            imageUrl: null,
+        });
+
+        await browser.waitUntil(
+            async () => !(await getTabsState()).tabs.some((t) => t.id === targetId),
+            { timeout: 5000, timeoutMsg: '우클릭 close_tab 액션으로 탭이 닫히지 않았습니다.' },
         );
     });
 });

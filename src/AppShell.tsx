@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { emit, emitTo, listen } from '@tauri-apps/api/event';
 import { useFeedbackStore } from './shared/api/feedbackStore';
 import { isTauriRuntime } from './shared/utils/runtime';
@@ -27,6 +27,7 @@ import { useShellCommandSearch } from './hooks/useShellCommandSearch';
  */
 export function AppShell({ bindings }: { bindings?: Unit6PublishingBindings } = {}) {
   const st = useAppShellState(bindings);
+  const [splitPickerTargetPane, setSplitPickerTargetPane] = useState<'left' | 'right' | null>(null);
 
   const handleClearCapturedClip = () => st.setCapturedClip((prev: any) => (prev ? null : prev));
 
@@ -248,8 +249,7 @@ export function AppShell({ bindings }: { bindings?: Unit6PublishingBindings } = 
     handleToggleSplitMode: browserActions.handleToggleSplitMode,
     onRequestDockFocus: (kind: 'address' | 'find') => {
       if (dockReadyRef.current) {
-        void emitTo(
-          'dock',
+        void emit(
           kind === 'address' ? 'browser:dock_focus_address' : 'browser:dock_focus_find',
           {},
         ).catch(() => {});
@@ -258,6 +258,52 @@ export function AppShell({ bindings }: { bindings?: Unit6PublishingBindings } = 
       }
     },
   });
+
+  const handleOpenSplitPicker = useCallback(
+    (pane: 'left' | 'right') => {
+      setSplitPickerTargetPane(pane);
+      st.setSwitcherViaCtrlTab(false);
+      st.setTabSwitcherOpen(true);
+    },
+    [st],
+  );
+
+  const handleSelectSwitcherTab = useCallback(
+    (id: string) => {
+      if (splitPickerTargetPane === 'left') {
+        st.setLeftTabId(id);
+        const keepRight = st.splitTabId;
+        setSplitPickerTargetPane(null);
+        st.setTabSwitcherOpen(false);
+        if (keepRight) {
+          void (async () => {
+            await bindings?.onActivateTab?.(id);
+            await bindings?.onToggleSplitView?.(true, keepRight, st.splitRatio / 100, 'left');
+          })();
+        }
+        return;
+      }
+      if (splitPickerTargetPane === 'right') {
+        st.setSplitTabId(id);
+        void bindings?.onToggleSplitView?.(true, id, st.splitRatio / 100, 'right');
+        setSplitPickerTargetPane(null);
+        st.setTabSwitcherOpen(false);
+        return;
+      }
+      switcherActions.onSelectTab(id);
+    },
+    [bindings, splitPickerTargetPane, st, switcherActions],
+  );
+
+  const handleSwitcherNewTab = useCallback(() => {
+    setSplitPickerTargetPane(null);
+    browserActions.handleNewTab();
+  }, [browserActions]);
+
+  const handleDismissSwitcher = useCallback(() => {
+    setSplitPickerTargetPane(null);
+    switcherActions.onDismiss();
+  }, [switcherActions]);
 
   const {
     renderPane,
@@ -277,6 +323,7 @@ export function AppShell({ bindings }: { bindings?: Unit6PublishingBindings } = 
     browserActions,
     paneInteractions,
     richEditor,
+    handleOpenSplitPicker,
   );
 
   const isTauriEnv = Boolean(bindings?.isTauri) && isTauriRuntime();
@@ -495,14 +542,14 @@ export function AppShell({ bindings }: { bindings?: Unit6PublishingBindings } = 
     >
       {activeBoostCss && <style>{activeBoostCss}</style>}
 
-      {/* 외곽 매트 프레임 상단 경계 2px 로딩 바 (자식 WebView2 bounds 외부 단일 배치) */}
-      <div className="h-[2px] w-full shrink-0 overflow-hidden bg-transparent">
+      {/* 외곽 매트 프레임 상단 경계 4px 로딩 바 (자식 WebView2 bounds 외부 단일 배치) */}
+      <div className="h-[4px] w-full shrink-0 overflow-hidden bg-transparent">
         {(st.isLoadingPage ||
           Boolean(bindings?.loadingByTab?.[st.activeTabId]) ||
           Boolean(st.splitTabId && bindings?.loadingByTab?.[st.splitTabId])) && (
           <div
             data-testid="frame-loading-bar"
-            className="h-full w-full bg-[var(--accent-signal)] animate-pulse"
+            className="h-full w-full bg-[#2563EB] animate-pulse"
           />
         )}
       </div>
@@ -510,18 +557,18 @@ export function AppShell({ bindings }: { bindings?: Unit6PublishingBindings } = 
       <div ref={st.mainStageRef} className="glance-root flex-1 flex min-h-0 relative">
         {st.splitTabId && st.rightTab ? (
           <>
-            {renderPane('left', st.leftTab, { width: `${st.splitRatio}%`, flexShrink: 0 })}
+            {renderPane('left', st.leftTab, { width: `calc(${st.splitRatio}% - 3px)`, flexShrink: 0 })}
             <div
               data-testid="split-divider"
               onMouseDown={() => st.setIsSplitResizing(true)}
               title="드래그하여 분할 비율 조절"
-              className="w-1.5 bg-[var(--ring-subtle)] flex items-center justify-center cursor-col-resize group shrink-0"
+              className="w-[6px] bg-[var(--ring-subtle)] flex items-center justify-center cursor-col-resize group shrink-0"
             >
               <div
                 className={`w-[2px] rounded-full transition-all ${
                   st.isSplitResizing
-                    ? 'h-20 bg-[var(--accent-signal)]'
-                    : 'h-10 bg-[var(--text-muted)]/50 group-hover:bg-[var(--text-primary)]/70'
+                    ? 'h-20 bg-[#2563EB]'
+                    : 'h-12 bg-[var(--text-muted)]/60 group-hover:bg-[var(--text-primary)]/80'
                 }`}
               />
             </div>
@@ -537,11 +584,13 @@ export function AppShell({ bindings }: { bindings?: Unit6PublishingBindings } = 
             groups={st.groups}
             closedTabs={st.closedTabs}
             activeTabId={st.activeTabId}
+            leftTabId={st.leftTabId}
             splitTabId={st.splitTabId}
             thumbnails={st.tabThumbnails}
             loadingByTab={bindings?.loadingByTab}
+            splitPickerTargetPane={splitPickerTargetPane}
             openedViaCtrlTab={st.switcherViaCtrlTab}
-            onSelectTab={switcherActions.onSelectTab}
+            onSelectTab={handleSelectSwitcherTab}
             onOpenInSplit={(id: string) => browserActions.handleToggleSplitMode(id)}
             onCloseTab={browserActions.handleCloseTab}
             onTogglePinTab={switcherActions.onTogglePinTab}
@@ -552,8 +601,8 @@ export function AppShell({ bindings }: { bindings?: Unit6PublishingBindings } = 
             onDeleteGroup={switcherActions.onDeleteGroup}
             onToggleGroupCollapse={switcherActions.onToggleGroupCollapse}
             onReopenClosedTab={browserActions.handleReopenClosedTab}
-            onNewTab={() => browserActions.handleNewTab()}
-            onDismiss={switcherActions.onDismiss}
+            onNewTab={handleSwitcherNewTab}
+            onDismiss={handleDismissSwitcher}
           />
         )}
 

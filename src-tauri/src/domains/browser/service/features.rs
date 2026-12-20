@@ -66,6 +66,10 @@ impl BrowserService {
         if let Ok(mut thumbs) = self.thumbnails.lock() {
             thumbs.remove(tab_id);
         }
+        if let Ok(mut openers) = self.opener_tabs.lock() {
+            openers.remove(tab_id);
+            openers.retain(|_, v| v != tab_id);
+        }
 
         if let Ok(mut stack) = self.closed_tabs.lock() {
             stack.push(ClosedTabSnapshot {
@@ -647,6 +651,8 @@ impl BrowserService {
                 | "preview"
                 | "reader_mode"
                 | "split_view"
+                | "translate"
+                | "close_tab"
                 | "print"
                 | "save_page"
                 | "save_image"

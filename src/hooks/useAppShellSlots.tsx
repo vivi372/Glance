@@ -21,6 +21,7 @@ export function useAppShellSlots(
   browserActions: any,
   paneInteractions: any,
   richEditor: any,
+  onOpenSplitPicker?: (pane: 'left' | 'right') => void,
 ) {
   const handleFocusPane = (pane: 'left' | 'right') => {
     st.setFocusedPane(pane);
@@ -257,6 +258,7 @@ export function useAppShellSlots(
       onBubbleDragStart={paneInteractions.handleBubbleDragStart}
       onSwapSplitPanes={browserActions.handleSwapSplitPanes}
       onCloseSplitPane={browserActions.handleCloseSplitPane}
+      onOpenSplitPicker={onOpenSplitPicker}
       onAskSelectionQuote={handleAskSelectionQuote}
       onRefresh={browserActions.handleRefresh}
       onExitReader={handleExitReader}

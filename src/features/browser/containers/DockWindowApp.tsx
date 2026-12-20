@@ -149,10 +149,13 @@ export function DockWindowApp() {
         setFindBarOpen(false);
         setDockExpanded(true);
         void getCurrentWindow().setFocus().catch(() => {});
-        setTimeout(() => {
+        const applyFocus = () => {
           addressInputRef.current?.focus();
           addressInputRef.current?.select();
-        }, 30);
+        };
+        requestAnimationFrame(applyFocus);
+        setTimeout(applyFocus, 40);
+        setTimeout(applyFocus, 110);
       });
       const u3 = await listen('browser:dock_focus_find', () => {
         if (cancelled) return;

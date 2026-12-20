@@ -328,6 +328,24 @@ pub fn run() {
                 }
             });
 
+            let app_handle_for_dock_focus = app.handle().clone();
+            app.listen("browser:dock_focus_address", move |_| {
+                if let Some(dock) = app_handle_for_dock_focus.get_webview_window("dock") {
+                    let _ = dock.show();
+                    let _ = dock.set_focus();
+                    #[cfg(windows)]
+                    if let Ok(hwnd) = dock.hwnd() {
+                        #[link(name = "user32")]
+                        extern "system" {
+                            fn SetForegroundWindow(h: *mut core::ffi::c_void) -> i32;
+                        }
+                        unsafe {
+                            let _ = SetForegroundWindow(hwnd.0 as *mut core::ffi::c_void);
+                        }
+                    }
+                }
+            });
+
             if let Ok(initial_settings) = tauri::async_runtime::block_on(settings_service.get_all()) {
                 let theme_str = match initial_settings.resolved_theme {
                     OsTheme::Dark => "dark",

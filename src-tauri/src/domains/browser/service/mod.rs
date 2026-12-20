@@ -248,6 +248,7 @@ pub struct BrowserService {
     state: Arc<Mutex<BrowserRuntimeState>>,
     timeout_tasks: Mutex<HashMap<String, JoinHandle<()>>>,
     closed_tabs: Mutex<Vec<ClosedTabSnapshot>>,
+    opener_tabs: Mutex<HashMap<String, String>>,
     recent_queries: Mutex<Vec<String>>,
     download_cancellations: Mutex<HashMap<String, Arc<AtomicBool>>>,
     thumbnails: Arc<Mutex<HashMap<String, String>>>,
@@ -291,6 +292,7 @@ impl BrowserService {
             state: Arc::new(Mutex::new(BrowserRuntimeState::default())),
             timeout_tasks: Mutex::new(HashMap::new()),
             closed_tabs: Mutex::new(Vec::new()),
+            opener_tabs: Mutex::new(HashMap::new()),
             recent_queries: Mutex::new(Vec::new()),
             download_cancellations: Mutex::new(HashMap::new()),
             thumbnails: Arc::new(Mutex::new(HashMap::new())),
@@ -1122,9 +1124,34 @@ impl BrowserService {
         self.activate_tab(&tab.id).await
     }
 
+    pub fn record_opener_tab(&self, tab_id: &str, opener_tab_id: &str) {
+        if tab_id != opener_tab_id {
+            if let Ok(mut guard) = self.opener_tabs.lock() {
+                guard.insert(tab_id.to_string(), opener_tab_id.to_string());
+            }
+        }
+    }
+
     pub async fn history_action(&self, tab_id: &str, action: HistoryAction) -> AppResult<bool> {
         if action == HistoryAction::Stop {
             self.cancel_navigation_timeout(tab_id);
+        }
+        if action == HistoryAction::Back {
+            let opener_opt = self
+                .opener_tabs
+                .lock()
+                .ok()
+                .and_then(|g| g.get(tab_id).cloned());
+            if let Some(opener_id) = opener_opt {
+                if self.repo.get_tab(&opener_id).await?.is_some() {
+                    if let Ok(mut guard) = self.opener_tabs.lock() {
+                        guard.remove(tab_id);
+                    }
+                    let _ = self.close_tab(tab_id).await;
+                    let _ = self.activate_tab(&opener_id).await;
+                    return Ok(true);
+                }
+            }
         }
         self.webview.history_action(tab_id, action).await?;
         Ok(true)
@@ -1402,21 +1429,29 @@ fn clamp_split_ratio(ratio: f64, total_width: f64) -> f64 {
     ratio.clamp(min_ratio, max_ratio)
 }
 
+const SPLIT_DIVIDER_GAP: f64 = 6.0;
+const SPLIT_HEADER_HEIGHT: f64 = 32.0;
+
 fn compute_split_bounds(total: ViewportBounds, ratio: f64) -> (ViewportBounds, ViewportBounds) {
-    let left_width = (total.width * ratio).round();
-    let right_width = (total.width - left_width).max(MIN_PANE_WIDTH);
+    let available_width = (total.width - SPLIT_DIVIDER_GAP).max(MIN_PANE_WIDTH * 2.0);
+    let left_width = (available_width * ratio)
+        .round()
+        .clamp(MIN_PANE_WIDTH, available_width - MIN_PANE_WIDTH);
+    let right_width = (total.width - left_width - SPLIT_DIVIDER_GAP).max(MIN_PANE_WIDTH);
+    let content_y = total.y + SPLIT_HEADER_HEIGHT;
+    let content_height = (total.height - SPLIT_HEADER_HEIGHT).max(1.0);
     (
         ViewportBounds {
             x: total.x,
-            y: total.y,
+            y: content_y,
             width: left_width,
-            height: total.height,
+            height: content_height,
         },
         ViewportBounds {
-            x: total.x + left_width,
-            y: total.y,
+            x: total.x + left_width + SPLIT_DIVIDER_GAP,
+            y: content_y,
             width: right_width,
-            height: total.height,
+            height: content_height,
         },
     )
 }
