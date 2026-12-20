@@ -483,6 +483,25 @@ impl BrowserService {
             if tab.is_muted {
                 let _ = self.webview.set_muted(&tab.id, true).await;
             }
+            if should_show {
+                let keep_ids = {
+                    let guard = self
+                        .state
+                        .lock()
+                        .map_err(|_| AppError::internal_toast("브라우저 상태를 읽을 수 없습니다."))?;
+                    let mut ids = vec![tab.id.clone()];
+                    if guard.split_enabled {
+                        if let Some(sid) = &guard.split_tab_id {
+                            ids.push(sid.clone());
+                        }
+                    }
+                    if let Some(pid) = &guard.preview {
+                        ids.push(pid.preview_id.clone());
+                    }
+                    ids
+                };
+                let _ = self.webview.hide_all_webviews_except(&keep_ids).await;
+            }
         }
 
         self.emitter.emit_tab_state_changed(TabStateChangedEvent {
@@ -837,20 +856,55 @@ impl BrowserService {
     }
 
     pub async fn set_webview_visibility(&self, visible: bool) -> AppResult<bool> {
-        let (left_id, right_id, preview_id) = {
+        if !visible {
+            let (was_visible, active_left, active_right) = {
+                let guard = self
+                    .state
+                    .lock()
+                    .map_err(|_| AppError::internal_toast("웹뷰 표시 상태를 읽을 수 없습니다."))?;
+                (
+                    guard.webview_visible,
+                    guard.active_tab_id.clone(),
+                    if guard.split_enabled && guard.viewport_bounds.width >= MIN_PANE_WIDTH * 2.0 {
+                        guard.split_tab_id.clone()
+                    } else {
+                        None
+                    },
+                )
+            };
+            if was_visible {
+                if let Some(ref lid) = active_left {
+                    self.capture_and_cache_thumbnail(lid).await;
+                }
+                if let Some(ref rid) = active_right {
+                    self.capture_and_cache_thumbnail(rid).await;
+                }
+            }
+        }
+
+        let (left_id, right_id, preview_id, left_bounds, right_bounds) = {
             let mut guard = self
                 .state
                 .lock()
                 .map_err(|_| AppError::internal_toast("웹뷰 표시 상태를 갱신할 수 없습니다."))?;
             guard.webview_visible = visible;
+            let is_split =
+                guard.split_enabled && guard.viewport_bounds.width >= MIN_PANE_WIDTH * 2.0;
+            let (l_bounds, r_bounds) = if is_split {
+                compute_split_bounds(guard.viewport_bounds, guard.split_ratio)
+            } else {
+                (guard.viewport_bounds, guard.viewport_bounds)
+            };
             (
                 guard.active_tab_id.clone(),
-                if guard.split_enabled && guard.viewport_bounds.width >= MIN_PANE_WIDTH * 2.0 {
+                if is_split {
                     guard.split_tab_id.clone()
                 } else {
                     None
                 },
                 guard.preview.as_ref().map(|p| p.preview_id.clone()),
+                l_bounds,
+                r_bounds,
             )
         };
 
@@ -861,30 +915,28 @@ impl BrowserService {
 
         let mut keep_ids = Vec::new();
         if let Some(lid) = left_id {
-            let is_internal = self
-                .repo
-                .get_tab(&lid)
-                .await?
-                .is_some_and(|t| is_internal_glance_url(&t.url));
-            if !is_internal {
-                keep_ids.push(lid.clone());
+            if let Some(tab) = self.repo.get_tab(&lid).await? {
+                if !is_internal_glance_url(&tab.url) {
+                    keep_ids.push(tab.id.clone());
+                    self.webview
+                        .ensure_tab_webview(&tab.id, &tab.url, left_bounds, true)
+                        .await?;
+                } else {
+                    self.webview.set_webview_visible(&lid, false).await?;
+                }
             }
-            self.webview
-                .set_webview_visible(&lid, !is_internal)
-                .await?;
         }
         if let Some(rid) = right_id {
-            let is_internal = self
-                .repo
-                .get_tab(&rid)
-                .await?
-                .is_some_and(|t| is_internal_glance_url(&t.url));
-            if !is_internal {
-                keep_ids.push(rid.clone());
+            if let Some(tab) = self.repo.get_tab(&rid).await? {
+                if !is_internal_glance_url(&tab.url) {
+                    keep_ids.push(tab.id.clone());
+                    self.webview
+                        .ensure_tab_webview(&tab.id, &tab.url, right_bounds, true)
+                        .await?;
+                } else {
+                    self.webview.set_webview_visible(&rid, false).await?;
+                }
             }
-            self.webview
-                .set_webview_visible(&rid, !is_internal)
-                .await?;
         }
         if let Some(pid) = preview_id {
             keep_ids.push(pid.clone());

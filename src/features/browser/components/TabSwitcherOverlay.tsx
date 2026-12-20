@@ -282,6 +282,7 @@ const TabSwitcherOverlay = ({
       item,
       index,
       moved: false,
+      axisLock: null as 'x' | 'y' | null,
     };
   };
 
@@ -290,21 +291,35 @@ const TabSwitcherOverlay = ({
     if (!start) return;
     const dx = e.clientX - start.x;
     const dy = e.clientY - start.y;
-    start.dy = dy;
-    if (Math.abs(dx) > 6) start.moved = true;
-    if (dy < -6 && start.item.kind === 'tab' && !start.item.tab.pinned && Math.abs(dy) >= Math.abs(dx)) {
-      setDragOffsetY(dy);
-    } else {
-      setDragOffsetY(0);
+    if (!start.axisLock && (Math.abs(dx) > 6 || Math.abs(dy) > 6)) {
+      start.axisLock = Math.abs(dy) >= Math.abs(dx) ? 'y' : 'x';
+      start.moved = true;
     }
-    if (start.moved && Math.abs(dx) > Math.abs(dy)) setDragOffsetX(dx);
+    if (start.axisLock === 'y') {
+      start.dy = dy;
+      setDragOffsetX(0);
+      if (dy < -6 && start.item.kind === 'tab' && !start.item.tab.pinned) {
+        setDragOffsetY(dy);
+      } else {
+        setDragOffsetY(0);
+      }
+    } else if (start.axisLock === 'x') {
+      start.dy = 0;
+      setDragOffsetY(0);
+      setDragOffsetX(dx);
+    }
   };
 
   const finalizeDeckDrag = () => {
     const start = pointerStartRef.current;
     if (!start) return;
 
-    if (start.dy <= -80 && start.item.kind === 'tab' && !start.item.tab.pinned) {
+    if (
+      start.axisLock === 'y' &&
+      start.dy <= -80 &&
+      start.item.kind === 'tab' &&
+      !start.item.tab.pinned
+    ) {
       onCloseTab(start.item.tab.id);
       pointerStartRef.current = null;
       setDragOffsetX(0);
@@ -313,8 +328,10 @@ const TabSwitcherOverlay = ({
     }
 
     if (start.moved) {
-      if (dragOffsetX < -60) moveHorizontal(1);
-      else if (dragOffsetX > 60) moveHorizontal(-1);
+      if (start.axisLock === 'x') {
+        if (dragOffsetX < -60) moveHorizontal(1);
+        else if (dragOffsetX > 60) moveHorizontal(-1);
+      }
     } else {
       if (start.index === focusedIndex) {
         if (start.item.kind === 'stack') {
@@ -840,7 +857,9 @@ const TabSwitcherOverlay = ({
                       <img
                         src={thumbSrc}
                         alt={tab.title}
-                        className="h-24 w-full rounded-lg object-cover ring-1 ring-inset ring-[var(--ring-subtle)]"
+                        draggable={false}
+                        onDragStart={(e) => e.preventDefault()}
+                        className="h-24 w-full select-none rounded-lg object-cover ring-1 ring-inset ring-[var(--ring-subtle)]"
                       />
                     </div>
                   ) : (

@@ -60,6 +60,7 @@ export function DockWindowApp() {
 
   const addressInputRef = useRef<HTMLInputElement | null>(null);
   const dockMeasureRef = useRef<HTMLDivElement | null>(null);
+  const lastDockSyncRef = useRef<{ w: number; h: number; visible: boolean } | null>(null);
 
   const activeTab = useMemo(
     () =>
@@ -217,26 +218,52 @@ export function DockWindowApp() {
     const el = dockMeasureRef.current;
     if (!el || typeof ResizeObserver === 'undefined') return;
 
+    let rafId: number | null = null;
     const sync = () => {
       const rect = el.getBoundingClientRect();
       const visible = dockState.dockVisible || dockExpanded || dockMoreOpen || findBarOpen;
+      const effectiveVisible = visible || dockState.dockAutoHide;
       const w = Math.max(260, Math.ceil(rect.width + 16));
       const h = visible ? Math.max(48, Math.ceil(rect.height + 16)) : 12;
+      const prev = lastDockSyncRef.current;
+      if (prev && prev.w === w && prev.h === h && prev.visible === effectiveVisible) {
+        return;
+      }
+      lastDockSyncRef.current = { w, h, visible: effectiveVisible };
       void invokeCommand(
         'browser_sync_dock_window',
         {
           width: w,
           height: h,
-          visible: visible || dockState.dockAutoHide,
+          visible: effectiveVisible,
         },
         { suppressAutoFeedback: true },
       ).catch(() => {});
     };
 
-    sync();
-    const observer = new ResizeObserver(sync);
+    const scheduleSync = () => {
+      if (rafId !== null && typeof cancelAnimationFrame === 'function') {
+        cancelAnimationFrame(rafId);
+      }
+      if (typeof requestAnimationFrame === 'function') {
+        rafId = requestAnimationFrame(() => {
+          rafId = null;
+          sync();
+        });
+      } else {
+        sync();
+      }
+    };
+
+    scheduleSync();
+    const observer = new ResizeObserver(scheduleSync);
     observer.observe(el);
-    return () => observer.disconnect();
+    return () => {
+      observer.disconnect();
+      if (rafId !== null && typeof cancelAnimationFrame === 'function') {
+        cancelAnimationFrame(rafId);
+      }
+    };
   }, [
     dockState.dockVisible,
     dockState.dockAutoHide,

@@ -40,6 +40,7 @@ pub struct TauriWebviewController {
     pending_dom_collect: Arc<RwLock<HashMap<String, tokio::sync::oneshot::Sender<RawDomContext>>>>,
     pending_dom_actions: Arc<RwLock<HashMap<String, tokio::sync::oneshot::Sender<DomActionResult>>>>,
     pending_dom_diffs: Arc<RwLock<HashMap<String, tokio::sync::oneshot::Sender<DomDiffSummary>>>>,
+    webview_create_lock: tokio::sync::Mutex<()>,
 }
 
 impl TauriWebviewController {
@@ -53,6 +54,7 @@ impl TauriWebviewController {
             pending_dom_collect: Arc::new(RwLock::new(HashMap::new())),
             pending_dom_actions: Arc::new(RwLock::new(HashMap::new())),
             pending_dom_diffs: Arc::new(RwLock::new(HashMap::new())),
+            webview_create_lock: tokio::sync::Mutex::new(()),
         }
     }
 
@@ -90,6 +92,7 @@ impl WebviewController for TauriWebviewController {
         bounds: ViewportBounds,
         visible: bool,
     ) -> AppResult<bool> {
+        let _create_guard = self.webview_create_lock.lock().await;
         if let Some(existing) = self.child_webview(webview_id) {
             let _ = existing.set_position(LogicalPosition::new(bounds.x, bounds.y));
             let _ = existing.set_size(LogicalSize::new(bounds.width, bounds.height));
@@ -721,13 +724,17 @@ impl WebviewController for TauriWebviewController {
         let Some(dock) = self.app_handle.get_webview_window("dock") else {
             return Ok(());
         };
+        let was_visible = dock.is_visible().unwrap_or(false);
         if !visible {
-            let _ = dock.hide();
+            if was_visible {
+                let _ = dock.hide();
+            }
             return Ok(());
         }
         let safe_w = width.max(120.0).min(1000.0);
         let safe_h = height.max(12.0).min(520.0);
-        let _ = dock.set_size(LogicalSize::new(safe_w, safe_h));
+
+        let mut target_rect: Option<(i32, i32, i32, i32)> = None;
         if let Ok(main_win) = self.main_window() {
             if let (Ok(main_pos), Ok(main_size), Ok(scale)) = (
                 main_win.inner_position(),
@@ -738,41 +745,71 @@ impl WebviewController for TauriWebviewController {
                 let phys_h = (safe_h * scale).round() as i32;
                 let x = main_pos.x + ((main_size.width as i32 - phys_w) / 2);
                 let y = main_pos.y + main_size.height as i32 - phys_h - (12.0 * scale) as i32;
-                let _ = dock.set_position(tauri::PhysicalPosition::new(x, y));
+                target_rect = Some((x, y, phys_w, phys_h));
             }
         }
-        let was_visible = dock.is_visible().unwrap_or(false);
-        if !was_visible {
-            let _ = dock.set_always_on_top(false);
-            let _ = dock.show();
+
+        if let Some((tx, ty, tw, th)) = target_rect {
+            let same_rect = dock
+                .outer_position()
+                .ok()
+                .is_some_and(|p| p.x == tx && p.y == ty)
+                && dock
+                    .outer_size()
+                    .ok()
+                    .is_some_and(|s| s.width as i32 == tw && s.height as i32 == th);
+            if same_rect && was_visible {
+                return Ok(());
+            }
         }
+
         #[cfg(windows)]
-        if let Ok(main_win) = self.main_window() {
+        if let (Ok(main_win), Some((tx, ty, tw, th))) = (self.main_window(), target_rect) {
             if let (Ok(main_hwnd), Ok(dock_hwnd)) = (main_win.hwnd(), dock.hwnd()) {
+                if !was_visible {
+                    let _ = dock.set_always_on_top(false);
+                }
                 let main_raw = main_hwnd.0 as isize;
                 let dock_raw = dock_hwnd.0 as isize;
+                let show_flag = if !was_visible { 0x0040u32 } else { 0u32 }; // SWP_SHOWWINDOW
                 let _ = self.app_handle.run_on_main_thread(move || {
                     use windows_sys::Win32::UI::WindowsAndMessaging::{
                         GetWindow, SetWindowLongPtrW, SetWindowPos, GWLP_HWNDPARENT, GW_OWNER,
-                        HWND_TOP, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+                        HWND_TOP, SWP_NOACTIVATE, SWP_NOZORDER,
                     };
                     unsafe {
                         let owner = GetWindow(dock_raw as _, GW_OWNER) as isize;
-                        if owner != main_raw {
+                        let owner_changed = owner != main_raw;
+                        if owner_changed {
                             SetWindowLongPtrW(dock_raw as _, GWLP_HWNDPARENT, main_raw);
                         }
+                        let z_flag = if !was_visible || owner_changed {
+                            0
+                        } else {
+                            SWP_NOZORDER
+                        };
                         SetWindowPos(
                             dock_raw as _,
                             HWND_TOP,
-                            0,
-                            0,
-                            0,
-                            0,
-                            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+                            tx,
+                            ty,
+                            tw,
+                            th,
+                            SWP_NOACTIVATE | show_flag | z_flag,
                         );
                     }
                 });
+                return Ok(());
             }
+        }
+
+        let _ = dock.set_size(LogicalSize::new(safe_w, safe_h));
+        if let Some((x, y, _, _)) = target_rect {
+            let _ = dock.set_position(tauri::PhysicalPosition::new(x, y));
+        }
+        if !was_visible {
+            let _ = dock.set_always_on_top(false);
+            let _ = dock.show();
         }
         Ok(())
     }

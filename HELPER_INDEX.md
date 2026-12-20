@@ -37,3 +37,5 @@
 | `shared/utils/frontendLogger.ts` | `logFrontend`, `maskSensitiveText`, `installGlobalErrorHandlers` | 민감 정보 마스킹 후 백엔드 `app_log_frontend`로 프론트 로그·전역 미처리 예외 브리지 |
 | `shared/ui/AppErrorBoundary.tsx` | `AppErrorBoundary` | 최상위 React 렌더링 오류 포착 및 백엔드 로깅·복구 화면 제공 |
 | `shared/image_codec.rs` | `resize_to_thumbnail_jpeg` | 탭 썸네일 캡처 이미지 480px JPEG Base64 변환 |
+| `clients/llm/mod.rs` | `build_openai_compat_payload` | OpenAI 호환 채팅 요청 JSON 조립 및 `k-exaone`/`api.exaone.ai` 전용 파라미터(`temperature`, `top_p`, `reasoning_effort`) 조건부 주입 |
+| `features/settings/components/SettingsAiSection.tsx` | `inferProviderOption` | 저장된 프로바이더 설정(`providerType`, `model`, `baseUrl`)에서 4종 BYOK 드롭다운 옵션(`k-exaone`/`openai_compat`/`ollama`/`gemini`) 추론 |
