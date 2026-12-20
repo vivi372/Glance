@@ -398,6 +398,9 @@ export function AppShell({ bindings }: { bindings?: Unit6PublishingBindings } = 
           else if (type === 'toggleTranslate') ba.handleToggleTranslate(state.activeTabId);
           else if (type === 'openInternalTab') ba.openInternalTab(payload);
           else if (type === 'openSwitcher') {
+            state.setContextMenu(null);
+            state.setDockMoreOpen(false);
+            state.setDockExpanded(false);
             state.setSwitcherViaCtrlTab(false);
             state.setTabSwitcherOpen(true);
           } else if (type === 'revealDock') state.revealDockNow();
@@ -492,18 +495,33 @@ export function AppShell({ bindings }: { bindings?: Unit6PublishingBindings } = 
     >
       {activeBoostCss && <style>{activeBoostCss}</style>}
 
+      {/* 외곽 매트 프레임 상단 경계 2px 로딩 바 (자식 WebView2 bounds 외부 단일 배치) */}
+      <div className="h-[2px] w-full shrink-0 overflow-hidden bg-transparent">
+        {(st.isLoadingPage ||
+          Boolean(bindings?.loadingByTab?.[st.activeTabId]) ||
+          Boolean(st.splitTabId && bindings?.loadingByTab?.[st.splitTabId])) && (
+          <div
+            data-testid="frame-loading-bar"
+            className="h-full w-full bg-[var(--accent-signal)] animate-pulse"
+          />
+        )}
+      </div>
+
       <div ref={st.mainStageRef} className="glance-root flex-1 flex min-h-0 relative">
         {st.splitTabId && st.rightTab ? (
           <>
             {renderPane('left', st.leftTab, { width: `${st.splitRatio}%`, flexShrink: 0 })}
             <div
+              data-testid="split-divider"
               onMouseDown={() => st.setIsSplitResizing(true)}
               title="드래그하여 분할 비율 조절"
-              className="w-1.5 bg-[var(--bg-frame)] flex items-center justify-center cursor-col-resize group shrink-0"
+              className="w-1.5 bg-[var(--ring-subtle)] flex items-center justify-center cursor-col-resize group shrink-0"
             >
               <div
-                className={`w-[2px] h-10 rounded-full transition-all ${
-                  st.isSplitResizing ? 'h-20 bg-[var(--accent-signal)]' : 'bg-transparent group-hover:bg-[var(--text-muted)]/50'
+                className={`w-[2px] rounded-full transition-all ${
+                  st.isSplitResizing
+                    ? 'h-20 bg-[var(--accent-signal)]'
+                    : 'h-10 bg-[var(--text-muted)]/50 group-hover:bg-[var(--text-primary)]/70'
                 }`}
               />
             </div>
@@ -521,6 +539,7 @@ export function AppShell({ bindings }: { bindings?: Unit6PublishingBindings } = 
             activeTabId={st.activeTabId}
             splitTabId={st.splitTabId}
             thumbnails={st.tabThumbnails}
+            loadingByTab={bindings?.loadingByTab}
             openedViaCtrlTab={st.switcherViaCtrlTab}
             onSelectTab={switcherActions.onSelectTab}
             onOpenInSplit={(id: string) => browserActions.handleToggleSplitMode(id)}

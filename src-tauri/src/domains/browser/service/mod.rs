@@ -399,6 +399,15 @@ impl BrowserService {
                 self.activate_tab(&created.id).await
             }
         } else {
+            self.emitter.emit_tab_state_changed(TabStateChangedEvent {
+                tab_id: created.id.clone(),
+                is_active: false,
+                is_sleeping: created.is_sleeping,
+                is_pinned: created.is_pinned,
+                is_muted: created.is_muted,
+                is_audible: false,
+                focused_pane: None,
+            });
             Ok(created)
         }
     }
@@ -1229,7 +1238,7 @@ impl WebviewRuntimeHooks for BrowserService {
         self.emitter.emit_navigation_updated(NavigationUpdatedEvent {
             tab_id: tab_id.to_string(),
             url: url.to_string(),
-            title: url.to_string(),
+            title: String::new(),
             is_loading: false,
             can_go_back: false,
             can_go_forward: false,

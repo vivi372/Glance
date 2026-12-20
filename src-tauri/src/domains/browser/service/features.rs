@@ -35,7 +35,14 @@ impl BrowserService {
 
     pub async fn get_tabs(&self) -> AppResult<(Vec<TabDto>, Vec<TabGroupDto>, SplitStateDto)> {
         let tabs = self.repo.list_tabs().await?;
-        let groups = self.repo.list_tab_groups().await?;
+        let mut groups = self.repo.list_tab_groups().await?;
+        for group in &mut groups {
+            group.last_active_tab_id = tabs
+                .iter()
+                .filter(|t| t.group_id.as_deref() == Some(group.id.as_str()))
+                .max_by(|a, b| a.last_active_at.cmp(&b.last_active_at))
+                .map(|t| t.id.clone());
+        }
         let split_state = {
             let guard = self
                 .state

@@ -116,7 +116,19 @@ export function useBrowserEvents(): void {
     const register = async () => {
       const u1 = await listenEvent<BrowserTabStateChangedPayload>(
         'browser:tab_state_changed',
-        (payload) => applyTabStateChanged(payload),
+        (payload) => {
+          const exists = useBrowserStore.getState().tabs.some((t) => t.id === payload.tabId);
+          applyTabStateChanged(payload);
+          // 직접 IPC 호출(browser_create_tab 등)로 생성된 신규 탭이 아직 스토어에 없으면 즉시 전체 동기화
+          if (!exists) {
+            void browserApi
+              .getTabs({ suppressAutoFeedback: true })
+              .then((res) => {
+                useBrowserStore.getState().hydrateTabs(res.tabs, res.groups, res.splitState);
+              })
+              .catch(() => {});
+          }
+        },
       );
       const u2 = await listenEvent<BrowserNavigationUpdatedPayload>(
         'browser:navigation_updated',

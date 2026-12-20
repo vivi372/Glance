@@ -326,6 +326,7 @@ export interface TabGroupDto {
   color: string;
   isCollapsed: boolean;
   orderIndex: number;
+  lastActiveTabId?: string;
   createdAt: string;
   updatedAt: string;
 }

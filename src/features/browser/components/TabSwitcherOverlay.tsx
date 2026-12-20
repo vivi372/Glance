@@ -37,6 +37,7 @@ const TabSwitcherOverlay = ({
   activeTabId,
   splitTabId,
   thumbnails = {},
+  loadingByTab = {},
   openedViaCtrlTab,
   onSelectTab,
   onOpenInSplit,
@@ -410,6 +411,19 @@ const TabSwitcherOverlay = ({
             onDragStart={(e) => e.preventDefault()}
             className="h-24 w-full select-none rounded-lg object-cover ring-1 ring-inset ring-[var(--ring-subtle)]"
           />
+        </div>
+      );
+    }
+    if (loadingByTab?.[tab.id]) {
+      return (
+        <div className="pt-2">
+          <div
+            data-testid="switcher-card-loading"
+            className="h-24 w-full rounded-lg bg-[var(--bg-subtle)] ring-1 ring-inset ring-[var(--ring-subtle)] flex flex-col items-center justify-center gap-2 animate-pulse"
+          >
+            <span className="w-5 h-5 rounded-full border-2 border-[var(--text-muted)]/30 border-t-[var(--accent-signal)] animate-spin" />
+            <span className="text-[10.5px] text-[var(--text-muted)]">미리보기 불러오는 중</span>
+          </div>
         </div>
       );
     }

@@ -125,6 +125,10 @@ export function useGlobalShellShortcuts(opts: UseGlobalShellShortcutsOptions): v
           setMiniPreview(null);
           return;
         }
+        if (bindings?.isTauri && !capturePane) {
+          // React 상태와 무관하게 직접 IPC로 열린 백엔드 프리뷰 세션도 Escape로 확실히 파기
+          void bindings.onClosePreview?.();
+        }
         if (capturePane) {
           setCapturePane(null);
           setCaptureRect(null);

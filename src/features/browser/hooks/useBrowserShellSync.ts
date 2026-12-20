@@ -173,7 +173,7 @@ export function useBrowserShellSync({
           name: g.name,
           color: g.color,
           isCollapsed: g.isCollapsed,
-          lastActiveTabId: preservedId ?? latestTab?.id ?? null,
+          lastActiveTabId: preservedId ?? g.lastActiveTabId ?? latestTab?.id ?? null,
         };
       }),
     );

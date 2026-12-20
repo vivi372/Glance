@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import '@wdio/tauri-service';
+import { backupOriginalDb, clearDbFiles, restoreOriginalDb } from './e2e/helpers/dbIsolation';
 
 // 기본 테스트 대상은 debug 빌드 바이너리이며, 필요 시 TAURI_APP_BINARY 환경변수로 교체 가능합니다.
 const candidateBinaries = [
@@ -60,5 +61,14 @@ export const config: WebdriverIO.Config = {
     mochaOpts: {
         ui: 'bdd',
         timeout: 60000,
+    },
+
+    onPrepare: () => {
+        backupOriginalDb();
+        clearDbFiles();
+    },
+
+    onComplete: () => {
+        restoreOriginalDb();
     },
 };

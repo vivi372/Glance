@@ -193,24 +193,39 @@ export function useBrowserPaneInteractions({
       e.stopPropagation();
       const paneEl = getPaneRef(pane).current;
       if (!paneEl) return;
-      const bubbleEl = (e.currentTarget as HTMLElement).closest('[data-split-bubble]');
+      const bubbleEl = (e.currentTarget as HTMLElement).closest('[data-split-bubble]') as HTMLElement | null;
       if (!bubbleEl) return;
       const bubbleBox = bubbleEl.getBoundingClientRect();
       const offsetX = e.clientX - bubbleBox.left;
       const offsetY = e.clientY - bubbleBox.top;
+      let latestPos = { x: bubbleBox.left - paneEl.getBoundingClientRect().left, y: bubbleBox.top - paneEl.getBoundingClientRect().top };
+      let rafId: number | null = null;
       setDraggingBubblePane(pane);
+
+      const applyDomPos = () => {
+        rafId = null;
+        bubbleEl.style.left = `${latestPos.x}px`;
+        bubbleEl.style.top = `${latestPos.y}px`;
+        bubbleEl.style.right = 'auto';
+      };
 
       const onMove = (mv: MouseEvent) => {
         const curPaneBox = paneEl.getBoundingClientRect();
         const maxX = Math.max(8, curPaneBox.width - bubbleBox.width - 8);
         const maxY = Math.max(8, curPaneBox.height - bubbleBox.height - 8);
-        const nextX = Math.min(Math.max(8, mv.clientX - curPaneBox.left - offsetX), maxX);
-        const nextY = Math.min(Math.max(8, mv.clientY - curPaneBox.top - offsetY), maxY);
-        setSplitBubblePos((prev: any) => ({ ...prev, [pane]: { x: nextX, y: nextY } }));
+        latestPos = {
+          x: Math.min(Math.max(8, mv.clientX - curPaneBox.left - offsetX), maxX),
+          y: Math.min(Math.max(8, mv.clientY - curPaneBox.top - offsetY), maxY),
+        };
+        if (rafId === null) {
+          rafId = requestAnimationFrame(applyDomPos);
+        }
       };
       const onUp = () => {
         window.removeEventListener('mousemove', onMove);
         window.removeEventListener('mouseup', onUp);
+        if (rafId !== null) cancelAnimationFrame(rafId);
+        setSplitBubblePos((prev: any) => ({ ...prev, [pane]: latestPos }));
         setDraggingBubblePane(null);
       };
       window.addEventListener('mousemove', onMove);

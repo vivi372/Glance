@@ -48,6 +48,14 @@ interface WebViewPaneContentProps {
   onOpenSettings: () => void;
 }
 
+function resolvePaneBubbleLabel(tab: any): string {
+  if (tab.url === 'glance://settings') return '글랜스 설정';
+  if (tab.url === 'glance://downloads') return '다운로드';
+  if (tab.url === 'about:blank') return '새 탭';
+  if (tab.title && tab.title !== tab.url) return tab.title;
+  return tab.domain || tab.title || '새 탭';
+}
+
 /**
  * 단일/2분할 웹뷰 패널(포커스 버블, 선택 인용, 오류 폴백, 리더/설정/다운로드/새 탭 페이지, 캡처 오버레이, 우클릭 메뉴)을 렌더링한다.
  */
@@ -151,8 +159,8 @@ export function WebViewPaneContent({
             }`}
           >
             <GripVertical className="w-3 h-3 shrink-0" strokeWidth={1.5} />
-            <span className="text-[10.5px] font-medium max-w-[105px] truncate">
-              {tab.domain || tab.title}
+            <span className="text-[10.5px] font-medium max-w-[130px] truncate">
+              {resolvePaneBubbleLabel(tab)}
             </span>
           </div>
           <button
