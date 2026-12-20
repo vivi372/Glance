@@ -164,14 +164,17 @@ describe('AUDIT 영역 2: 멀티 WebView2 좌표 · Z-Order · 2분할 · OS 단
         expect(Boolean(openedForEsc?.previewId)).toBe(true);
         focusGlanceMainWindow();
         osPressChord(['Escape']);
-        await new Promise((r) => setTimeout(r, 300));
-        await invokeTauri('browser_close_preview');
+        await new Promise((r) => setTimeout(r, 400));
+        // 이미 Escape로 닫혔다면 close_preview()는 false를 반환해야 함
+        const closeAfterEsc = await invokeTauri<{ success?: boolean }>('browser_close_preview');
+        console.log(`[AUDIT_OBS] 2-4 closeAfterEsc=${JSON.stringify(closeAfterEsc)}`);
+        expect(closeAfterEsc?.success).toBe(false);
 
         const opened = await invokeTauri<{ previewId?: string; url?: string }>('browser_open_preview', {
             url: `${srv.baseUrl}/next`,
         });
         console.log(`[AUDIT_OBS] 2-4 previewOpened=${JSON.stringify(opened)}`);
-        expect(Boolean(opened)).toBe(true);
+        expect(Boolean(opened?.previewId)).toBe(true);
 
         const promoted = await invokeTauri<{ tab?: { id?: string; url?: string } }>('browser_promote_preview');
         console.log(`[AUDIT_OBS] 2-4 previewPromoted=${JSON.stringify(promoted)}`);

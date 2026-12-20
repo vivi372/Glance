@@ -15,8 +15,8 @@
 
 ## 2. 영역별 전수 판정표
 
-요약 (1/4회차 FAIL 지적 단언 5건 보강 후 재실행 기준): **총 17개 자동 케이스 — `PASS` 12건 / `FAIL` 5건** (`wdio` 실행 시간 `1m 24s`, 5개 스펙 파일 분할, 타임아웃 0건)
-> *(실행 간 변동 참고: 테스터 1/4회차 재실행에서는 `1-1` `handles=2` 및 `2-5` `PASS`로 **13 PASS / 4 FAIL**이 관측됨. 아래 표는 개발 에이전트 재실행 및 테스터 관측 차이를 함께 명시함.)*
+요약 (2/4회차 `2-4` `Esc` 닫기 단언 보강 후 재실행 기준): **총 17개 자동 케이스 — `PASS` 11건 / `FAIL` 6건** (`wdio` 실행 시간 `1m 25s`, 5개 스펙 파일 분할, 타임아웃 0건)
+> *(실행 간 변동 참고: `1-1`은 실행 시점에 따라 `handles=2`~`3`, `2-5`는 이전 테스터 1/4회차 실행에서 `PASS` 관측됨. `2-4`는 OS `Escape` 미닫힘이 새로 검출되어 `FAIL`로 정직하게 전환함.)*
 
 ### 영역 1. 부팅 · 세션 복원 · 탭 · 비주얼 탭 스위처 (`audit.1-session-tabs.e2e.ts`)
 | ID | 항목 | 판정 | 실창 관측 수치 / 실패 원인 |
@@ -33,7 +33,7 @@
 | 2-1 | 외부 웹뷰 위 하단 독 비침범 및 `dock_auto_hide` ON/OFF | **PASS** | `main={"left":234,"top":234,"right":1530,"bottom":1073,"width":1296,"height":839}`, `dockOff={"left":602,"top":597,"right":1162,"bottom":1057,"width":560,"height":460}`, `settings.dockAutoHide` ON/OFF 반영 확인 |
 | 2-2 | `dock` 고정 캔버스 투명 데드존 OS 클릭 통과 & 창 리사이즈 동기화 | **PASS** | 독 바로 위 투명 여백 OS 클릭 성공, 리사이즈 후 `dockCenterDiffPx=0` |
 | 2-3 | 2분할(외부+외부, `glance://settings`+외부) 전환·`Ctrl+T`·스위처 왕복·닫기 | **PASS** | `splitEnabled=true`, `splitTabId=e550fda6-2006-4df3-820c-914722e943a3`, **OS `Ctrl+T` 탭 수 증가 및 반대쪽 패널 유지 단언 통과**, 스위처 왕복 및 `glance://settings`+외부 조합, 닫기(`enabled=false`) 확인 |
-| 2-4 | 미니 팝업 프리뷰 열기·`Esc` 닫기·정식 탭 승격 | **PASS** | `Esc` 닫기 시퀀스 포함 재오픈(`preview-aef25b70-7840-4d9e-8fec-e19abcc35c60`) 및 정식 탭 승격(`383b4d78-9d7a-4d58-9dd8-9e1622aab679`) 통과 |
+| 2-4 | 미니 팝업 프리뷰 열기·`Esc` 닫기·정식 탭 승격 | **FAIL** | OS `Escape` 입력 후에도 프리뷰 세션이 닫히지 않음 (`[AUDIT_OBS] 2-4 closeAfterEsc={"success":true}`, 예상값 `false`). 캡처: `logs/audit-fail-2-2-4__...png` (정리됨) |
 | 2-5 | 자식 웹뷰 OS 클릭 후 OS 단축키 중계(`Ctrl+T`, `Ctrl+W`) | **FAIL (변동)** | 재실행에서 OS `Ctrl+T`는 통과했으나 후속 OS `Ctrl+W` 중계 미동작 (`Error: 자식 웹뷰 포커스 상태에서 OS Ctrl+W 단축키 중계가 동작하지 않았습니다.`). *테스터 1/4회차 실행에서는 `PASS`로 관측된 포커스/타이밍 변동 항목.* 캡처: `logs/audit-fail-2-2-5__...png` (정리됨) |
 
 ### 영역 3. 탐색 · 자동완성 · 테마 · 우클릭 · CSP · 로그 (`audit.3-nav-theme-context.e2e.ts`)
@@ -63,23 +63,24 @@
 
 ## 3. 발견된 핵심 결함 및 후속 수정 우선순위
 1. **[높음] `glance://downloads` 렌더링 미표시 (`4-2`)**: `browser_create_tab('glance://downloads', activate: true)` 직후 메인 창 본문이 빈 화면(`downloadsText=`)으로 남음.
-2. **[높음] OS 키 입력(`keybd_event`) 기반 전역 단축키(`Ctrl+T`, `Ctrl+K`) 미반응 (`1-2`, `2-5`, `5-1`)**: `main` 창 및 자식 웹뷰 OS 클릭 포커스 후 `keybd_event`로 전송한 `Ctrl+T` / `Ctrl+K`가 반응하지 않음 (`Ctrl+L`도 `3-1`에서 우회 여부 점검 필요). 실제 `SendInput` 스캔코드 포함 테스트 및 백엔드 글로벌/웹뷰 키 중계(`AddScriptToExecuteOnDocumentCreated`) 점검 필요.
-3. **[중간] 접힌 탭 그룹 재시작 시 `lastActiveTabId` 누락 (`1-4`)**: `browser_get_tabs` 복원 응답에서 `isCollapsed=true`는 유지되지만 `lastActiveTabId=undefined`.
-4. **[중간] `dock` 탭 스위처 버튼 클릭 미오픈 (`1-3`)**: `audit.1`에서 `dock` 창 `button[title="탭 스위처 (Ctrl+Tab)"]` 클릭 후 5초 내 스위처 카드 미노출 (직전 `1-2` 실패 상태 영향 또는 포커스/이벤트 경합 여부 확인 필요).
+2. **[높음] OS 키 입력(`keybd_event`) 기반 전역 단축키(`Ctrl+T`, `Ctrl+K`, `Ctrl+W`) 미반응 (`1-2`, `2-5`, `5-1`)**: `main` 창 및 자식 웹뷰 OS 클릭 포커스 후 `keybd_event`로 전송한 단축키가 반응하지 않거나 불안정함. 실제 `SendInput` 스캔코드 포함 테스트 및 백엔드 글로벌/웹뷰 키 중계(`AddScriptToExecuteOnDocumentCreated`) 점검 필요.
+3. **[높음] 미니 팝업 프리뷰 OS `Escape` 닫기 미동작 (`2-4`)**: `browser_open_preview` 직후 OS `Escape`를 입력해도 프리뷰 세션이 닫히지 않음 (`closeAfterEsc={"success":true}`).
+4. **[중간] 접힌 탭 그룹 재시작 시 `lastActiveTabId` 누락 (`1-4`)**: `browser_get_tabs` 복원 응답에서 `isCollapsed=true`는 유지되지만 `lastActiveTabId=undefined`.
+5. **[중간] `dock` 탭 스위처 버튼 클릭 미오픈 (`1-3`)**: `audit.1`에서 `dock` 창 `button[title="탭 스위처 (Ctrl+Tab)"]` 클릭 후 5초 내 스위처 카드 미노출 (직전 `1-2` 실패 상태 영향 또는 포커스/이벤트 경합 여부 확인 필요).
 
 ---
 
 ## 4. `wdio` 출력 요약 및 런타임 로그 발췌
 
-### `wdio` 최종 결과 (`npx wdio run wdio.audit.conf.ts`, 단언 보강 후 재실행)
+### `wdio` 최종 결과 (`npx wdio run wdio.audit.conf.ts`, `2-4` `Esc` 단언 보강 후 재실행)
 ```text
 [0-0] audit.1-session-tabs.e2e.ts   -> 2 passing (17.7s), 3 failing
-[0-1] audit.2-webview-split.e2e.ts  -> 4 passing (25.9s), 1 failing
-[0-2] audit.3-nav-theme-context.e2e.ts -> 4 passing (18.5s)
+[0-1] audit.2-webview-split.e2e.ts  -> 3 passing (25.9s), 2 failing
+[0-2] audit.3-nav-theme-context.e2e.ts -> 4 passing (18.6s)
 [0-3] audit.4-internal-pages.e2e.ts -> 1 passing (7.1s), 1 failing
-[0-4] audit.5-ai-overlay-observe.e2e.ts -> 1 passing (6.6s)
+[0-4] audit.5-ai-overlay-observe.e2e.ts -> 1 passing (6.7s)
 
-Spec Files: 2 passed, 3 failed, 5 total (100% completed) in 00:01:24
+Spec Files: 2 passed, 3 failed, 5 total (100% completed) in 00:01:25
 ```
 
 ### 런타임 로그 발췌 (`%APPDATA%\com.glance.browser\logs\glance-runtime.log` 종료 직전 flush 확인)
