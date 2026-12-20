@@ -170,7 +170,7 @@ export function useViewportSync({
       logFrontend(
         'INFO',
         'lifecycle::webview_visibility',
-        `visible=${String(shouldShowWebview)} activeUrl=${activeUrl ?? ''}`,
+        `visible=${String(shouldShowWebview)} activeUrl=${activeUrl ?? ''} overlay=${String(isOverlayOpen)}`,
       );
       void browserApi
         .setWebviewVisibility(shouldShowWebview, { suppressAutoFeedback: true })

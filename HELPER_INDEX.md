@@ -40,3 +40,5 @@
 | `shared/logger.rs` | `flush_logger` | 백그라운드 비동기 로그 버퍼 즉시 flush (`RunEvent::Exit` 및 단위 테스트용) |
 | `clients/webview/tauri_impl.rs` | `TauriWebviewController::apply_resolved_theme` | `resolvedTheme`(`light`/`dark`)을 창 이벤트(`settings:resolved_theme_changed`) 및 열린 모든 자식 WebView2 Shadow DOM에 즉시 재전파 |
 | `features/browser/components/TabSwitcherOverlay.tsx` | `getNativePageCardMeta` | 네이티브 페이지(`glance://settings`, `glance://downloads`, `about:blank`)의 스위처 표시 제목·전용 아이콘 메타 반환 |
+| `clients/llm/mod.rs` | `build_openai_compat_payload` | OpenAI 호환 채팅 요청 JSON 조립 및 `k-exaone`/`api.exaone.ai` 전용 파라미터(`temperature`, `top_p`, `reasoning_effort`) 조건부 주입 |
+| `features/settings/components/SettingsAiSection.tsx` | `inferProviderOption` | 저장된 프로바이더 설정(`providerType`, `model`, `baseUrl`)에서 4종 BYOK 드롭다운 옵션(`k-exaone`/`openai_compat`/`ollama`/`gemini`) 추론 |

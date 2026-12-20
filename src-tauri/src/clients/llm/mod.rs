@@ -237,6 +237,29 @@ impl LlmClient for HttpLlmClient {
     }
 }
 
+pub(super) fn build_openai_compat_payload(
+    input: &StreamChatInput,
+    base: &str,
+    msgs: Vec<serde_json::Value>,
+) -> serde_json::Value {
+    let mut payload = serde_json::json!({
+        "model": input.model,
+        "stream": true,
+        "messages": msgs
+    });
+    let is_exaone = input.provider_type == ProviderType::OpenaiCompat
+        && (input.model.trim().eq_ignore_ascii_case("k-exaone")
+            || base.contains("api.exaone.ai"));
+    if is_exaone {
+        if let Some(obj) = payload.as_object_mut() {
+            obj.insert("temperature".to_string(), serde_json::json!(1.0));
+            obj.insert("top_p".to_string(), serde_json::json!(0.95));
+            obj.insert("reasoning_effort".to_string(), serde_json::json!("max"));
+        }
+    }
+    payload
+}
+
 pub(super) async fn wait_for_cancel(cancel_rx: &mut watch::Receiver<bool>) {
     while !*cancel_rx.borrow() {
         if cancel_rx.changed().await.is_err() {
@@ -299,13 +322,11 @@ async fn send_stream_request(
                 }));
             }
 
+            let payload = build_openai_compat_payload(input, &base, msgs);
+
             let mut builder = client
                 .post(format!("{base}/chat/completions"))
-                .json(&serde_json::json!({
-                    "model": input.model,
-                    "stream": true,
-                    "messages": msgs
-                }));
+                .json(&payload);
             if let Some(key) = input.api_key.as_deref().filter(|k| !k.trim().is_empty()) {
                 builder = builder.bearer_auth(key.trim());
             }
