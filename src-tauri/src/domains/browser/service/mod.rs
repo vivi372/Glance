@@ -251,6 +251,7 @@ pub struct BrowserService {
     recent_queries: Mutex<Vec<String>>,
     download_cancellations: Mutex<HashMap<String, Arc<AtomicBool>>>,
     thumbnails: Arc<Mutex<HashMap<String, String>>>,
+    visibility_seq: std::sync::atomic::AtomicU64,
     hitl_resolve_cb: std::sync::RwLock<Option<HitlResolveCallback>>,
     hitl_abort_cb: std::sync::RwLock<Option<HitlAbortCallback>>,
     crash_hook: std::sync::RwLock<Option<WebviewCrashCallback>>,
@@ -293,6 +294,7 @@ impl BrowserService {
             recent_queries: Mutex::new(Vec::new()),
             download_cancellations: Mutex::new(HashMap::new()),
             thumbnails: Arc::new(Mutex::new(HashMap::new())),
+            visibility_seq: std::sync::atomic::AtomicU64::new(0),
             hitl_resolve_cb: std::sync::RwLock::new(None),
             hitl_abort_cb: std::sync::RwLock::new(None),
             crash_hook: std::sync::RwLock::new(None),
@@ -856,6 +858,10 @@ impl BrowserService {
     }
 
     pub async fn set_webview_visibility(&self, visible: bool) -> AppResult<bool> {
+        let my_seq = self
+            .visibility_seq
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+            + 1;
         if !visible {
             let (was_visible, active_left, active_right) = {
                 let guard = self
@@ -879,6 +885,13 @@ impl BrowserService {
                 if let Some(ref rid) = active_right {
                     self.capture_and_cache_thumbnail(rid).await;
                 }
+            }
+            if self
+                .visibility_seq
+                .load(std::sync::atomic::Ordering::SeqCst)
+                != my_seq
+            {
+                return Ok(false);
             }
         }
 

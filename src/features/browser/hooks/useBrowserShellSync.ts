@@ -385,9 +385,9 @@ export function useBrowserShellSync({
       Boolean(tabSwitcherOpen) ||
         Boolean(miniPreview) ||
         Boolean(readerTabId) ||
-        (dockExpanded && autocompleteData.list.length > 0) ||
-        Boolean(dockMoreOpen) ||
-        Boolean(contextMenu),
+        Boolean(contextMenu) ||
+        (!bindings?.isTauri &&
+          ((dockExpanded && autocompleteData.list.length > 0) || Boolean(dockMoreOpen))),
     );
   }, [
     bindings,

@@ -38,6 +38,14 @@ function inferProviderOption(provider?: {
   return pType === 'openai_compat' ? 'openai_compat' : 'k-exaone';
 }
 
+function normalizeSavedModel(opt: ProviderOption, rawModel?: string): string {
+  const trimmed = rawModel?.trim() ?? '';
+  if (opt === 'k-exaone' && (!trimmed || trimmed.toLowerCase() === 'k-exaone 2.5')) {
+    return MODEL_PRESETS['k-exaone'][0];
+  }
+  return trimmed || MODEL_PRESETS[opt][0];
+}
+
 /**
  * `glance://settings` 내 AI 모델 BYOK 설정(프로바이더·엔드포인트·모델·API 키 저장 및 연결 테스트) 섹션.
  */
@@ -67,7 +75,7 @@ export function SettingsAiSection({
   });
   const [model, setModel] = useState<string>(() => {
     const opt = inferProviderOption(activeSaved);
-    return activeSaved?.model || MODEL_PRESETS[opt][0];
+    return normalizeSavedModel(opt, activeSaved?.model);
   });
   const [apiKey, setApiKey] = useState<string>('');
   const [isTesting, setIsTesting] = useState<boolean>(false);
@@ -88,7 +96,7 @@ export function SettingsAiSection({
     } else {
       setBaseUrl(activeSaved.baseUrl || (opt === 'ollama' ? 'http://localhost:11434' : ''));
     }
-    setModel(activeSaved.model || MODEL_PRESETS[opt][0]);
+    setModel(normalizeSavedModel(opt, activeSaved.model));
   }, [activeSaved, primaryProvider]);
 
   const selectedSaved = syncedProviders.find((p: any) => p.providerType === providerType);
