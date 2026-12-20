@@ -342,12 +342,14 @@ export function AppShell({ bindings }: { bindings?: Unit6PublishingBindings } = 
     bindings,
     dockVisible,
     st,
+    toasts: mergedDockToasts,
   });
   dockSyncRef.current = {
     browserActions,
     bindings,
     dockVisible,
     st,
+    toasts: mergedDockToasts,
   };
 
   useEffect(() => {
@@ -382,7 +384,12 @@ export function AppShell({ bindings }: { bindings?: Unit6PublishingBindings } = 
             void bd?.onToggleAlwaysOnTop?.(Boolean(payload));
             state.setPinned(Boolean(payload));
           } else if (type === 'toast') state.showToast(String(payload ?? ''));
-          else if (type === 'dismissToast' && payload) {
+          else if (type === 'toastAction' && payload) {
+            if (payload.source === 'shell') {
+              state.toast?.onAction?.();
+              state.setToast(null);
+            }
+          } else if (type === 'dismissToast' && payload) {
             if (payload.source === 'feedback') {
               dismissFeedbackToast(String(payload.id ?? ''));
             } else {
@@ -403,7 +410,7 @@ export function AppShell({ bindings }: { bindings?: Unit6PublishingBindings } = 
             {},
           ).catch(() => {});
         }
-        const { bindings: bd, dockVisible: dv, st: state } = dockSyncRef.current;
+        const { bindings: bd, dockVisible: dv, st: state, toasts } = dockSyncRef.current;
         void emitTo('dock', 'browser:dock_state', {
           tabs: state.tabs,
           activeTabId: state.activeTabId,
@@ -417,6 +424,7 @@ export function AppShell({ bindings }: { bindings?: Unit6PublishingBindings } = 
           translatedByTab: bd?.translatedByTab,
           findResult: bd?.findResult,
           overlayState: bd?.aiOverlay?.overlayState ?? 'Idle',
+          toasts,
         }).catch(() => {});
       });
       void emitTo('dock', 'browser:dock_ping', {}).catch(() => {});

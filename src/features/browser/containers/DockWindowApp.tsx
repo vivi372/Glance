@@ -484,8 +484,8 @@ export function DockWindowApp() {
 
   const themeVars = getThemeVars(dockState.darkMode);
   const activeToasts = dockState.toasts ?? [];
-  const isShown =
-    dockState.dockVisible || dockExpanded || dockMoreOpen || findBarOpen || activeToasts.length > 0;
+  const dockBarShown = dockState.dockVisible || dockExpanded || dockMoreOpen || findBarOpen;
+  const isShown = dockBarShown || activeToasts.length > 0;
 
   return (
     <div
@@ -496,7 +496,7 @@ export function DockWindowApp() {
       <div
         ref={dockMeasureRef}
         data-dock-ready={dockReady ? 'true' : 'false'}
-        className={`w-fit flex flex-col items-center gap-2 transition-opacity duration-150 ${
+        className={`w-fit max-w-[536px] flex flex-col items-center gap-2 transition-opacity duration-150 ${
           isShown ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'
         }`}
       >
@@ -504,18 +504,27 @@ export function DockWindowApp() {
           <div
             role="status"
             aria-live="polite"
-            className="flex flex-col items-center gap-1.5"
+            className="flex flex-col items-center gap-1.5 max-w-[520px]"
           >
             {activeToasts.map((item) => (
               <div
                 key={item.id}
-                className="h-9 px-4 rounded-full bg-[var(--bg-dock)] text-[var(--text-on-dock)] shadow-xl text-[12px] font-medium flex items-center gap-3 whitespace-nowrap"
+                className="min-h-9 max-w-[520px] px-4 py-1.5 rounded-2xl bg-[var(--bg-dock)] text-[var(--text-on-dock)] shadow-xl text-[12px] font-medium flex items-center gap-3"
               >
-                <span>{item.message}</span>
+                <span className="break-words min-w-0 leading-snug">{item.message}</span>
+                {item.actionLabel && (
+                  <button
+                    type="button"
+                    onClick={() => sendMainCommand('toastAction', { id: item.id, source: item.source })}
+                    className="shrink-0 underline opacity-90 hover:opacity-100"
+                  >
+                    {item.actionLabel}
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => sendMainCommand('dismissToast', { id: item.id, source: item.source })}
-                  className="text-[11px] opacity-75 hover:opacity-100"
+                  className="shrink-0 text-[11px] opacity-75 hover:opacity-100"
                 >
                   닫기
                 </button>
@@ -523,6 +532,7 @@ export function DockWindowApp() {
             ))}
           </div>
         )}
+        <div className={dockBarShown ? 'block' : 'hidden'}>
         <FloatingDock
           floatingWindowMode
           activeDownload={dockState.activeDownload}
@@ -535,7 +545,7 @@ export function DockWindowApp() {
           bindings={bindings}
           dockExpanded={dockExpanded}
           dockMoreOpen={dockMoreOpen}
-          dockVisible={isShown}
+          dockVisible={dockBarShown}
           domainHovered={domainHovered}
           findBarOpen={findBarOpen}
           findQuery={findQuery}
@@ -568,6 +578,7 @@ export function DockWindowApp() {
           suggestionIdx={suggestionIdx}
           tabs={dockState.tabs}
         />
+        </div>
       </div>
     </div>
   );

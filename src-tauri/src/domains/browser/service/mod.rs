@@ -908,19 +908,29 @@ impl BrowserService {
             )
         };
 
-        if !visible {
-            self.webview.hide_all_webviews_except(&[]).await?;
-            return Ok(true);
-        }
-
         let mut keep_ids = Vec::new();
         if let Some(lid) = left_id {
             if let Some(tab) = self.repo.get_tab(&lid).await? {
+                if self
+                    .visibility_seq
+                    .load(std::sync::atomic::Ordering::SeqCst)
+                    != my_seq
+                {
+                    return Ok(false);
+                }
                 if !is_internal_glance_url(&tab.url) {
                     keep_ids.push(tab.id.clone());
                     self.webview
                         .ensure_tab_webview(&tab.id, &tab.url, left_bounds, true)
                         .await?;
+                    if self
+                        .visibility_seq
+                        .load(std::sync::atomic::Ordering::SeqCst)
+                        != my_seq
+                    {
+                        let _ = self.webview.set_webview_visible(&tab.id, false).await;
+                        return Ok(false);
+                    }
                 } else {
                     self.webview.set_webview_visible(&lid, false).await?;
                 }
@@ -928,19 +938,48 @@ impl BrowserService {
         }
         if let Some(rid) = right_id {
             if let Some(tab) = self.repo.get_tab(&rid).await? {
+                if self
+                    .visibility_seq
+                    .load(std::sync::atomic::Ordering::SeqCst)
+                    != my_seq
+                {
+                    return Ok(false);
+                }
                 if !is_internal_glance_url(&tab.url) {
                     keep_ids.push(tab.id.clone());
                     self.webview
                         .ensure_tab_webview(&tab.id, &tab.url, right_bounds, true)
                         .await?;
+                    if self
+                        .visibility_seq
+                        .load(std::sync::atomic::Ordering::SeqCst)
+                        != my_seq
+                    {
+                        let _ = self.webview.set_webview_visible(&tab.id, false).await;
+                        return Ok(false);
+                    }
                 } else {
                     self.webview.set_webview_visible(&rid, false).await?;
                 }
             }
         }
         if let Some(pid) = preview_id {
+            if self
+                .visibility_seq
+                .load(std::sync::atomic::Ordering::SeqCst)
+                != my_seq
+            {
+                return Ok(false);
+            }
             keep_ids.push(pid.clone());
             self.webview.set_webview_visible(&pid, true).await?;
+        }
+        if self
+            .visibility_seq
+            .load(std::sync::atomic::Ordering::SeqCst)
+            != my_seq
+        {
+            return Ok(false);
         }
         self.webview.hide_all_webviews_except(&keep_ids).await?;
 
