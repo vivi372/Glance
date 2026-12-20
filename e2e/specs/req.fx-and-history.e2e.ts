@@ -160,10 +160,12 @@ describe('REQ-01 ~ REQ-08: 새 탭 입력·로딩바·테마 배경·리다이�
         expect((await getTabsState()).tabs.some((t) => t.id === normal.tab.id)).toBe(true);
     });
 
-    it('REQ-08: 풀사이즈 뷰포트 불변식(32px/4px DOM 여백 없음, 창 개수 상한)을 유지한다', async () => {
+    it('REQ-08: 풀사이즈 뷰포트 불변식(32px/4px DOM 여백 없음, 유령 창 없음)을 유지한다', async () => {
         await switchToMainWindow();
+        const st = await getTabsState();
         const handles = await browser.getWindowHandles();
-        expect(handles.length).toBeLessThanOrEqual(6);
+        // 고정 앱 창 6개(main/dock/ai_overlay/split_bar_left/split_bar_right/fx_overlay) + 열린 탭 WebView2 수 이내
+        expect(handles.length).toBeLessThanOrEqual(6 + st.tabs.length);
         const hasLegacySpacer = await browser.execute(() => {
             return Boolean(
                 document.querySelector('[data-testid="split-header-left"]') ||
