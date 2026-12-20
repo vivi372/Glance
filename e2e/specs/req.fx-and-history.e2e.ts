@@ -2,7 +2,7 @@ import { expect } from '@wdio/globals';
 import { startAuditTestServer, type AuditTestServer } from '../helpers/testServer';
 import { getTabsState, invokeTauri, switchToDockWindow, switchToMainWindow } from '../helpers/windowUtils';
 
-describe('REQ-01 ~ REQ-07: 새 탭 입력·로딩바·테마 배경·리다이렉트 파생 탭 검증', () => {
+describe('REQ-01 ~ REQ-08: 새 탭 입력·로딩바·테마 배경·리다이렉트 파생 탭·불변식 검증', () => {
     let srv: AuditTestServer;
 
     before(async () => {
@@ -78,22 +78,33 @@ describe('REQ-01 ~ REQ-07: 새 탭 입력·로딩바·테마 배경·리다이�
         expect(st.tabs.some((t) => t.id === dl.tab.id)).toBe(true);
     });
 
-    it('REQ-04: 라이트/다크 테마 전환 시 data-theme 속성이 즉시 동기화된다', async () => {
+    it('REQ-04: 라이트 모드에서 data-theme이 light로 동기화된다', async () => {
         await switchToMainWindow();
         await invokeTauri('settings_update', { patch: { theme: 'light' } });
         await browser.waitUntil(
             async () => browser.execute(() => document.documentElement.getAttribute('data-theme') === 'light'),
             { timeout: 4000, timeoutMsg: '라이트 모드 data-theme 동기화 실패' },
         );
+    });
+
+    it('REQ-05: 다크↔라이트 테마 전환 후 새 탭 이동 시 각 테마 상태가 유지된다', async () => {
+        await switchToMainWindow();
         await invokeTauri('settings_update', { patch: { theme: 'dark' } });
         await browser.waitUntil(
             async () => browser.execute(() => document.documentElement.getAttribute('data-theme') === 'dark'),
             { timeout: 4000, timeoutMsg: '다크 모드 data-theme 동기화 실패' },
         );
+        await invokeTauri('browser_create_tab', { url: `${srv.baseUrl}/`, activate: true });
+        expect(await browser.execute(() => document.documentElement.getAttribute('data-theme'))).toBe('dark');
+
         await invokeTauri('settings_update', { patch: { theme: 'light' } });
+        await browser.waitUntil(
+            async () => browser.execute(() => document.documentElement.getAttribute('data-theme') === 'light'),
+            { timeout: 4000, timeoutMsg: '라이트 모드 복귀 동기화 실패' },
+        );
     });
 
-    it('REQ-05: 302 리다이렉트를 거친 파생 탭에서 뒤로가기 실행 시 탭이 닫히고 부모 탭으로 복귀한다', async () => {
+    it('REQ-06: 302 리다이렉트를 거친 파생 탭에서 뒤로가기 실행 시 탭이 닫히고 부모 탭으로 복귀한다', async () => {
         await switchToMainWindow();
         const parent = await invokeTauri<{ tab: { id: string } }>('browser_create_tab', {
             url: `${srv.baseUrl}/`,
@@ -118,20 +129,41 @@ describe('REQ-01 ~ REQ-07: 새 탭 입력·로딩바·테마 배경·리다이�
         );
     });
 
-    it('REQ-06: 일반 새 탭(opener 없음)은 뒤로가기 실행 시 닫히지 않는다', async () => {
+    it('REQ-07: 파생 탭 내 사용자 추가 탐색 후 1차 뒤로가기는 탭을 유지하고, 일반 탭은 뒤로가기로 닫히지 않는다', async () => {
         await switchToMainWindow();
+        const parent = await invokeTauri<{ tab: { id: string } }>('browser_create_tab', {
+            url: `${srv.baseUrl}/`,
+            activate: true,
+        });
+        const derived = await invokeTauri<{ tab: { id: string } }>('browser_create_tab', {
+            url: `${srv.baseUrl}/`,
+            activate: true,
+            openerTabId: parent.tab.id,
+        });
+        await new Promise((r) => setTimeout(r, 400));
+        // 사용자 주도 주소창 이동(mark_user_gesture) -> entries[1] push
+        await invokeTauri('browser_navigate', { tabId: derived.tab.id, input: `${srv.baseUrl}/next` });
+        await new Promise((r) => setTimeout(r, 500));
+
+        // 1차 뒤로가기 -> 탭이 닫히지 않고 이전 페이지로 복귀
+        await invokeTauri('browser_history_action', { tabId: derived.tab.id, action: 'back' });
+        await new Promise((r) => setTimeout(r, 400));
+        expect((await getTabsState()).tabs.some((t) => t.id === derived.tab.id)).toBe(true);
+
+        // 일반 새 탭(opener 없음) -> 뒤로가기 시 닫히지 않음
         const normal = await invokeTauri<{ tab: { id: string } }>('browser_create_tab', {
             url: `${srv.baseUrl}/`,
             activate: true,
         });
         await invokeTauri('browser_history_action', { tabId: normal.tab.id, action: 'back' });
         await new Promise((r) => setTimeout(r, 300));
-        const st = await getTabsState();
-        expect(st.tabs.some((t) => t.id === normal.tab.id)).toBe(true);
+        expect((await getTabsState()).tabs.some((t) => t.id === normal.tab.id)).toBe(true);
     });
 
-    it('REQ-07: 풀사이즈 뷰포트 불변식(32px/4px DOM 여백 없음)을 유지한다', async () => {
+    it('REQ-08: 풀사이즈 뷰포트 불변식(32px/4px DOM 여백 없음, 창 개수 상한)을 유지한다', async () => {
         await switchToMainWindow();
+        const handles = await browser.getWindowHandles();
+        expect(handles.length).toBeLessThanOrEqual(6);
         const hasLegacySpacer = await browser.execute(() => {
             return Boolean(
                 document.querySelector('[data-testid="split-header-left"]') ||

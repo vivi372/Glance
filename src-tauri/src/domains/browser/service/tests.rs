@@ -968,4 +968,15 @@ async fn 리다이렉트_파생탭은_초기_뒤로가기시_닫히고_사용자
     };
     assert!(service.history_action(&normal.id, HistoryAction::Back).await.is_ok());
     assert!(repo.get_tab(&normal.id).await.ok().flatten().is_some());
+
+    // 부모 탭이 이미 닫힌 파생 탭도 뒤로가기 시 오류 없이 닫히고 nextActive로 전환됨
+    let Ok(orphan) = service
+        .create_tab(Some("https://orphan.example.com".to_string()), None, Some(true))
+        .await
+    else {
+        panic!("고아 파생 탭 생성 실패");
+    };
+    service.record_opener_tab(&orphan.id, "non-existent-opener-id");
+    assert!(service.history_action(&orphan.id, HistoryAction::Back).await.is_ok());
+    assert!(repo.get_tab(&orphan.id).await.ok().flatten().is_none());
 }

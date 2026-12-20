@@ -1341,14 +1341,15 @@ impl BrowserService {
                     .ok()
                     .and_then(|g| g.get(tab_id).cloned());
                 if let Some(opener_id) = opener_opt {
-                    if self.repo.get_tab(&opener_id).await?.is_some() {
-                        if let Ok(mut guard) = self.opener_tabs.lock() {
-                            guard.remove(tab_id);
-                        }
-                        let _ = self.close_tab(tab_id).await;
-                        let _ = self.activate_tab(&opener_id).await;
-                        return Ok(true);
+                    if let Ok(mut guard) = self.opener_tabs.lock() {
+                        guard.remove(tab_id);
                     }
+                    let opener_alive = self.repo.get_tab(&opener_id).await?.is_some();
+                    let _ = self.close_tab(tab_id).await;
+                    if opener_alive {
+                        let _ = self.activate_tab(&opener_id).await;
+                    }
+                    return Ok(true);
                 }
             } else if let Ok(mut hist) = self.nav_history.lock() {
                 if let Some(entry) = hist.get_mut(tab_id) {

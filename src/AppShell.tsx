@@ -556,14 +556,16 @@ export function AppShell({ bindings }: { bindings?: Unit6PublishingBindings } = 
     };
   }, [isTauriEnv, st.setDarkMode]);
 
-  // fx_overlay 상단 로딩바(4px 전용)·다크모드 동기화 (평상시는 OS hide() 강제 보장)
+  // fx_overlay 상단 로딩바(4px 전용)·다크모드 동기화 (평상시 hide()는 FxOverlayWindowApp이 커튼·드래그 상태를 종합해 단일 수행)
   useEffect(() => {
     if (!isTauriEnv) return;
     document.documentElement.setAttribute('data-theme', st.darkMode ? 'dark' : 'light');
     if (isLoadingAnyTab) {
-      void browserApi
-        .syncFxOverlay(true, 'loading_bar', { suppressAutoFeedback: true })
-        .catch(() => {});
+      if (!st.isSplitResizing) {
+        void browserApi
+          .syncFxOverlay(true, 'loading_bar', { suppressAutoFeedback: true })
+          .catch(() => {});
+      }
       void emitTo('fx_overlay', 'browser:fx_state', {
         loading: true,
         darkMode: st.darkMode,
@@ -574,16 +576,6 @@ export function AppShell({ bindings }: { bindings?: Unit6PublishingBindings } = 
       loading: false,
       darkMode: st.darkMode,
     }).catch(() => {});
-    const backupHideTimer = window.setTimeout(() => {
-      if (!st.isSplitResizing) {
-        void browserApi
-          .syncFxOverlay(false, 'hidden', { suppressAutoFeedback: true })
-          .catch(() => {});
-      }
-    }, 300);
-    return () => {
-      window.clearTimeout(backupHideTimer);
-    };
   }, [isTauriEnv, isLoadingAnyTab, st.darkMode, st.isSplitResizing]);
 
   // 2분할 플로팅 바 창 상태 동기화 및 명령 수신

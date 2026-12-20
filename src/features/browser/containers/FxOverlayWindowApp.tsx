@@ -123,10 +123,6 @@ export function FxOverlayWindowApp() {
       void browserApi
         .syncFxOverlay(false, 'hidden', { suppressAutoFeedback: true })
         .catch(() => {});
-    } else if (overlayMode === 'loading_bar') {
-      void browserApi
-        .syncFxOverlay(true, 'loading_bar', { suppressAutoFeedback: true })
-        .catch(() => {});
     }
   }, [overlayMode]);
 
