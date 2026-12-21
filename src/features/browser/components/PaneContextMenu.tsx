@@ -123,14 +123,17 @@ export function PaneContextMenu({
         <Plus className="w-3.5 h-3.5 text-[var(--text-muted)]" strokeWidth={1.5} />
         <span>새 탭에서 열기</span>
       </button>
-      <button
-        type="button"
-        onClick={handleToggleSplitClick}
-        className="w-full h-7 px-2.5 rounded-lg flex items-center gap-2.5 hover:bg-[var(--bg-subtle)]"
-      >
-        <Columns className="w-3.5 h-3.5 text-[var(--text-muted)]" strokeWidth={1.5} />
-        <span>{splitTabId ? '화면 분할 닫기' : '화면 분할'}</span>
-      </button>
+      {/* 화면 분할(2-Pane) 임시 비활성화 */}
+      {false && (
+        <button
+          type="button"
+          onClick={handleToggleSplitClick}
+          className="w-full h-7 px-2.5 rounded-lg flex items-center gap-2.5 hover:bg-[var(--bg-subtle)]"
+        >
+          <Columns className="w-3.5 h-3.5 text-[var(--text-muted)]" strokeWidth={1.5} />
+          <span>{splitTabId ? '화면 분할 닫기' : '화면 분할'}</span>
+        </button>
+      )}
       {onCloseTab && (
         <button
           type="button"

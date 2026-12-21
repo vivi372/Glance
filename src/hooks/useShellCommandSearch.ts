@@ -57,7 +57,6 @@ export function useShellCommandSearch({
     const browserActions = [
       { id: 'translate', label: activeTab?.translated ? '원문 보기' : '페이지 번역', sub: '브라우저 액션', badge: '실행' },
       { id: 'reader', label: '리더 모드 전환', sub: '브라우저 액션', badge: '실행' },
-      { id: 'split', label: '2분할 화면 전환', sub: '브라우저 액션', badge: '실행' },
       { id: 'distraction-exception', label: '방해 요소 숨기기 예외 추가', sub: '브라우저 액션', badge: '실행' },
       { id: 'boosts', label: 'Boosts 실행 및 관리', sub: '브라우저 액션', badge: '실행' },
       { id: 'external', label: '외부 기본 브라우저로 열기', sub: '브라우저 액션', badge: '실행' },

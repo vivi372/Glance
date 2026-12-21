@@ -49,6 +49,7 @@ fn url_판별_및_비허용_스킴_차단이_동작한다() {
 }
 
 #[tokio::test]
+#[ignore = "화면 분할(2-Pane) 임시 비활성화 (추후 재개 시 활성화)"]
 async fn 이분할_최소폭_가드_및_포커스_전환이_동작한다() {
     let Some((service, repo, webview, _)) = create_test_browser().await else {
         panic!("브라우저 테스트 서비스 생성 실패");
@@ -176,6 +177,7 @@ async fn 로드_완료시_타임아웃이_취소되고_크래시_보고시_이�
 }
 
 #[tokio::test]
+#[ignore = "화면 분할(2-Pane) 임시 비활성화 (추후 재개 시 활성화)"]
 async fn 육백사십픽셀_미만_이분할_가드_및_가시성_프리뷰닫기_번역거부를_검증한다() {
     let Some((service, repo, webview, emitter)) = create_test_browser().await else {
         panic!("브라우저 테스트 서비스 생성 실패");
@@ -269,6 +271,7 @@ async fn 육백사십픽셀_미만_이분할_가드_및_가시성_프리뷰닫�
 }
 
 #[tokio::test]
+#[ignore = "화면 분할(2-Pane) 임시 비활성화 (추후 재개 시 활성화)"]
 async fn 타임아웃_취소_비활성탭_가시성_및_동적_광고차단_직렬화를_검증한다() {
     let Some((service, repo, webview, emitter)) = create_test_browser().await else {
         panic!("브라우저 테스트 서비스 생성 실패");
@@ -780,6 +783,7 @@ async fn 유닛3_세부_경계값_업서트갱신_파일보존_세션동기화_�
 }
 
 #[tokio::test]
+#[ignore = "화면 분할(2-Pane) 임시 비활성화 (추후 재개 시 활성화)"]
 async fn 에이전트_switch_tab_2분할_포커스전환_및_절전탭_재로드를_검증한다() {
     let Ok(pool) = crate::shared::db::init_in_memory_pool().await else {
         panic!("인메모리 DB 생성 실패");
@@ -979,4 +983,33 @@ async fn 리다이렉트_파생탭은_초기_뒤로가기시_닫히고_사용자
     service.record_opener_tab(&orphan.id, "non-existent-opener-id");
     assert!(service.history_action(&orphan.id, HistoryAction::Back).await.is_ok());
     assert!(repo.get_tab(&orphan.id).await.ok().flatten().is_none());
+}
+
+#[tokio::test]
+async fn 화면_분할_임시_비활성화_시_단일_풀사이즈_상태로_정규화된다() {
+    let Some((service, _, _, _)) = create_test_browser().await else {
+        panic!("브라우저 테스트 서비스 생성 실패");
+    };
+    let Ok(t1) = service
+        .create_tab(Some("https://one.example.com".to_string()), None, Some(true))
+        .await
+    else {
+        panic!("탭 1 생성 실패");
+    };
+    let Ok(t2) = service
+        .create_tab(Some("https://two.example.com".to_string()), None, Some(false))
+        .await
+    else {
+        panic!("탭 2 생성 실패");
+    };
+    let Ok(state) = service
+        .set_split_view(true, Some(t2.id.clone()), Some(FocusedPane::Right), Some(0.4))
+        .await
+    else {
+        panic!("set_split_view 호출 실패");
+    };
+    assert!(!state.enabled);
+    assert!(state.split_tab_id.is_none());
+    assert_eq!(state.focused_pane, FocusedPane::Left);
+    assert_eq!(state.active_tab_id.as_deref(), Some(t1.id.as_str()));
 }

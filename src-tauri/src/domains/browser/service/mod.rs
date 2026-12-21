@@ -15,6 +15,8 @@ use crate::shared::error::{AppError, AppResult};
 
 const MIN_PANE_WIDTH: f64 = 320.0;
 const NAVIGATION_TIMEOUT_SECS: u64 = 15;
+/// 추후 화면 분할 재개 전까지 임시 비활성화 플래그 (`false`: 단일 풀사이즈 격리)
+pub const SPLIT_FEATURE_ENABLED: bool = false;
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
@@ -463,13 +465,17 @@ impl BrowserService {
             }
         }
         if activate.unwrap_or(true) {
-            let split_replace_pane = self.state.lock().ok().and_then(|g| {
-                if g.split_enabled && g.viewport_bounds.width >= MIN_PANE_WIDTH * 2.0 {
-                    Some(g.focused_pane)
-                } else {
-                    None
-                }
-            });
+            let split_replace_pane = if SPLIT_FEATURE_ENABLED {
+                self.state.lock().ok().and_then(|g| {
+                    if g.split_enabled && g.viewport_bounds.width >= MIN_PANE_WIDTH * 2.0 {
+                        Some(g.focused_pane)
+                    } else {
+                        None
+                    }
+                })
+            } else {
+                None
+            };
             if let Some(target_pane) = split_replace_pane {
                 let (left_id, right_id, left_bounds, right_bounds, global_visible) = {
                     let mut guard = self
@@ -876,6 +882,7 @@ impl BrowserService {
         focused_pane: Option<FocusedPane>,
         split_ratio: Option<f64>,
     ) -> AppResult<SplitStateDto> {
+        let enabled = enabled && SPLIT_FEATURE_ENABLED;
         if enabled {
             let candidate_right = {
                 let guard = self
@@ -1084,7 +1091,8 @@ impl BrowserService {
                 .state
                 .lock()
                 .map_err(|_| AppError::internal_toast("분할 상태를 읽을 수 없습니다."))?;
-            let can_show = guard.split_enabled
+            let can_show = SPLIT_FEATURE_ENABLED
+                && guard.split_enabled
                 && guard.webview_visible
                 && !guard.split_bars_suppressed
                 && guard.viewport_bounds.width >= MIN_PANE_WIDTH * 2.0;
