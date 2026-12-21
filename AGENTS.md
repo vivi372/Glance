@@ -6,10 +6,10 @@
 
 ## PART 1. 에이전트 협업 및 2단계 임시 명세 워크플로우
 
-### 1. 역할 구분 및 브랜치 전략 (`main` / `develop` / `feat`)
-- Unit N 구현 시 `develop`에서 `feat/unit-N` 작업 브랜치를 분기하여 개발하고, `feat/unit-N → develop` PR을 통해 검증·머지한다. (`develop → main` 병합은 배포·릴리스 시점에 사용자가 직접 수행한다.)
-- **개발 에이전트**: 마일스톤 확인, 작업 브랜치 분기, 노트북 명세 질의 및 임시 명세 저장/분할 병합/잠금/삭제, 코드 구현·수정(유일한 수정 주체), 커밋·푸시 및 PR 생성·갱신(`gh pr create` / `gh pr edit`), `HELPER_INDEX.md` 및 `logs/YYYY-MM-DD.md` 기록, `agy` CLI 테스터 호출을 담당한다.
-- **테스터 겸 코드리뷰 에이전트 (`agy --dangerously-skip-permissions --model gemini-helium-medium -p`)**: `CURRENT_UNIT_SPEC.md`, `CURRENT_TEST_SPEC.md` 및 아래 `PART 2 코드 컨벤션`을 기준으로 PR 변경분(`gh pr diff` / `git diff develop...HEAD`)과 구현 결과를 직접 검증하고, `gh pr comment`로 판정 결과를 기록한다. *(전역 CLI `settings.json` 사전 허용 대신 headless 실행 시에만 `--dangerously-skip-permissions`를 명시하고, 테스터 모델은 `gemini-helium-medium`으로 고정한다.)*
+### 1. 역할 구분 및 브랜치 전략 (`main` / `develop` / `feat` / `fix`)
+- 작업 단위 식별자 `<TASK_ID>`(브랜치 슬러그, 예: `split-overlay-refactor`, `fix-tab-history`)를 기준으로 `develop`에서 `feat/<TASK_ID>` 또는 `fix/<TASK_ID>` 브랜치를 분기하여 개발하고, `feat/<TASK_ID> → develop` 또는 `fix/<TASK_ID> → develop` PR을 통해 검증·머지한다. (`develop → main` 병합은 배포·릴리스 시점에 사용자가 직접 수행한다.)
+- **개발 에이전트**: 마일스톤·작업 범위 확인, 작업 브랜치 분기, 노트북 명세 질의 및 임시 명세 저장/분할 병합/잠금/삭제, 코드 구현·수정(유일한 수정 주체), `verify-gate` 실행 및 `verify-report.json` 검증, 커밋·푸시 및 PR 생성·갱신(`gh pr create` / `gh pr edit`), `HELPER_INDEX.md` 및 `logs/YYYY-MM-DD.md` 기록, `agy` CLI 테스터 호출을 담당한다.
+- **테스터 겸 코드리뷰 에이전트 (`agy --dangerously-skip-permissions --model gemini-hydrogen-medium -p`)**: `CURRENT_UNIT_SPEC.md`, `CURRENT_TEST_SPEC.md` 및 아래 `PART 2 코드 컨벤션`을 기준으로 PR 변경분(`gh pr diff` / `git diff develop...HEAD`)과 구현 결과를 직접 검증하고, `gh pr comment`로 판정 결과를 기록한다. *(전역 CLI `settings.json` 사전 허용 대신 headless 실행 시에만 `--dangerously-skip-permissions`를 명시하고, 테스터 모델은 `gemini-hydrogen-medium`으로 고정한다.)*
 - **직접 수정 및 대안 코드 제시 금지**: 테스터 에이전트는 어떠한 코드도 직접 수정할 수 없으며, `FAIL` 리포트 시 구체적인 대안 코드를 작성하지 않고 문제 위치·현상·원인·수정 방향만 전달한다.
 - **검증 제외 항목**: `HELPER_INDEX.md`와 `logs/YYYY-MM-DD.md`는 개발 에이전트의 작업 기록 규칙이므로 테스터 검증 대상에서 제외한다.
 
@@ -18,36 +18,41 @@
 - **`.gitignore` 포함**: `CURRENT_UNIT_SPEC.md`와 `CURRENT_TEST_SPEC.md`는 모두 임시 작업 파일이므로 루트 `.gitignore`에 반드시 포함하여 실수로 Git 스테이징·커밋되지 않도록 보호한다.
 
 #### 1단계 — 개발 명세 확보 및 분할 수신 루프 (`CURRENT_UNIT_SPEC.md`)
-- 개발 에이전트는 `develop`에서 `feat/unit-N` 브랜치를 분기하고 로컬 구현 마일스톤에서 진행할 미완료 `Unit N`을 파악한 뒤, 노트북에 **반드시 `"UnitN에 대한 개발명세를 알려주세요"`** 문구만 질의한다(임의의 부가 설명·설계 추측 금지).
-- 응답을 `CURRENT_UNIT_SPEC.md`에 저장한다. 응답에 `[1/M]` 형태의 분할 헤더가 포함된 경우, 마지막 파트(`[M/M]`)를 받을 때까지 `"UnitN 개발명세 [k/M] 이어서 알려주세요"`(`k=2..M`) 고정 문구로 루프 질의하여 `CURRENT_UNIT_SPEC.md`에 순서대로 이어 붙인다(Append).
+- 개발 에이전트는 `develop`에서 `feat/<TASK_ID>` 또는 `fix/<TASK_ID>` 브랜치를 분기한 뒤, 노트북에 **반드시 `"[AGENT_REQ: DEV_SPEC] 작업 범위/현상: (사용자가 요청한 문제 현상 및 수정 목표 원문)"`** 형식으로만 질의한다(임의의 설계 추측·불필요한 부가 설명 금지).
+- 응답을 `CURRENT_UNIT_SPEC.md`에 저장한다. 응답에 `[1/M]` 형태의 분할 헤더가 포함된 경우, 마지막 파트(`[M/M]`)를 받을 때까지 **`"[AGENT_REQ: DEV_SPEC_CONT] <TASK_ID> [k/M]"`**(`k=2..M`) 고정 태그 문구로 루프 질의하여 `CURRENT_UNIT_SPEC.md`에 순서대로 이어 붙인다(Append).
 - **`attrib +R CURRENT_UNIT_SPEC.md` 읽기 전용 잠금은 모든 파트의 수신·병합이 완료된 직후에만 실행**한다. (단일 응답인 경우 저장 직후 잠금)
 
-#### 1.5단계 — 구현 전 플랜 수립 및 인터뷰 게이트 (필수 · 턴 종료 강제)
+#### 1.5단계 — 구현 전 플랜 수립 및 인터뷰 이중 잠금 게이트 (필수 · 턴 종료 강제)
 - `CURRENT_UNIT_SPEC.md` 저장·잠금 직후 **같은 턴에서 절대 코드·파일 수정 도구를 호출하거나 구현에 들어가지 않는다.**
-- 내부 사고(`thought`)나 체크리스트(`update_steps`) 갱신만으로는 플랜 제시로 인정되지 않는다. 반드시 **피드백 요청 아티팩트(`RequestFeedback: true`) 또는 대화 응답 본문**으로 구현 계획을 사용자에게 직접 보여준다.
-- 모호한 지점·설계 선택·엣지케이스 질문(특이사항이 없더라도 구현 승인 요청)을 `ask_question` 도구 또는 응답 본문으로 함께 제시한 뒤 **즉시 턴을 종료**한다.
-- 사용자의 명시적 승인("진행", "OK" 등) 및 답변을 받은 **다음 턴**부터만 구현을 시작한다.
+- 내부 사고(`thought`)나 체크리스트(`update_steps`) 갱신만으로는 플랜 제시로 인정되지 않는다. 반드시 **피드백 요청 아티팩트(`RequestFeedback: true`)와 대화 응답 본문 요약**으로 구현 계획을 사용자에게 직접 보여준다.
+- **이중 잠금(설계 선택 ≠ 구현 승인)**: `ask_question` 도구로 받은 답변은 **설계 방향 선택**일 뿐 구현 승인으로 간주하지 않는다. 답변을 반영한 최종 플랜과 진행 타이밍을 사용자가 **명시적으로 확정("구현 시작", "진행", "OK" 등)**한 **다음 턴**부터만 코드를 수정한다.
+- 모호한 지점·설계 선택·엣지케이스 질문(특이사항이 없더라도 최종 플랜 승인 요청)을 제시한 뒤에는 **즉시 턴을 종료**한다.
 - **엣지케이스 및 실환경 리스크 자가 도출 의무**: 구현 계획 작성 시 정상 경로(Happy Path)만 나열하지 않고, 아래 4가지를 반드시 포함해 검토한 뒤 모호한 지점은 질문 단계에서 사용자에게 확인한다.
   - **대칭 생명주기**: 생성·열기·시작에 대응하는 닫기·취소·중단·정리·재시작 복원이 모두 정의되었는가?
   - **포커스·경합·경계 조건**: 포커스 이탈/전환 중 입력·단축키, 연타·중복 호출, 빈 상태·실패 상태가 어떻게 처리되는가?
   - **실환경 전이 리스크**: Mock이 아닌 실제 런타임(실 IPC, 실 DB 영속화, OS 창/뷰 생명주기, 비동기 타이밍)에서 달라질 지점은 없는가?
   - **기존 상태 치환**: 기존 로컬 상태·임시 폴백·더미 데이터와 충돌하거나 이중 동작할 여지는 없는가?
 
-#### 2단계 — PR 오픈 전 자가 점검, PR 오픈 및 테스터 검증 명세 (`CURRENT_TEST_SPEC.md`)
-- **PR 오픈 전 1회 자가 체크리스트 점검 (필수)**: 구현 완료 후 커밋·푸시 및 `gh pr create` 직전에 아래 항목을 1회 자가 점검하고 통과한 뒤에만 PR을 오픈한다.
+#### 2단계 — 데이터 기반 검증 게이트(`verify-gate`), PR 오픈 및 테스터 검증 명세 (`CURRENT_TEST_SPEC.md`)
+- **REQ 1:1 매핑 및 `verify-report.json` 필수 게이트**:
+  - 명세의 모든 `REQ-xx` 항목은 E2E 테스트 `it("REQ-01: ...")`와 **1:1로 매핑**해 작성한다.
+  - 개발 에이전트의 자연어 "완료/통과" 보고는 판정 근거로 인정하지 않는다. 반드시 검증 스크립트(`verify-gate`)가 직접 생성한 **`verify-report.json`과 프로세스 종료 코드(`exit 0/1`)**로만 통과 여부를 판정한다.
+  - **명령 종료 코드가 `0`이 아니거나 출력이 비어 있으면 무조건 `FAIL`로 간주**한다(예: 로그 파일 미발견·빈 결과·경로 오류를 "에러 없음"으로 처리 금지).
+  - **`verify-report.json` 상태가 `PASS`이고 `commitHead` 필드가 현재 `git rev-parse HEAD`와 일치할 때만** 푸시 및 `gh pr create --base develop`을 허용한다.
+- **PR 오픈 전 1회 자가 체크리스트 점검 (필수)**: `verify-gate` 통과 및 PR 오픈 직전에 아래 항목을 1회 자가 점검한다.
   - **보안·경계**: `CURRENT_UNIT_SPEC.md`의 보안 게이트 순서, 민감 정보 `***` / `[MASKED]` 치환, 경로 검증 가드(`Path Guard`) 누락 여부
   - **아키텍처 경계**: 단방향 계층 위반(`clients → domains` 역참조, 타 도메인 테이블 직접 SQL 접근, 프론트 `features/` 간 직접 `import`), 핵심 모듈 서브모듈 분할 및 테스트 파일 분리 준수 여부
   - **안정성·추적성**: Rust 프로덕션 코드 `unwrap()`/`expect()` 미사용, `traceId` 전파 및 필수 로그(`layer`, `windowLabel` 포함) 누락 여부, `[TEMP_DBG]` 임시 디버그 로그 잔존 여부
   - **대칭 동작·이중 상태 금지**: 모든 기능의 반대 동작(닫기·취소·복구·재시작 영속화)과 포커스 전환 시 동작을 확인했으며, 기존 로컬 상태·임시 폴백·더미 코드가 남아 있지 않은지 점검한다.
   - **검증 범위 및 실환경 동선 E2E**: 경계값·실패·비동기 중단(`Cancellation`)·타임아웃 단위 테스트 및 정적 검사(빌드·린트·타입체크) 통과뿐 아니라, 실제 빌드된 앱을 구동해 실사용 연속 동선(진입 → 조작 → 포커스 전환 → 종료/복원)과 런타임 로그(에러 0건, `traceId`·`layer`·`windowLabel`·매개변수·리턴 요약·`elapsedMs` 기록, 민감 정보 마스킹)를 확인한다.
-- 자가 점검을 통과하면 개발 에이전트는 **테스터 호출 직전**에 구현 내용을 한글 커밋 메시지로 커밋·푸시하고, `gh pr create --base develop`으로 PR 본문을 작성해 PR을 오픈한다.
+- 위 게이트와 자가 점검을 모두 통과하면 개발 에이전트는 **테스터 호출 직전**에 구현 내용을 한글 커밋 메시지로 커밋·푸시(`verify-report.json`의 `commitHead`와 현재 `HEAD` 일치 확인)하고, `gh pr create --base develop`으로 PR 본문을 작성해 PR을 오픈한다.
 - **PR 본문 고위험 리뷰 포인트 필수 기재**: `gh pr create --base develop` 시 일반 요약 외에 아래 5가지 항목을 별도 섹션으로 반드시 작성한다. (해당 사항이 없으면 `'해당 없음'` 표기)
   1. DB 스키마·데이터 변경
   2. 보안·권한·민감 정보 마스킹·경로 가드
   3. 비동기 중단·타임아웃·프로세스 회수
-  4. 타 Unit 임시 폴백
+  4. 타 Unit/작업 임시 폴백
   5. 수동·E2E 필수 확인 항목
-- 이어서 `"UnitN에 대한 테스트 명세를 알려주세요"`로 질의해 `CURRENT_TEST_SPEC.md`에 저장한다. 응답에 `[1/M]` 분할 헤더가 포함된 경우, `"UnitN 테스트 명세 [k/M] 이어서 알려주세요"`로 `[M/M]`까지 순차 병합한 뒤 `attrib +R CURRENT_TEST_SPEC.md`를 실행하고 `agy --dangerously-skip-permissions --model gemini-helium-medium -p`를 호출한다.
+- 이어서 **`"[AGENT_REQ: TEST_SPEC] 작업 범위/현상: (사용자가 요청한 문제 현상 및 수정 목표 원문)"`** 형식으로 질의해 `CURRENT_TEST_SPEC.md`에 저장한다. 응답에 `[1/M]` 분할 헤더가 포함된 경우, **`"[AGENT_REQ: TEST_SPEC_CONT] <TASK_ID> [k/M]"`**로 `[M/M]`까지 순차 병합한 뒤 `attrib +R CURRENT_TEST_SPEC.md`를 실행하고 `agy --dangerously-skip-permissions --model gemini-hydrogen-medium -p`를 호출한다.
 
 #### 임시 명세(`CURRENT_UNIT_SPEC.md`, `CURRENT_TEST_SPEC.md`) 표기 해석 규칙
 - 본문이나 코드 블록에 `$$...$$`가 포함된 경우, MCP 문서 전달 과정에서 대괄호(`[...]`)가 변환된 표기이므로 문맥에 맞게 원래 형태로 해석한다.
@@ -62,14 +67,14 @@
   - `PASS` 시: `gh pr comment <PR번호>`로 `[PASS - N/4회차]` 헤더와 함께 검증 완료 범위·수동 확인 필요 항목을 작성한다.
   - *(예외: 이번 Unit 범위 밖의 잔여 결함이나 후속 과제는 필요 시 `gh issue create`로 별도 이슈화할 수 있다.)*
 - **수정 커밋·푸시 및 재검증 (`--conversation` / `-r`)**:
-  - `FAIL` 피드백 시 `feat/unit-N`에서 수정 후 커밋·푸시하고 `--conversation` (`-r`) 옵션으로 기존 테스터 세션을 재호출한다.
+  - `FAIL` 피드백 시 해당 작업 브랜치(`feat/<TASK_ID>` 또는 `fix/<TASK_ID>`)에서 수정 후 `verify-gate` 재통과·커밋·푸시하고 `--conversation` (`-r`) 옵션으로 기존 테스터 세션을 재호출한다.
   - 수정 → 재검증 핑퐁 횟수는 **최대 4회**로 제한한다. **4회 이내에 PASS를 받지 못한 경우**, 추가 수정·커밋·재검증을 임의로 계속하지 않고 **즉시 루프를 중단**한 뒤 누적된 `FAIL` 리포트와 미해결 원인을 사용자에게 보고한다.
 
-### 4. Unit 완료 및 PR 마무리 절차
-1. 로컬 구현 마일스톤에서 완료한 `Unit N` 항목을 체크(`- [x]`)한다.
+### 4. 작업 완료 및 PR 마무리 절차
+1. 로컬 구현 마일스톤에서 완료한 `<TASK_ID>` 항목을 체크(`- [x]`)한다.
 2. 루트의 `CURRENT_UNIT_SPEC.md`와 `CURRENT_TEST_SPEC.md` 모두 읽기 전용 속성을 해제(`attrib -R`)한 뒤 **반드시 삭제**한다.
 3. `logs/YYYY-MM-DD.md`에 변경 내역, 실행 커맨드 이력, `git diff --stat` 결과를 기록한다.
-4. 위 마무리 변경 사항을 **한글 커밋 메시지**로 같은 `feat/unit-N` PR 브랜치에 커밋·푸시한다.
+4. 위 마무리 변경 사항을 **한글 커밋 메시지**로 같은 작업 브랜치(`feat/<TASK_ID>` 또는 `fix/<TASK_ID>`)에 커밋·푸시한다.
 5. **PR 본문 최신화 (`gh pr edit`)**: 핑퐁 과정에서 변경·추가된 고위험 리뷰 포인트와 테스터가 `PASS` 코멘트로 전달한 수동/E2E 확인 필요 항목을 반영해 `gh pr edit`으로 PR 본문을 최신화한다. *(PR 머지는 사용자가 직접 수행)*
 
 ---
