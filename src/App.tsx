@@ -135,7 +135,7 @@ export function App() {
       onToggleAlwaysOnTop: (pinned) =>
         guardTauri(async () => {
           const next = await dockNav.toggleAlwaysOnTop(pinned);
-          await providerSettings.updateSettings({ alwaysOnTop: next });
+          await generalSettings.updatePatch({ alwaysOnTop: next });
           return next;
         }),
       onFindInPage: (tabId, query, forward) =>

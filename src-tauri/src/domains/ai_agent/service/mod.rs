@@ -780,7 +780,7 @@ pub(super) fn emit_error_finish(
 mod pipeline;
 mod tool_loop;
 
-use pipeline::{find_tab_meta, provider_keyring_account, run_task_pipeline, PipelineDeps};
+use pipeline::{find_tab_meta, run_task_pipeline, PipelineDeps};
 
 #[cfg(test)]
 mod tests;
