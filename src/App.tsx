@@ -61,7 +61,8 @@ export function App() {
   const audibleByTab = useBrowserStore((s) => s.audibleByTab);
   const zoomByTab = useBrowserStore((s) => s.zoomByTab);
   const findResult = useBrowserStore((s) => s.findResult);
-  const providers = useSettingsStore((s) => s.providers);
+  const defaultProvider = useSettingsStore((s) => s.defaultProvider);
+  const visionProvider = useSettingsStore((s) => s.visionProvider);
   const blockedDomains = useSettingsStore((s) => s.blockedDomains);
   const sitePermissions = useSettingsStore((s) => s.sitePermissions);
   const setInternalModalOpen = useBrowserStore((s) => s.setInternalModalOpen);
@@ -226,7 +227,8 @@ export function App() {
       syncedGroups: groups,
       syncedSplitState: splitState,
       syncedBoosts: boosts,
-      syncedProviders: providers,
+      syncedDefaultProvider: defaultProvider,
+      syncedVisionProvider: visionProvider,
       syncedBlockedDomains: blockedDomains,
       syncedSitePermissions: sitePermissions,
       syncedDownloads: downloads.items,
@@ -308,7 +310,6 @@ export function App() {
       miniPreview,
       privacySettings,
       providerSettings,
-      providers,
       readerContent,
       sitePermissions,
       splitState,

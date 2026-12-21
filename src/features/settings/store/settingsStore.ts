@@ -10,7 +10,8 @@ import type {
 export interface SettingsState {
   settings: AppSettingsDto;
   resolvedTheme: ResolvedTheme;
-  providers: ProviderConfigDto[];
+  defaultProvider: ProviderConfigDto;
+  visionProvider: ProviderConfigDto;
   blockedDomains: BlockedDomainDto[];
   sitePermissions: SitePermissionDto[];
   connectionTestResult: { ok: boolean; latencyMs: number; message: string } | null;
@@ -20,7 +21,8 @@ export interface SettingsState {
   hydrateSettings: (
     settings: AppSettingsDto,
     resolvedTheme: ResolvedTheme,
-    providers: ProviderConfigDto[],
+    defaultProvider: ProviderConfigDto,
+    visionProvider: ProviderConfigDto,
   ) => void;
   applySettingsUpdate: (settings: AppSettingsDto, resolvedTheme: ResolvedTheme) => void;
   setResolvedTheme: (resolvedTheme: ResolvedTheme) => void;
@@ -40,6 +42,7 @@ export const DEFAULT_APP_SETTINGS: AppSettingsDto = {
   adblockEnabled: true,
   adblockExceptions: [],
   autoSwitchVision: true,
+  visionUseSameAsDefault: true,
   defaultSearchEngine: 'google',
   activeProvider: 'openai_compat',
   activeModel: 'gpt-4o-mini',
@@ -48,18 +51,31 @@ export const DEFAULT_APP_SETTINGS: AppSettingsDto = {
   quickTemplates: [],
 };
 
+export const DEFAULT_PROVIDER_SLOT: ProviderConfigDto = {
+  providerType: 'openai_compat',
+  model: 'gpt-4o-mini',
+  hasApiKey: false,
+};
+
+export const DEFAULT_VISION_SLOT: ProviderConfigDto = {
+  providerType: 'gemini',
+  model: 'gemini-2.5-flash',
+  hasApiKey: false,
+};
+
 export const useSettingsStore = create<SettingsState>((set) => ({
   settings: DEFAULT_APP_SETTINGS,
   resolvedTheme: 'light',
-  providers: [],
+  defaultProvider: DEFAULT_PROVIDER_SLOT,
+  visionProvider: DEFAULT_VISION_SLOT,
   blockedDomains: [],
   sitePermissions: [],
   connectionTestResult: null,
   isTestingConnection: false,
   isSavingProvider: false,
 
-  hydrateSettings: (settings, resolvedTheme, providers) =>
-    set({ settings, resolvedTheme, providers }),
+  hydrateSettings: (settings, resolvedTheme, defaultProvider, visionProvider) =>
+    set({ settings, resolvedTheme, defaultProvider, visionProvider }),
 
   applySettingsUpdate: (settings, resolvedTheme) => set({ settings, resolvedTheme }),
 
@@ -74,7 +90,8 @@ export const useSettingsStore = create<SettingsState>((set) => ({
     set({
       settings: DEFAULT_APP_SETTINGS,
       resolvedTheme: 'light',
-      providers: [],
+      defaultProvider: DEFAULT_PROVIDER_SLOT,
+      visionProvider: DEFAULT_VISION_SLOT,
       blockedDomains: [],
       sitePermissions: [],
       connectionTestResult: null,

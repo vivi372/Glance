@@ -76,11 +76,45 @@ async fn 프로바이더_저장시_api키는_키링에만_보관되고_조회응
     let serialized = serde_json::to_string(&all).unwrap_or_default();
     assert!(!serialized.contains("AIzaSySecretKey12345"));
 
-    let gemini = all
-        .providers
-        .iter()
-        .find(|p| p.provider_type == ProviderType::Gemini);
-    assert!(gemini.is_some_and(|p| p.has_api_key && p.is_active));
+    let gemini = &all.default_provider;
+    assert_eq!(gemini.provider_type, ProviderType::Gemini);
+    assert!(gemini.has_api_key);
+
+    // 2슬롯(vision) 분리 저장 및 빈 키 재사용 확인
+    let saved_vision = service
+        .save_provider_for_role(
+            super::ProviderRole::Vision,
+            ProviderType::OpenaiCompat,
+            None,
+            "gpt-4o".to_string(),
+            Some("sk-vision-secret-999".to_string()),
+            false,
+            "test-trace-v",
+        )
+        .await;
+    assert!(saved_vision.is_ok());
+
+    let test_res = service
+        .test_connection_for_role(
+            super::ProviderRole::Vision,
+            ProviderType::OpenaiCompat,
+            None,
+            "gpt-4o".to_string(),
+            None,
+        )
+        .await;
+    assert!(test_res.is_ok_and(|r| r.ok && r.latency_ms == 42));
+
+    let refreshed = service.get_all().await;
+    assert!(refreshed.is_ok());
+    let Ok(refreshed) = refreshed else { return };
+    assert_eq!(refreshed.vision_provider.provider_type, ProviderType::OpenaiCompat);
+    assert_eq!(refreshed.vision_provider.model, "gpt-4o");
+    assert!(refreshed.vision_provider.has_api_key);
+    assert_eq!(refreshed.vision_provider.last_latency_ms, Some(42));
+    assert!(!serde_json::to_string(&refreshed)
+        .unwrap_or_default()
+        .contains("sk-vision-secret-999"));
 }
 
 #[tokio::test]

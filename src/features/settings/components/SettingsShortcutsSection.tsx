@@ -1,25 +1,40 @@
+import { SHORTCUT_GROUPS } from './settingsConstants';
+
+/**
+ * 읽기 전용 단축키 키캡 가이드 섹션.
+ */
 export function SettingsShortcutsSection() {
   return (
-            <div className="max-w-lg space-y-6">
-              <h1 className="text-[16px] font-semibold tracking-[-0.02em]">단축키</h1>
-              <div className="divide-y divide-[var(--ring-subtle)]">
-                {[
-                  ['플로팅 커맨드 바 & AI (Tab/? 전환)', 'Ctrl + K'],
-                  ['AI 에디터 줄바꿈 / 멘션 호출', 'Ctrl + Enter / @'],
-                  ['주소 입력 및 인라인 자동완성', 'Ctrl + L'],
-                  ['비주얼 탭 스위처 (2축 스택 탐색)', 'Ctrl + Tab'],
-                  ['새 탭 열기 / 현재 탭 닫기', 'Ctrl + T / Ctrl + W'],
-                  ['닫은 탭 복구', 'Ctrl + Shift + T'],
-                  ['미니 팝업 프리뷰로 열기', 'Shift + Click'],
-                ].map(([label, keys]) => (
-                  <div key={label} className="py-2.5 flex items-center justify-between text-[13px]">
-                    <span>{label}</span>
-                    <span className="font-mono text-[11px] px-2 py-0.5 rounded bg-[var(--bg-subtle)] text-[var(--text-muted)]">
-                      {keys}
-                    </span>
+    <div className="space-y-4">
+      {SHORTCUT_GROUPS.map((group) => (
+        <div key={group.group} className="rounded-[20px] p-1.5 glance-tactile-card">
+          <div className="px-4 pt-3 pb-1.5">
+            <p className="text-[11.5px] font-semibold tracking-[-0.01em] text-[var(--text-muted)]">
+              {group.group}
+            </p>
+          </div>
+          <div className="space-y-0.5 pb-1">
+            {group.items.map((item, idx) => (
+              <div key={item.label}>
+                {idx > 0 && <div className="mx-4 h-px bg-[var(--ring-subtle)]" />}
+                <div className="px-4 py-3 flex items-center justify-between gap-4">
+                  <span className="text-[13px] font-medium">{item.label}</span>
+                  <div className="flex items-center gap-1 shrink-0">
+                    {item.keys.map((k) => (
+                      <kbd
+                        key={k}
+                        className="h-6 min-w-[26px] px-2 rounded-[7px] bg-[var(--bg-subtle)] text-[11px] font-mono font-medium text-[var(--text-primary)] inline-flex items-center justify-center glance-keycap"
+                      >
+                        {k}
+                      </kbd>
+                    ))}
                   </div>
-                ))}
+                </div>
               </div>
-            </div>
+            ))}
+          </div>
+        </div>
+      ))}
+    </div>
   );
 }

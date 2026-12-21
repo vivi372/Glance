@@ -17,6 +17,7 @@ import type {
   HitlApprovalRequestedPayload,
   OverlayState,
   ProviderConfigDto,
+  ProviderRole,
   ProviderType,
   ReaderContentDto,
   ResolvedTheme,
@@ -164,12 +165,14 @@ export interface Unit6PublishingBindings {
   ) => Promise<void> | void;
   onClearBrowsingData?: (opts: ClearBrowsingDataOptions) => Promise<void> | void;
   onTestProviderConnection?: (params: {
+    role?: ProviderRole;
     providerType: ProviderType;
     baseUrl?: string;
     model: string;
     apiKey?: string;
   }) => Promise<SettingsTestConnectionResponse | undefined> | void;
   onSaveProvider?: (params: {
+    role?: ProviderRole;
     providerType: ProviderType;
     baseUrl?: string;
     model: string;
@@ -191,7 +194,8 @@ export interface Unit6PublishingBindings {
   syncedTabs?: TabDto[];
   syncedGroups?: TabGroupDto[];
   syncedSplitState?: SplitStateDto;
-  syncedProviders?: ProviderConfigDto[];
+  syncedDefaultProvider?: ProviderConfigDto;
+  syncedVisionProvider?: ProviderConfigDto;
   syncedBlockedDomains?: BlockedDomainDto[];
   syncedSitePermissions?: SitePermissionDto[];
   syncedDownloads?: DownloadDto[];

@@ -119,7 +119,7 @@ describe('Glance Desktop E2E Smoke (DB 격리 + 실제 OS 입력)', () => {
         expect(closeRes?.success).toBe(false);
     });
 
-    it('6. 2분할 경계선 표시 및 혼합 조합 교체(Swap)·X 닫기가 정상 동작한다 (6, 7, 8)', async () => {
+    it('6. 화면 분할 임시 비활성화 상태에서 진입 경로가 숨겨지고 단일 풀사이즈로 유지된다', async () => {
         await switchToMainWindow();
         const extTab = await invokeTauri<{ tab: { id: string } }>('browser_create_tab', {
             url: `${srv.baseUrl}/`,
@@ -129,7 +129,7 @@ describe('Glance Desktop E2E Smoke (DB 격리 + 실제 OS 입력)', () => {
             url: 'glance://settings',
             activate: false,
         });
-        // 실제 dock ··· 메뉴의 '화면 분할' 버튼으로 2분할 진입 (UI-스토어-IPC 실동선 검증)
+        // dock ··· 메뉴에 '화면 분할' 항목이 노출되지 않아야 한다.
         await switchToDockWindow();
         const moreBtn = await browser.$('button[title="더보기"]');
         if (!(await browser.execute(() => Boolean(document.querySelector('[data-testid="dock-more-menu"]'))))) {
@@ -137,101 +137,22 @@ describe('Glance Desktop E2E Smoke (DB 격리 + 실제 OS 입력)', () => {
         }
         await browser.waitUntil(
             async () => browser.execute(() => Boolean(document.querySelector('[data-testid="dock-more-menu"]'))),
-            { timeout: 3000, timeoutMsg: '다크 모드 dock 더보기 메뉴가 열리지 않았습니다.' },
+            { timeout: 3000, timeoutMsg: 'dock 더보기 메뉴가 열리지 않았습니다.' },
         );
-        await browser.waitUntil(
-            async () =>
-                browser.execute(() => {
-                    const btns = Array.from(document.querySelectorAll('[data-testid="dock-more-menu"] button'));
-                    const splitBtn = btns.find((b) => b.textContent?.includes('화면 분할'));
-                    if (splitBtn) {
-                        (splitBtn as HTMLButtonElement).click();
-                        return true;
-                    }
-                    return false;
-                }),
-            { timeout: 4000, timeoutMsg: 'dock 더보기 메뉴에서 화면 분할 버튼을 찾지 못했습니다.' },
-        );
+        const hasSplitButton = await browser.execute(() => {
+            const btns = Array.from(document.querySelectorAll('[data-testid="dock-more-menu"] button'));
+            return btns.some((b) => b.textContent?.includes('화면 분할'));
+        });
+        expect(hasSplitButton).toBe(false);
         await switchToMainWindow();
 
-        await browser.waitUntil(
-            async () =>
-                browser.execute(
-                    () =>
-                        Boolean(document.querySelector('[data-testid="split-divider"]')) &&
-                        !document.querySelector('[data-testid="split-header-left"]') &&
-                        !document.querySelector('[data-testid="split-header-right"]'),
-                ),
-            {
-                timeout: 5000,
-                timeoutMsg: '2분할 경계선(divider)이 없거나 32px DOM 헤더가 남아 있습니다.',
-            },
-        );
-
-        const initialSplit = await getTabsState();
-        const initialLeftId = initialSplit.tabs.find((t) => t.isActive)?.id;
-        const initialRightId = initialSplit.splitState?.splitTabId;
-        expect(initialSplit.splitState?.enabled).toBe(true);
+        // 백엔드도 단일 풀사이즈 상태를 유지해야 한다.
+        const state = await getTabsState();
         expect(Boolean(extTab.tab.id)).toBe(true);
-
-        // 백엔드 오버레이 split_bar_right 창에서 [탭 변경] 클릭 -> 분할 선택 모드 오픈 & 중복 제외 확인
-        const foundRightBar = await switchToSplitBarRightWindow();
-        expect(foundRightBar).toBe(true);
-        await browser.waitUntil(
-            async () =>
-                browser.execute(() => Boolean(document.querySelector('[data-testid="split-change-tab-right"]'))),
-            { timeout: 4000, timeoutMsg: 'split_bar_right 창의 [탭 변경] 버튼이 렌더링되지 않았습니다.' },
-        );
-        await browser.execute(() => {
-            const btn = document.querySelector('[data-testid="split-change-tab-right"]') as HTMLButtonElement | null;
-            btn?.click();
-        });
-        await switchToMainWindow();
-        await browser.waitUntil(
-            async () =>
-                browser.execute(() => Boolean(document.querySelector('[data-testid="switcher-split-picker-banner"]'))),
-            { timeout: 4000, timeoutMsg: '분할 선택 모드 배너가 표시되지 않았습니다.' },
-        );
-        const pickerIds = await browser.execute(() =>
-            Array.from(document.querySelectorAll('[data-testid^="switcher-card-"]')).map((el) =>
-                el.getAttribute('data-testid')?.replace('switcher-card-', '') ?? '',
-            ),
-        );
-        expect(pickerIds.includes(initialLeftId ?? '__none__')).toBe(false);
-        expect(pickerIds.includes(initialRightId ?? '__none__')).toBe(false);
-        await browser.keys('Escape');
-        await browser.waitUntil(
-            async () =>
-                browser.execute(() => !document.querySelector('[data-testid="switcher-split-picker-banner"]')),
-            { timeout: 4000 },
-        );
-
-        // split_bar_right 좌우 교체(Swap) 버튼 클릭 후 백엔드 active/split 탭이 서로 교체되었는지 확인
-        await switchToSplitBarRightWindow();
-        await browser.execute(() => {
-            const btn = document.querySelector('[data-testid="split-swap-right"]') as HTMLButtonElement | null;
-            btn?.click();
-        });
-        await switchToMainWindow();
-        await browser.waitUntil(
-            async () => {
-                const st = await getTabsState();
-                return Boolean(st.splitState?.enabled && st.splitState?.splitTabId === initialLeftId);
-            },
-            { timeout: 5000, timeoutMsg: '2분할 교체(Swap) 후 백엔드 탭 배치가 갱신되지 않았습니다.' },
-        );
-
-        // split_bar_right 분할 닫기(X) 버튼 클릭 후 단일 모드로 복귀 확인
-        await switchToSplitBarRightWindow();
-        await browser.execute(() => {
-            const btn = document.querySelector('[data-testid="split-close-right"]') as HTMLButtonElement | null;
-            btn?.click();
-        });
-        await switchToMainWindow();
-        await browser.waitUntil(
-            async () => !(await getTabsState()).splitState?.enabled,
-            { timeout: 5000, timeoutMsg: '2분할 X 닫기 후 분할 모드가 해제되지 않았습니다.' },
-        );
+        expect(state.splitState?.enabled).toBe(false);
+        expect(
+            await browser.execute(() => !document.querySelector('[data-testid="split-divider"]')),
+        ).toBe(true);
     });
 
     it('7. 다크 모드 dock ··· 더보기 대비 및 독 주소창 자동완성 ArrowDown+Enter 이동이 동작한다', async () => {

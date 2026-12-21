@@ -819,27 +819,47 @@ pub(super) async fn run_task_pipeline(
         collected_contexts.first().is_some_and(|c| c.is_visual_limit),
     );
 
-    let mut active_provider = all_settings.settings.active_provider;
-    let mut active_model = all_settings.settings.active_model.clone();
+    let mut active_provider = all_settings.default_provider.provider_type;
+    let mut active_model = if all_settings.default_provider.model.trim().is_empty() {
+        all_settings.settings.active_model.clone()
+    } else {
+        all_settings.default_provider.model.clone()
+    };
+    let mut active_base_url = all_settings.default_provider.base_url.clone();
     let mut switched_info: Option<SwitchedModelInfo> = None;
     let mut vision_jpeg_b64 = req.region_crop_base64.clone();
 
     if let Some(reason) = vision_reason {
         if all_settings.settings.auto_switch_vision {
-            if let Some(ref g_key) = gemini_key {
-                let _ = g_key;
-                let gemini_model = all_settings
-                    .providers
-                    .iter()
-                    .find(|p| p.provider_type == ProviderType::Gemini)
-                    .map(|p| p.model.clone())
-                    .filter(|m| !m.trim().is_empty())
-                    .unwrap_or_else(|| "gemini-3.8-flash".to_string());
-                active_provider = ProviderType::Gemini;
-                active_model = gemini_model.clone();
+            let vision_slot = if all_settings.settings.vision_use_same_as_default {
+                &all_settings.default_provider
+            } else {
+                &all_settings.vision_provider
+            };
+            let has_vision_key = vision_slot.has_api_key || gemini_key.is_some();
+            if has_vision_key {
+                let target_provider = if vision_slot.has_api_key {
+                    vision_slot.provider_type
+                } else {
+                    ProviderType::Gemini
+                };
+                let target_model = if vision_slot.has_api_key && !vision_slot.model.trim().is_empty()
+                {
+                    vision_slot.model.clone()
+                } else {
+                    "gemini-3.8-flash".to_string()
+                };
+                let target_base_url = if vision_slot.has_api_key {
+                    vision_slot.base_url.clone()
+                } else {
+                    None
+                };
+                active_provider = target_provider;
+                active_model = target_model.clone();
+                active_base_url = target_base_url;
                 switched_info = Some(SwitchedModelInfo {
-                    provider: "gemini".to_string(),
-                    model: gemini_model,
+                    provider: format!("{:?}", target_provider).to_lowercase(),
+                    model: target_model,
                     reason: reason.to_string(),
                 });
 
@@ -861,11 +881,7 @@ pub(super) async fn run_task_pipeline(
         .await
         .ok()
         .flatten();
-    let base_url = all_settings
-        .providers
-        .iter()
-        .find(|p| p.provider_type == active_provider)
-        .and_then(|p| p.base_url.clone());
+    let base_url = active_base_url;
 
     // 5) 프롬프트 조립 + 기존 세션 이력 포함 + 30~50ms 청크 버퍼링 + 첫 토큰 시 StreamingOverlay 전이
     let prior_messages = deps

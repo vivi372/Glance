@@ -54,7 +54,12 @@ export function useSettingsLifecycle(): void {
         return;
       }
       if (allRes.status === 'fulfilled') {
-        hydrateSettings(allRes.value.settings, allRes.value.resolvedTheme, allRes.value.providers);
+        hydrateSettings(
+          allRes.value.settings,
+          allRes.value.resolvedTheme,
+          allRes.value.defaultProvider,
+          allRes.value.visionProvider,
+        );
       }
       if (blockedRes.status === 'fulfilled') {
         setBlockedDomains(blockedRes.value.items);

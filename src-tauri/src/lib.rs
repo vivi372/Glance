@@ -239,14 +239,21 @@ pub fn run() {
                 Arc::clone(&webview_controller) as Arc<dyn crate::clients::webview::WebviewController>,
             ));
 
-            let browser_service = Arc::new(BrowserService::new_with_deps(
+            let thumbnail_dir = path_guard
+                .ensure_app_data_path(std::path::Path::new("thumbnails"))
+                .ok();
+            let mut browser_svc = BrowserService::new_with_deps(
                 browser_repo,
                 Arc::clone(&webview_controller) as Arc<dyn crate::clients::webview::WebviewController>,
                 browser_emitter,
                 download_client,
                 context_reader,
                 adblock_store.clone(),
-            ));
+            );
+            if let Some(dir) = thumbnail_dir {
+                browser_svc = browser_svc.with_thumbnail_cache_dir(dir);
+            }
+            let browser_service = Arc::new(browser_svc);
             let _ = tauri::async_runtime::block_on(browser_service.restore_session_on_startup());
             webview_controller
                 .set_hooks(Arc::clone(&browser_service) as Arc<dyn WebviewRuntimeHooks>);

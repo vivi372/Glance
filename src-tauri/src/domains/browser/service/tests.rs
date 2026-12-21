@@ -1013,3 +1013,56 @@ async fn 화면_분할_임시_비활성화_시_단일_풀사이즈_상태로_정
     assert_eq!(state.focused_pane, FocusedPane::Left);
     assert_eq!(state.active_tab_id.as_deref(), Some(t1.id.as_str()));
 }
+
+#[tokio::test]
+async fn 썸네일_디스크_캐시_영속화_재로드_복원_및_닫기_초기화_정리가_동작한다() {
+    let dir = std::env::temp_dir().join(format!("glance-thumb-test-{}", uuid::Uuid::new_v4()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let pool = match crate::shared::db::init_in_memory_pool().await {
+        Ok(p) => p,
+        Err(_) => panic!("인메모리 DB 생성 실패"),
+    };
+    let repo = BrowserRepository::new(pool);
+    let webview = Arc::new(MockWebviewController::default());
+    let emitter = Arc::new(MockBrowserEventEmitter::default());
+    let service = BrowserService::new(repo.clone(), webview, emitter)
+        .with_thumbnail_cache_dir(dir.clone());
+
+    let Ok(tab) = service
+        .create_tab(Some("https://thumb.example.com".to_string()), None, Some(true))
+        .await
+    else {
+        panic!("탭 생성 실패");
+    };
+    // 최소 유효 JPEG 헤더 바이트 저장
+    super::persist_thumbnail_to_disk(&dir, &tab.id, &[0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10]);
+    let Ok(thumbs) = service.get_tab_thumbnails().await else {
+        panic!("썸네일 조회 실패");
+    };
+    assert!(thumbs
+        .get(&tab.id)
+        .is_some_and(|u| u.starts_with("data:image/jpeg;base64,")));
+
+    // 손상 파일 안전 폴백 확인
+    let Ok(bad_tab) = service
+        .create_tab(Some("https://bad.example.com".to_string()), None, Some(false))
+        .await
+    else {
+        panic!("두 번째 탭 생성 실패");
+    };
+    super::persist_thumbnail_to_disk(&dir, &bad_tab.id, b"corrupt-data");
+    let Ok(thumbs2) = service.get_tab_thumbnails().await else {
+        panic!("썸네일 조회 실패");
+    };
+    assert!(!thumbs2.contains_key(&bad_tab.id));
+
+    // close_tab 시 해당 디스크 캐시 삭제 확인
+    let _ = service.close_tab(&tab.id).await;
+    assert!(!dir.join(format!("{}.jpg", tab.id)).exists());
+
+    // 데이터 초기화 시 디렉토리 일괄 정리 확인
+    super::persist_thumbnail_to_disk(&dir, &bad_tab.id, &[0xFF, 0xD8, 0xFF, 0xE0]);
+    let _ = service.clear_browsing_data(false, true, false).await;
+    assert!(!dir.join(format!("{}.jpg", bad_tab.id)).exists());
+    let _ = std::fs::remove_dir_all(&dir);
+}

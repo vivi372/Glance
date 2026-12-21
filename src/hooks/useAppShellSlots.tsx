@@ -62,13 +62,11 @@ export function useAppShellSlots(
     richEditor.activateAiMode('');
   };
 
-  const handleClearData = (opts: { cookies?: boolean; cache?: boolean; history?: boolean }) => {
-    void bindings?.onClearBrowsingData?.({
-      clearCookies: Boolean(opts.cookies),
-      clearCache: Boolean(opts.cache),
-      clearHistory: Boolean(opts.history),
-    });
-    const cleared = [opts.cookies && '쿠키', opts.cache && '캐시', opts.history && '방문 기록'].filter(Boolean).join(', ');
+  const handleClearData = (opts: { clearCookies: boolean; clearCache: boolean; clearHistory: boolean }) => {
+    void bindings?.onClearBrowsingData?.(opts);
+    const cleared = [opts.clearCookies && '쿠키', opts.clearCache && '캐시 · 썸네일', opts.clearHistory && '방문 기록']
+      .filter(Boolean)
+      .join(', ');
     st.showToast(`${cleared} 데이터를 초기화했습니다.`);
   };
 
@@ -140,22 +138,26 @@ export function useAppShellSlots(
     st.setDistractionExceptions(nextList);
   };
 
-  const handleTestConnection = (params?: {
+  const handleTestConnection = async (params?: {
+    role?: 'default' | 'vision';
     providerType: 'openai_compat' | 'ollama' | 'gemini';
     baseUrl?: string;
     model: string;
     apiKey?: string;
   }) => {
     if (!bindings?.onTestProviderConnection) return undefined;
-    return bindings.onTestProviderConnection(
+    const res = await bindings.onTestProviderConnection(
       params ?? {
+        role: 'default',
         providerType: resolveProviderType(st.primaryProvider),
         model: st.primaryProvider,
       },
     );
+    return res ?? undefined;
   };
 
   const handleSaveProvider = async (params: {
+    role?: 'default' | 'vision';
     providerType: 'openai_compat' | 'ollama' | 'gemini';
     baseUrl?: string;
     model: string;
@@ -163,9 +165,11 @@ export function useAppShellSlots(
     setActive: boolean;
   }) => {
     await bindings?.onSaveProvider?.(params);
-    st.setPrimaryProvider(params.model);
-    if (params.apiKey?.trim()) {
-      st.setApiConfigured(true);
+    if (!params.role || params.role === 'default') {
+      st.setPrimaryProvider(params.model);
+      if (params.apiKey?.trim()) {
+        st.setApiConfigured(true);
+      }
     }
     st.showToast('AI 모델 설정을 저장했습니다.');
   };
@@ -180,6 +184,10 @@ export function useAppShellSlots(
 
   const renderSettingsSlot = (tabId: string) => (
     <SettingsInternalPage
+      theme={bindings?.syncedSettings?.theme}
+      onChangeTheme={(theme) => {
+        void bindings?.onUpdateSettings?.({ theme });
+      }}
       isDefaultBrowser={st.isDefaultBrowser}
       setIsDefaultBrowser={handleSetIsDefaultBrowser}
       darkMode={st.darkMode}
@@ -188,12 +196,22 @@ export function useAppShellSlots(
       setDockAutoHide={handleSetDockAutoHide}
       pinned={st.pinned}
       setPinned={handleSetPinned}
+      defaultSearchEngine={bindings?.syncedSettings?.defaultSearchEngine ?? 'google'}
+      onChangeSearchEngine={(engine) => {
+        void bindings?.onUpdateSettings?.({ defaultSearchEngine: engine });
+      }}
+      defaultProvider={bindings?.syncedDefaultProvider}
+      visionProvider={bindings?.syncedVisionProvider}
       primaryProvider={st.primaryProvider}
       setPrimaryProvider={handleSetPrimaryProvider}
       apiConfigured={st.apiConfigured}
       setApiConfigured={st.setApiConfigured}
       visionAutoSwitch={st.visionAutoSwitch}
       setVisionAutoSwitch={handleSetVisionAutoSwitch}
+      visionUseSameAsDefault={bindings?.syncedSettings?.visionUseSameAsDefault ?? true}
+      setVisionUseSameAsDefault={(val) => {
+        void bindings?.onUpdateSettings?.({ visionUseSameAsDefault: val });
+      }}
       distractionFreeEnabled={st.distractionFreeEnabled}
       setDistractionFreeEnabled={handleSetDistractionFreeEnabled}
       distractionExceptions={st.distractionExceptions}
@@ -205,7 +223,6 @@ export function useAppShellSlots(
       onSaveProvider={handleSaveProvider}
       onUpsertBoost={(boost: any) => void bindings?.onUpsertBoost?.(boost)}
       onDeleteBoost={(id: string) => void bindings?.onDeleteBoost?.(id)}
-      syncedProviders={bindings?.syncedProviders}
       blockedDomains={bindings?.syncedBlockedDomains}
       onUpsertBlockedDomain={handleUpsertBlockedDomain}
       onDeleteBlockedDomain={(id: string) => void bindings?.onDeleteBlockedDomain?.(id)}

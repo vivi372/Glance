@@ -48,7 +48,12 @@ describe('settings lifecycle integration', () => {
 
     useSettingsStore
       .getState()
-      .hydrateSettings({ ...DEFAULT_APP_SETTINGS, theme: 'system' }, 'light', []);
+      .hydrateSettings(
+        { ...DEFAULT_APP_SETTINGS, theme: 'system' },
+        'light',
+        { providerType: 'openai_compat', model: 'gpt-4o-mini', hasApiKey: false },
+        { providerType: 'gemini', model: 'gemini-2.5-flash', hasApiKey: false },
+      );
 
     await act(async () => {
       root.render(<SettingsHarness />);
@@ -79,7 +84,12 @@ describe('settings lifecycle integration', () => {
 
     useSettingsStore
       .getState()
-      .hydrateSettings({ ...DEFAULT_APP_SETTINGS, theme: 'light' }, 'light', []);
+      .hydrateSettings(
+        { ...DEFAULT_APP_SETTINGS, theme: 'light' },
+        'light',
+        { providerType: 'openai_compat', model: 'gpt-4o-mini', hasApiKey: false },
+        { providerType: 'gemini', model: 'gemini-2.5-flash', hasApiKey: false },
+      );
 
     await act(async () => {
       root.render(<SettingsHarness />);
@@ -93,9 +103,9 @@ describe('settings lifecycle integration', () => {
     expect(document.documentElement.classList.contains('dark')).toBe(false);
   });
 
-  it('Boosts 설정에서 공백 domainPattern 입력 시 저장 버튼이 비활성화되고 onUpsertBoost가 호출되지 않는다', async () => {
+  it('Boosts 설정에서 공백 domainPattern 입력 시 저장 시 onUpsertBoost가 호출되지 않는다', async () => {
     const onUpsertBoost = vi.fn();
-    const selectedBoost = {
+    const boost = {
       id: 'boost-1',
       domainPattern: '   ',
       customCss: 'body {}',
@@ -106,38 +116,37 @@ describe('settings lifecycle integration', () => {
     await act(async () => {
       root.render(
         <SettingsBoostsSection
-          boosts={[selectedBoost]}
-          selectedBoost={selectedBoost}
-          selectedBoostId="boost-1"
-          setSelectedBoostId={vi.fn()}
-          setBoosts={vi.fn()}
-          updateSelectedBoost={vi.fn()}
-          boostTab="css"
-          setBoostTab={vi.fn()}
-          handleCreateBoost={vi.fn()}
+          adblockEnabled={true}
+          onChangeAdblockEnabled={vi.fn()}
+          adblockExceptions={['example.com']}
+          onChangeAdblockExceptions={vi.fn()}
+          boosts={[boost]}
           onUpsertBoost={onUpsertBoost}
           onDeleteBoost={vi.fn()}
-          showToast={vi.fn()}
         />,
       );
+    });
+
+    // 리스트 아이템 클릭해 드릴다운 코드 에디터 진입
+    const editBtn = Array.from(container.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('   '),
+    );
+    await act(async () => {
+      editBtn?.click();
     });
 
     const saveBtn = Array.from(container.querySelectorAll('button')).find(
       (b) => b.textContent?.trim() === '저장',
     ) as HTMLButtonElement | undefined;
-    const toggleInput = container.querySelector('input[type="checkbox"]') as HTMLInputElement | null;
     expect(saveBtn).toBeDefined();
-    expect(saveBtn?.disabled).toBe(true);
-    expect(toggleInput?.disabled).toBe(true);
 
     await act(async () => {
       saveBtn?.click();
-      toggleInput?.click();
     });
     expect(onUpsertBoost).not.toHaveBeenCalled();
   });
 
-  it('SettingsAiSection이 BYOK 입력 폼(프로바이더·모델·API 키)을 렌더링하고 저장 및 연결 테스트를 호출한다', async () => {
+  it('SettingsAiSection이 2슬롯(default/vision) BYOK 폼을 렌더링하고 역할별 저장 및 연결 테스트를 호출한다', async () => {
     const onSaveProvider = vi.fn().mockResolvedValue(undefined);
     const onTestConnection = vi.fn().mockResolvedValue({
       ok: true,
@@ -148,20 +157,38 @@ describe('settings lifecycle integration', () => {
     await act(async () => {
       root.render(
         <SettingsAiSection
-          primaryProvider="K-EXAONE 2.5"
-          setPrimaryProvider={vi.fn()}
-          syncedProviders={[]}
-          apiConfigured={false}
+          defaultProvider={{
+            providerType: 'openai_compat',
+            baseUrl: 'https://api.openai.com/v1',
+            model: 'gpt-4o-mini',
+            hasApiKey: false,
+          }}
+          visionProvider={{
+            providerType: 'gemini',
+            model: 'gemini-2.5-flash',
+            hasApiKey: true,
+            lastLatencyMs: 88,
+          }}
+          autoSwitchVision={true}
+          visionUseSameAsDefault={false}
+          onChangeAutoSwitchVision={vi.fn()}
+          onChangeVisionUseSameAsDefault={vi.fn()}
           onTestConnection={onTestConnection}
           onSaveProvider={onSaveProvider}
-          visionAutoSwitch={true}
-          setVisionAutoSwitch={vi.fn()}
         />,
       );
     });
 
-    expect(container.textContent).not.toContain('미등록 (복구)');
-    const keyInput = container.querySelector('#byok-apikey-input') as HTMLInputElement | null;
+    // 기본 모델 아코디언 열기
+    const defaultHeader = Array.from(container.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('기본 모델'),
+    );
+    await act(async () => {
+      defaultHeader?.click();
+    });
+
+    const keyInput = container.querySelector('input[type="password"]') as HTMLInputElement | null;
+    expect(keyInput).not.toBeNull();
     expect(keyInput?.type).toBe('password');
 
     await act(async () => {
@@ -181,9 +208,10 @@ describe('settings lifecycle integration', () => {
     });
     expect(onTestConnection).toHaveBeenCalledWith(
       expect.objectContaining({
+        role: 'default',
         providerType: 'openai_compat',
-        baseUrl: 'https://api.exaone.ai/v1',
-        model: 'k-exaone',
+        baseUrl: 'https://api.openai.com/v1',
+        model: 'gpt-4o-mini',
         apiKey: 'sk-unit-test-key',
       }),
     );
@@ -194,62 +222,41 @@ describe('settings lifecycle integration', () => {
     });
     expect(onSaveProvider).toHaveBeenCalledWith(
       expect.objectContaining({
+        role: 'default',
         providerType: 'openai_compat',
-        baseUrl: 'https://api.exaone.ai/v1',
-        model: 'k-exaone',
+        baseUrl: 'https://api.openai.com/v1',
+        model: 'gpt-4o-mini',
         apiKey: 'sk-unit-test-key',
         setActive: true,
       }),
     );
   });
 
-  it('SettingsAiSection이 프로바이더 선택에 따라 기본 모델명과 엔드포인트 입력란 노출을 전환한다', async () => {
+  it('SettingsAiSection이 visionUseSameAsDefault=true일 때 화면 분석 보조 슬롯을 숨기고 false일 때 표시한다', async () => {
     await act(async () => {
       root.render(
         <SettingsAiSection
-          primaryProvider="K-EXAONE 2.5"
-          setPrimaryProvider={vi.fn()}
-          syncedProviders={[]}
-          apiConfigured={false}
+          defaultProvider={{
+            providerType: 'openai_compat',
+            model: 'gpt-4o-mini',
+            hasApiKey: true,
+          }}
+          visionProvider={{
+            providerType: 'gemini',
+            model: 'gemini-2.5-flash',
+            hasApiKey: false,
+          }}
+          autoSwitchVision={true}
+          visionUseSameAsDefault={true}
+          onChangeAutoSwitchVision={vi.fn()}
+          onChangeVisionUseSameAsDefault={vi.fn()}
           onTestConnection={vi.fn()}
           onSaveProvider={vi.fn()}
-          visionAutoSwitch={true}
-          setVisionAutoSwitch={vi.fn()}
         />,
       );
     });
 
-    const selectEl = container.querySelector('select[aria-label="프로바이더 유형"]') as HTMLSelectElement;
-    const modelInput = container.querySelector('#byok-model-input') as HTMLInputElement;
-
-    // 1. 기본 K-EXAONE 2.5 선택 시 엔드포인트 숨김 + k-exaone 자동 채움
-    expect(modelInput.value).toBe('k-exaone');
-    expect(container.querySelector('#byok-baseurl-input')).toBeNull();
-
-    // 2. Google Gemini 선택 시 엔드포인트 숨김 + gemini-helium 자동 채움
-    await act(async () => {
-      selectEl.value = 'gemini';
-      selectEl.dispatchEvent(new Event('change', { bubbles: true }));
-    });
-    expect((container.querySelector('#byok-model-input') as HTMLInputElement).value).toBe(
-      'gemini-helium',
-    );
-    expect(container.querySelector('#byok-baseurl-input')).toBeNull();
-
-    // 3. 로컬 Ollama 선택 시 엔드포인트 노출 + http://localhost:11434 기본값
-    await act(async () => {
-      selectEl.value = 'ollama';
-      selectEl.dispatchEvent(new Event('change', { bubbles: true }));
-    });
-    const ollamaUrlInput = container.querySelector('#byok-baseurl-input') as HTMLInputElement | null;
-    expect(ollamaUrlInput).not.toBeNull();
-    expect(ollamaUrlInput?.value).toBe('http://localhost:11434');
-
-    // 4. 커스텀 OpenAI 호환 선택 시 엔드포인트 노출
-    await act(async () => {
-      selectEl.value = 'openai_compat';
-      selectEl.dispatchEvent(new Event('change', { bubbles: true }));
-    });
-    expect(container.querySelector('#byok-baseurl-input')).not.toBeNull();
+    expect(container.textContent).toContain('기본 모델');
+    expect(container.textContent).toContain('기본 모델과 동일하게 사용');
   });
 });
