@@ -10,26 +10,31 @@ describe('settings feature', () => {
     useFeedbackStore.getState().reset();
   });
 
-  it('settingsStore는 설정과 해석된 테마를 관리하며 API 키 평문을 보관하지 않는다', () => {
+  it('settingsStore는 설정과 2슬롯(default/vision) 메타를 관리하며 API 키 평문을 보관하지 않는다', () => {
     useSettingsStore.getState().hydrateSettings(
       { ...DEFAULT_APP_SETTINGS, theme: 'system', dockAutoHide: true },
       'light',
-      [
-        {
-          providerType: 'openai_compat',
-          model: 'gpt-4o-mini',
-          hasApiKey: true,
-          isActive: true,
-        },
-      ],
+      {
+        providerType: 'openai_compat',
+        model: 'gpt-4o-mini',
+        hasApiKey: true,
+        lastLatencyMs: 120,
+      },
+      {
+        providerType: 'gemini',
+        model: 'gemini-2.5-flash',
+        hasApiKey: false,
+      },
     );
 
     useSettingsStore.getState().setResolvedTheme('dark');
     const state = useSettingsStore.getState();
     expect(state.resolvedTheme).toBe('dark');
     expect(state.settings.dockAutoHide).toBe(true);
-    expect(state.providers[0].hasApiKey).toBe(true);
-    expect('apiKey' in state.providers[0]).toBe(false);
+    expect(state.defaultProvider.hasApiKey).toBe(true);
+    expect(state.defaultProvider.lastLatencyMs).toBe(120);
+    expect(state.visionProvider.providerType).toBe('gemini');
+    expect('apiKey' in state.defaultProvider).toBe(false);
   });
 
   it('settingsApi가 설정 업데이트, 프로바이더 저장, 차단 도메인, 권한 예외 및 데이터 초기화 IPC를 호출한다', async () => {
@@ -54,6 +59,7 @@ describe('settings feature', () => {
         model: 'gpt-4o-mini',
         apiKey: 'sk-test-1234',
         setActive: true,
+        role: 'default',
       },
       { invoker: saveInvoker },
     );

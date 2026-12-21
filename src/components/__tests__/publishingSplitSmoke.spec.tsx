@@ -56,7 +56,7 @@ describe('publishing split components smoke tests', () => {
       );
     });
 
-    expect(container.textContent).toContain('Glance가 시스템 기본 브라우저로 등록되어 있습니다.');
+    expect(container.textContent).toContain('기본 브라우저로 설정됨');
   });
 
   it('DownloadsInternalPage가 크래시 없이 마운트된다', async () => {
@@ -76,6 +76,7 @@ describe('publishing split components smoke tests', () => {
     });
 
     expect(container.textContent).toContain('다운로드 기록이 없습니다.');
+    expect(container.textContent).not.toContain('샘플 다운로드 시작');
   });
 
   it('AppShell이 새 탭(GlanceLogo), Ctrl+J(다운로드), 우클릭 컨텍스트 메뉴(Save/ImageIcon), Ctrl+K AI 오버레이를 크래시 없이 렌더링한다', async () => {
@@ -90,14 +91,15 @@ describe('publishing split components smoke tests', () => {
       pane?.dispatchEvent(new MouseEvent('contextmenu', { clientX: 100, clientY: 100, bubbles: true }));
     });
     expect(container.textContent).toContain('새 탭에서 열기');
-    expect(container.textContent).toContain('화면 분할');
+    expect(container.textContent).not.toContain('화면 분할');
     expect(container.textContent).toContain('설정');
 
     // Ctrl+J로 다운로드 내부 페이지 오픈 확인 (downloads prop 전달 검증)
     await act(async () => {
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'j', ctrlKey: true, bubbles: true }));
     });
-    expect(container.textContent).toContain('샘플 다운로드 시작');
+    expect(container.textContent).toContain('다운로드');
+    expect(container.textContent).not.toContain('샘플 다운로드 시작');
 
     // Ctrl+T로 새 탭 오픈 (GlanceLogo 렌더링 확인)
     await act(async () => {

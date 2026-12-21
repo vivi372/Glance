@@ -137,7 +137,7 @@
       { action: 'new_tab', label: '새 탭에서 열기', icon: 'plus' },
       { action: 'preview', label: '미니 프리뷰로 열기', icon: 'maximize', requiresLink: true },
       { action: 'copy_link', label: '링크 복사', icon: 'copy', requiresLink: true },
-      { action: 'split_view', label: '화면 분할', icon: 'columns' },
+      // 화면 분할(2-Pane) 임시 비활성화 (추후 재개 시 복원)
     ],
     [
       { action: 'translate', label: '페이지 번역', icon: 'languages' },

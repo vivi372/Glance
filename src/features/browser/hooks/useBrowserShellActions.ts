@@ -90,29 +90,19 @@ export function useBrowserShellActions({
   );
 
   const handleToggleSplitMode = useCallback(
-    (targetTabId: string | null = null) => {
+    (_targetTabId: string | null = null) => {
+      // 화면 분할(2-Pane) 임시 비활성화: 단일 풀사이즈 상태만 유지
       setDockMoreOpen(false);
       setContextMenu(null);
-      if (targetTabId) {
-        if (targetTabId === leftTabId) return;
-        void bindings?.onToggleSplitView?.(true, targetTabId, splitRatio / 100);
-        setSplitTabId(targetTabId);
-        setFocusedPane('right');
-        setTabSwitcherOpen(false);
-        return;
-      }
       if (splitTabId) {
         void bindings?.onToggleSplitView?.(false);
         setSplitTabId(null);
         setFocusedPane('left');
-        return;
       }
-      const candidate = tabs.find((t) => t.id !== leftTabId);
-      if (candidate) {
-        void bindings?.onToggleSplitView?.(true, candidate.id, splitRatio / 100);
-        setSplitTabId(candidate.id);
-        setFocusedPane('right');
-      }
+      void tabs;
+      void leftTabId;
+      void splitRatio;
+      void setTabSwitcherOpen;
     },
     [bindings, leftTabId, setContextMenu, setDockMoreOpen, setFocusedPane, setSplitTabId, setTabSwitcherOpen, splitRatio, splitTabId, tabs],
   );

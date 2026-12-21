@@ -8,7 +8,8 @@ use crate::clients::llm::{ProviderType, TestConnectionResult};
 use crate::clients::os::OsTheme;
 use crate::domains::settings::repository::SitePermissionDto;
 use crate::domains::settings::service::{
-    AppSettingsDto, AppSettingsPatch, ProviderConfigDto, SettingsGetAllResult, SettingsUpdateResult,
+    AppSettingsDto, AppSettingsPatch, ProviderConfigDto, ProviderRole, SettingsGetAllResult,
+    SettingsUpdateResult,
 };
 use crate::shared::error::AppResult;
 use crate::shared::logger::{log_ipc_err, log_ipc_ok};
@@ -44,7 +45,8 @@ pub struct SitePermissionItemResponse {
 pub struct SettingsGetAllResponse {
     pub settings: AppSettingsDto,
     pub resolved_theme: OsTheme,
-    pub providers: Vec<ProviderConfigDto>,
+    pub default_provider: ProviderConfigDto,
+    pub vision_provider: ProviderConfigDto,
 }
 
 #[derive(Debug, Serialize)]
@@ -62,7 +64,8 @@ pub async fn settings_get_all(state: State<'_, AppState>) -> AppResult<SettingsG
         Ok(SettingsGetAllResult {
             settings,
             resolved_theme,
-            providers,
+            default_provider,
+            vision_provider,
         }) => {
             let theme_str = match resolved_theme {
                 crate::clients::os::OsTheme::Dark => "dark",
@@ -74,13 +77,17 @@ pub async fn settings_get_all(state: State<'_, AppState>) -> AppResult<SettingsG
                 "settings::controller",
                 "settings_get_all",
                 "{}",
-                &format!("providers={}", providers.len()),
+                &format!(
+                    "default={:?},vision={:?}",
+                    default_provider.provider_type, vision_provider.provider_type
+                ),
                 started.elapsed().as_millis(),
             );
             Ok(SettingsGetAllResponse {
                 settings,
                 resolved_theme,
-                providers,
+                default_provider,
+                vision_provider,
             })
         }
         Err(err) => {
@@ -152,16 +159,18 @@ pub async fn settings_test_connection(
     base_url: Option<String>,
     model: String,
     api_key: Option<String>,
+    role: Option<ProviderRole>,
 ) -> AppResult<TestConnectionResult> {
     let trace_id = Uuid::new_v4().to_string();
     let started = Instant::now();
+    let target_role = role.unwrap_or_default();
     let params = format!(
-        "provider={provider_type:?},model={model},hasApiKey={}",
+        "role={target_role:?},provider={provider_type:?},model={model},hasApiKey={}",
         api_key.as_ref().is_some_and(|k| !k.trim().is_empty())
     );
     match state
         .settings
-        .test_connection(provider_type, base_url, model, api_key)
+        .test_connection_for_role(target_role, provider_type, base_url, model, api_key)
         .await
     {
         Ok(res) => {
@@ -197,16 +206,26 @@ pub async fn settings_save_provider(
     model: String,
     api_key: Option<String>,
     set_active: bool,
+    role: Option<ProviderRole>,
 ) -> AppResult<SaveProviderResponse> {
     let trace_id = Uuid::new_v4().to_string();
     let started = Instant::now();
+    let target_role = role.unwrap_or_default();
     let params = format!(
-        "provider={provider_type:?},model={model},setActive={set_active},hasApiKey={}",
+        "role={target_role:?},provider={provider_type:?},model={model},setActive={set_active},hasApiKey={}",
         api_key.as_ref().is_some_and(|k| !k.trim().is_empty())
     );
     match state
         .settings
-        .save_provider(provider_type, base_url, model, api_key, set_active, &trace_id)
+        .save_provider_for_role(
+            target_role,
+            provider_type,
+            base_url,
+            model,
+            api_key,
+            set_active,
+            &trace_id,
+        )
         .await
     {
         Ok(res) => {

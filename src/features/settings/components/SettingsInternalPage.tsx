@@ -1,21 +1,107 @@
 import { useState } from 'react';
-import {
-  X,
-  Shield,
-  Key,
-  Sliders,
-  Keyboard,
-  Code2,
-} from 'lucide-react';
+import { X } from 'lucide-react';
 import { GlanceLogo } from '../../../shared/ui/GlanceLogo';
+import type {
+  BlockedDomainDto,
+  ProviderConfigDto,
+  ProviderRole,
+  ProviderType,
+  SitePermissionDecision,
+  SitePermissionDto,
+  SitePermissionType,
+  ThemePreference,
+} from '../../../shared/types/ipc';
+import { NAV_SECTIONS, type SettingsSectionId } from './settingsConstants';
+import { SlidingSegmentedControl } from './SettingsControls';
 import { SettingsGeneralSection } from './SettingsGeneralSection';
 import { SettingsAiSection } from './SettingsAiSection';
-import { SettingsPrivacySection } from './SettingsPrivacySection';
 import { SettingsBoostsSection } from './SettingsBoostsSection';
+import { SettingsPrivacySection } from './SettingsPrivacySection';
 import { SettingsShortcutsSection } from './SettingsShortcutsSection';
+import './settingsStyles.css';
 
-export 
-const SettingsInternalPage = ({
+interface SettingsInternalPageProps {
+  theme?: ThemePreference;
+  onChangeTheme?: (theme: ThemePreference) => void;
+  isDefaultBrowser: boolean;
+  setIsDefaultBrowser: (val: boolean) => void;
+  darkMode: boolean;
+  setDarkMode: (val: boolean) => void;
+  dockAutoHide: boolean;
+  setDockAutoHide: (val: boolean) => void;
+  pinned: boolean;
+  setPinned: (val: boolean) => void;
+  defaultSearchEngine?: string;
+  onChangeSearchEngine?: (engine: string) => void;
+  defaultProvider?: ProviderConfigDto;
+  visionProvider?: ProviderConfigDto;
+  primaryProvider?: string;
+  setPrimaryProvider?: (val: string) => void;
+  apiConfigured?: boolean;
+  setApiConfigured?: (val: boolean) => void;
+  visionAutoSwitch: boolean;
+  setVisionAutoSwitch: (val: boolean) => void;
+  visionUseSameAsDefault?: boolean;
+  setVisionUseSameAsDefault?: (val: boolean) => void;
+  distractionFreeEnabled: boolean;
+  setDistractionFreeEnabled: (val: boolean) => void;
+  distractionExceptions: string[];
+  setDistractionExceptions: (items: string[]) => void;
+  boosts: any[];
+  setBoosts: (items: any[]) => void;
+  onClearBrowsingData?: (targets: {
+    clearCookies: boolean;
+    clearCache: boolean;
+    clearHistory: boolean;
+  }) => void;
+  onTestConnection?: (params: {
+    role?: ProviderRole;
+    providerType: ProviderType;
+    baseUrl?: string;
+    model: string;
+    apiKey?: string;
+  }) => Promise<{ ok: boolean; latencyMs: number; message: string } | undefined>;
+  onSaveProvider?: (params: {
+    role?: ProviderRole;
+    providerType: ProviderType;
+    baseUrl?: string;
+    model: string;
+    apiKey?: string;
+    setActive: boolean;
+  }) => Promise<unknown> | void;
+  onUpsertBoost?: (boost: any) => void;
+  onDeleteBoost?: (id: string) => void;
+  blockedDomains?: BlockedDomainDto[];
+  onUpsertBlockedDomain?: (domainPattern: string, isEnabled: boolean) => void;
+  onDeleteBlockedDomain?: (id: string) => void;
+  sitePermissions?: SitePermissionDto[];
+  onUpsertSitePermission?: (
+    domain: string,
+    permissionType: SitePermissionType,
+    decision: SitePermissionDecision,
+  ) => void;
+  onClosePage: () => void;
+  showToast?: (msg: string) => void;
+}
+
+const FALLBACK_DEFAULT_SLOT: ProviderConfigDto = {
+  providerType: 'openai_compat',
+  model: 'gpt-4o-mini',
+  hasApiKey: false,
+};
+
+const FALLBACK_VISION_SLOT: ProviderConfigDto = {
+  providerType: 'gemini',
+  model: 'gemini-2.5-flash',
+  hasApiKey: false,
+};
+
+/**
+ * 새 `glance://settings` 내부 페이지 (좌측 사이드바 없는 상단 중앙 플로팅 세그먼트 바 + 5개 섹션).
+ */
+export function SettingsInternalPage({
+  theme,
+  onChangeTheme,
   isDefaultBrowser,
   setIsDefaultBrowser,
   darkMode,
@@ -24,12 +110,14 @@ const SettingsInternalPage = ({
   setDockAutoHide,
   pinned,
   setPinned,
-  primaryProvider,
-  setPrimaryProvider,
-  apiConfigured,
-  setApiConfigured,
+  defaultSearchEngine = 'google',
+  onChangeSearchEngine,
+  defaultProvider = FALLBACK_DEFAULT_SLOT,
+  visionProvider = FALLBACK_VISION_SLOT,
   visionAutoSwitch,
   setVisionAutoSwitch,
+  visionUseSameAsDefault = true,
+  setVisionUseSameAsDefault,
   distractionFreeEnabled,
   setDistractionFreeEnabled,
   distractionExceptions,
@@ -41,7 +129,6 @@ const SettingsInternalPage = ({
   onSaveProvider,
   onUpsertBoost,
   onDeleteBoost,
-  syncedProviders = [],
   blockedDomains = [],
   onUpsertBlockedDomain,
   onDeleteBlockedDomain,
@@ -49,154 +136,160 @@ const SettingsInternalPage = ({
   onUpsertSitePermission,
   onClosePage,
   showToast,
-}: any) => {
-  const [section, setSection] = useState('general');
-  const [exceptionInput, setExceptionInput] = useState('');
-  const [blockedDomainInput, setBlockedDomainInput] = useState('');
-  const [permDomainInput, setPermDomainInput] = useState('');
-  const [permTypeInput, setPermTypeInput] = useState('camera');
-  const [permDecisionInput, setPermDecisionInput] = useState('allow');
-  const [clearOpts, setClearOpts] = useState({ cookies: true, cache: true, history: false });
-  const [selectedBoostId, setSelectedBoostId] = useState(boosts[0]?.id || null);
-  const [boostCodeTab, setBoostCodeTab] = useState('css');
+}: SettingsInternalPageProps) {
+  const [activeSection, setActiveSection] = useState<SettingsSectionId>('general');
+  const [sectionKey, setSectionKey] = useState(0);
 
-  const selectedBoost = boosts.find((b: any) => b.id === selectedBoostId) || boosts[0] || null;
+  const effectiveTheme: ThemePreference = theme ?? (darkMode ? 'dark' : 'light');
 
-  const navItems = [
-    { id: 'general', label: '일반', icon: Sliders },
-    { id: 'ai', label: 'AI 모델', icon: Key },
-    { id: 'privacy', label: '프라이버시', icon: Shield },
-    { id: 'boosts', label: 'Boosts', icon: Code2 },
-    { id: 'shortcuts', label: '단축키', icon: Keyboard },
-  ];
-
-  const handleAddBoost = () => {
-    const id = `boost-${Date.now()}`;
-    const newBoost = {
-      id,
-      name: '새 사이트 스타일',
-      domainPattern: 'example.com',
-      isEnabled: true,
-      customCss: `/* 사용자 지정 CSS */\n`,
-      customJs: `// 사용자 지정 JS\n`,
-    };
-    setBoosts((prev: any) => [newBoost, ...prev]);
-    setSelectedBoostId(id);
+  const handleSectionChange = (next: SettingsSectionId) => {
+    if (next === activeSection) return;
+    setActiveSection(next);
+    setSectionKey((k) => k + 1);
   };
 
-  const updateSelectedBoost = (patch: any) => {
-    if (!selectedBoost) return;
-    const updated = { ...selectedBoost, ...patch };
-    setBoosts((prev: any) => prev.map((b: any) => (b.id === selectedBoost.id ? updated : b)));
+  const handleThemeChange = (next: ThemePreference) => {
+    onChangeTheme?.(next);
+    if (next === 'dark') setDarkMode(true);
+    else if (next === 'light') setDarkMode(false);
+  };
+
+  const handleSaveProvider = async (params: {
+    role: ProviderRole;
+    providerType: ProviderType;
+    baseUrl?: string;
+    model: string;
+    apiKey?: string;
+    setActive: boolean;
+  }) => {
+    await onSaveProvider?.(params);
+    showToast?.(
+      params.role === 'vision'
+        ? '화면 분석 보조 모델 설정을 저장했습니다.'
+        : '기본 AI 모델 설정을 저장했습니다.',
+    );
+  };
+
+  const handleTestConnection = async (params: {
+    role: ProviderRole;
+    providerType: ProviderType;
+    baseUrl?: string;
+    model: string;
+    apiKey?: string;
+  }) => {
+    return onTestConnection?.(params);
   };
 
   return (
-    <div className="relative h-full flex bg-[var(--bg-surface)] text-[var(--text-primary)]">
-      <button
-        onClick={onClosePage}
-        title="닫기 (Esc)"
-        className="absolute top-4 right-5 z-10 h-8 px-2.5 rounded-lg bg-[var(--bg-subtle)]/80 hover:bg-[var(--bg-subtle)] text-[12px] font-medium text-[var(--text-muted)] hover:text-[var(--text-primary)] inline-flex items-center gap-1.5 transition-colors"
-      >
-        <span>닫기</span>
-        <X className="w-3.5 h-3.5" strokeWidth={1.5} />
-      </button>
-
-      <nav className="w-44 shrink-0 p-5 space-y-1 bg-[var(--bg-sidebar)]">
-        <div className="px-2.5 pb-5 pt-0.5 flex items-center">
-          <GlanceLogo className="h-[19px] w-auto" />
+    <div className="glance-settings-v2 h-full w-full flex flex-col bg-[var(--bg-frame)] text-[var(--text-primary)] overflow-hidden">
+      <header className="shrink-0 h-16 px-6 md:px-8 flex items-center justify-between gap-4 z-30">
+        <div className="w-28 flex items-center shrink-0">
+          <GlanceLogo className="h-[18px] w-auto" />
         </div>
-        {navItems.map((item) => (
+
+        <div className="overflow-x-auto max-w-full py-1">
+          <SlidingSegmentedControl
+            variant="nav"
+            value={activeSection}
+            onChange={(id) => handleSectionChange(id as SettingsSectionId)}
+            options={NAV_SECTIONS}
+          />
+        </div>
+
+        <div className="w-28 flex items-center justify-end shrink-0">
           <button
-            key={item.id}
-            onClick={() => setSection(item.id)}
-            className={`w-full flex items-center gap-2.5 px-2.5 h-8 rounded-lg text-[12.5px] font-medium transition-colors ${
-              section === item.id
-                ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] ring-1 ring-inset ring-[var(--ring-subtle)]'
-                : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
-            }`}
+            type="button"
+            data-testid="settings-close-btn"
+            onClick={onClosePage}
+            title="닫기 (Esc)"
+            className="inline-flex items-center gap-1 text-[12.5px] font-medium text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
           >
-            <item.icon className="w-3.5 h-3.5" strokeWidth={1.5} />
-            <span>{item.label}</span>
+            <span>닫기</span>
+            <X className="w-3.5 h-3.5" strokeWidth={1.5} />
           </button>
-        ))}
-      </nav>
-
-      <div className="flex-1 overflow-y-auto p-8 md:p-10 pb-24">
-        <div className="max-w-2xl space-y-8">
-          {section === 'general' && (
-            <SettingsGeneralSection
-              isDefaultBrowser={isDefaultBrowser}
-              setIsDefaultBrowser={setIsDefaultBrowser}
-              darkMode={darkMode}
-              setDarkMode={setDarkMode}
-              dockAutoHide={dockAutoHide}
-              setDockAutoHide={setDockAutoHide}
-              pinned={pinned}
-              setPinned={setPinned}
-              showToast={showToast}
-            />
-          )}
-
-          {section === 'ai' && (
-            <SettingsAiSection
-              primaryProvider={primaryProvider}
-              setPrimaryProvider={setPrimaryProvider}
-              syncedProviders={syncedProviders}
-              apiConfigured={apiConfigured}
-              setApiConfigured={setApiConfigured}
-              onTestConnection={onTestConnection}
-              onSaveProvider={onSaveProvider}
-              visionAutoSwitch={visionAutoSwitch}
-              setVisionAutoSwitch={setVisionAutoSwitch}
-            />
-          )}
-
-          {section === 'privacy' && (
-            <SettingsPrivacySection
-              distractionFreeEnabled={distractionFreeEnabled}
-              setDistractionFreeEnabled={setDistractionFreeEnabled}
-              distractionExceptions={distractionExceptions}
-              setDistractionExceptions={setDistractionExceptions}
-              exceptionInput={exceptionInput}
-              setExceptionInput={setExceptionInput}
-              blockedDomains={blockedDomains}
-              blockedDomainInput={blockedDomainInput}
-              setBlockedDomainInput={setBlockedDomainInput}
-              onUpsertBlockedDomain={onUpsertBlockedDomain}
-              onDeleteBlockedDomain={onDeleteBlockedDomain}
-              sitePermissions={sitePermissions}
-              permDomainInput={permDomainInput}
-              setPermDomainInput={setPermDomainInput}
-              permTypeInput={permTypeInput}
-              setPermTypeInput={setPermTypeInput}
-              permDecisionInput={permDecisionInput}
-              setPermDecisionInput={setPermDecisionInput}
-              onUpsertSitePermission={onUpsertSitePermission}
-              clearOpts={clearOpts}
-              setClearOpts={setClearOpts}
-              onClearBrowsingData={onClearBrowsingData}
-            />
-          )}
-
-          {section === 'boosts' && (
-            <SettingsBoostsSection
-              boosts={boosts}
-              setBoosts={setBoosts}
-              setSelectedBoostId={setSelectedBoostId}
-              selectedBoost={selectedBoost}
-              boostCodeTab={boostCodeTab}
-              setBoostCodeTab={setBoostCodeTab}
-              handleAddBoost={handleAddBoost}
-              updateSelectedBoost={updateSelectedBoost}
-              onUpsertBoost={onUpsertBoost}
-              onDeleteBoost={onDeleteBoost}
-              showToast={showToast}
-            />
-          )}
-
-          {section === 'shortcuts' && <SettingsShortcutsSection />}
         </div>
-      </div>
+      </header>
+
+      <main className="flex-1 overflow-y-auto px-5 md:px-8 pt-4 pb-24">
+        <div
+          key={`${activeSection}-${sectionKey}`}
+          className="max-w-[680px] mx-auto glance-section-enter"
+        >
+          {activeSection === 'general' && (
+            <SettingsGeneralSection
+              theme={effectiveTheme}
+              isDarkResolved={darkMode}
+              onChangeTheme={handleThemeChange}
+              dockAutoHide={dockAutoHide}
+              onChangeDockAutoHide={setDockAutoHide}
+              alwaysOnTop={pinned}
+              onChangeAlwaysOnTop={setPinned}
+              defaultSearchEngine={defaultSearchEngine}
+              onChangeSearchEngine={(engine) => onChangeSearchEngine?.(engine)}
+              isDefaultBrowser={isDefaultBrowser}
+              onOpenDefaultBrowser={() => setIsDefaultBrowser(true)}
+              onClearBrowsingData={(targets) => onClearBrowsingData?.(targets)}
+            />
+          )}
+
+          {activeSection === 'ai' && (
+            <SettingsAiSection
+              defaultProvider={defaultProvider}
+              visionProvider={visionProvider}
+              autoSwitchVision={visionAutoSwitch}
+              visionUseSameAsDefault={visionUseSameAsDefault}
+              onChangeAutoSwitchVision={setVisionAutoSwitch}
+              onChangeVisionUseSameAsDefault={(val) => setVisionUseSameAsDefault?.(val)}
+              onSaveProvider={handleSaveProvider}
+              onTestConnection={handleTestConnection}
+            />
+          )}
+
+          {activeSection === 'boosts' && (
+            <SettingsBoostsSection
+              adblockEnabled={distractionFreeEnabled}
+              onChangeAdblockEnabled={setDistractionFreeEnabled}
+              adblockExceptions={distractionExceptions}
+              onChangeAdblockExceptions={setDistractionExceptions}
+              boosts={boosts}
+              onUpsertBoost={(boost) => {
+                if (onUpsertBoost) {
+                  onUpsertBoost(boost);
+                } else {
+                  setBoosts(
+                    boost.id
+                      ? boosts.map((b) => (b.id === boost.id ? { ...b, ...boost } : b))
+                      : [...boosts, { ...boost, id: `boost-${Date.now()}` }],
+                  );
+                }
+              }}
+              onDeleteBoost={(id) => {
+                if (onDeleteBoost) {
+                  onDeleteBoost(id);
+                } else {
+                  setBoosts(boosts.filter((b) => b.id !== id));
+                }
+              }}
+            />
+          )}
+
+          {activeSection === 'security' && (
+            <SettingsPrivacySection
+              blockedDomains={blockedDomains}
+              onUpsertBlockedDomain={(pattern, enabled) =>
+                onUpsertBlockedDomain?.(pattern, enabled)
+              }
+              onDeleteBlockedDomain={(id) => onDeleteBlockedDomain?.(id)}
+              sitePermissions={sitePermissions}
+              onUpsertSitePermission={(domain, permType, decision) =>
+                onUpsertSitePermission?.(domain, permType, decision)
+              }
+            />
+          )}
+
+          {activeSection === 'shortcuts' && <SettingsShortcutsSection />}
+        </div>
+      </main>
     </div>
   );
-};
+}

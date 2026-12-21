@@ -61,7 +61,8 @@ export function App() {
   const audibleByTab = useBrowserStore((s) => s.audibleByTab);
   const zoomByTab = useBrowserStore((s) => s.zoomByTab);
   const findResult = useBrowserStore((s) => s.findResult);
-  const providers = useSettingsStore((s) => s.providers);
+  const defaultProvider = useSettingsStore((s) => s.defaultProvider);
+  const visionProvider = useSettingsStore((s) => s.visionProvider);
   const blockedDomains = useSettingsStore((s) => s.blockedDomains);
   const sitePermissions = useSettingsStore((s) => s.sitePermissions);
   const setInternalModalOpen = useBrowserStore((s) => s.setInternalModalOpen);
@@ -131,7 +132,12 @@ export function App() {
       onHistoryAction: (tabId, action) => guardTauri(() => dockNav.runHistoryAction(action, tabId)),
       onToggleSplitView: (enabled, splitTabId, splitRatio, focusedPane) =>
         guardTauri(() => dockNav.toggleSplitView(enabled, splitTabId, focusedPane, splitRatio)),
-      onToggleAlwaysOnTop: (pinned) => guardTauri(() => dockNav.toggleAlwaysOnTop(pinned)),
+      onToggleAlwaysOnTop: (pinned) =>
+        guardTauri(async () => {
+          const next = await dockNav.toggleAlwaysOnTop(pinned);
+          await generalSettings.updatePatch({ alwaysOnTop: next });
+          return next;
+        }),
       onFindInPage: (tabId, query, forward) =>
         guardTauri(() => browserApi.findInPage(tabId, query, forward)),
       onSetZoom: (tabId, zoomFactor) => guardTauri(() => dockNav.setZoom(zoomFactor, tabId)),
@@ -226,7 +232,8 @@ export function App() {
       syncedGroups: groups,
       syncedSplitState: splitState,
       syncedBoosts: boosts,
-      syncedProviders: providers,
+      syncedDefaultProvider: defaultProvider,
+      syncedVisionProvider: visionProvider,
       syncedBlockedDomains: blockedDomains,
       syncedSitePermissions: sitePermissions,
       syncedDownloads: downloads.items,
@@ -308,7 +315,6 @@ export function App() {
       miniPreview,
       privacySettings,
       providerSettings,
-      providers,
       readerContent,
       sitePermissions,
       splitState,

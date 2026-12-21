@@ -221,13 +221,10 @@ export function useBrowserShellSync({
   }, [bindings?.isTauri, bindings?.readerContent, activeTabId, readerTabId, setReaderTabId]);
 
   useEffect(() => {
-    if (!bindings?.isTauri || !bindings?.syncedProviders) return;
-    const activeProv = bindings.syncedProviders.find((p) => p.isActive) ?? bindings.syncedProviders[0];
-    if (activeProv) {
-      setPrimaryProvider(activeProv.model);
-      setApiConfigured(activeProv.hasApiKey);
-    }
-  }, [bindings?.isTauri, bindings?.syncedProviders, setApiConfigured, setPrimaryProvider]);
+    if (!bindings?.isTauri || !bindings?.syncedDefaultProvider) return;
+    setPrimaryProvider(bindings.syncedDefaultProvider.model);
+    setApiConfigured(bindings.syncedDefaultProvider.hasApiKey);
+  }, [bindings?.isTauri, bindings?.syncedDefaultProvider, setApiConfigured, setPrimaryProvider]);
 
   const isTauriMode = Boolean(bindings?.isTauri);
   const getTabThumbnails = bindings?.onGetTabThumbnails;

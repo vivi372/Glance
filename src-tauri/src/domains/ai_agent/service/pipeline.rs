@@ -22,7 +22,7 @@ use crate::domains::browser::repository::TabDto;
 use crate::domains::browser::service::BrowserService;
 use crate::domains::context::service::{CollectedTabContext, ContextService};
 use crate::domains::security::service::SecurityService;
-use crate::domains::settings::service::SettingsService;
+use crate::domains::settings::service::{ProviderConfigDto, ProviderRole, SettingsService};
 use crate::shared::error::{AppError, AppResult};
 use crate::shared::logger::{log_error, log_info};
 
@@ -807,65 +807,84 @@ pub(super) async fn run_task_pipeline(
     };
 
     let gemini_key = deps
-        .keyring
-        .get_secret(&provider_keyring_account(ProviderType::Gemini))
+        .settings
+        .get_slot_secret(ProviderRole::Vision, ProviderType::Gemini)
         .await
         .ok()
         .flatten()
-        .filter(|k| !k.trim().is_empty());
+        .filter(|k| !k.trim().is_empty())
+        .or_else(|| None);
+    let legacy_gemini_key = if gemini_key.is_some() {
+        gemini_key.clone()
+    } else {
+        deps.keyring
+            .get_secret(&provider_keyring_account(ProviderType::Gemini))
+            .await
+            .ok()
+            .flatten()
+            .filter(|k| !k.trim().is_empty())
+    };
 
     let vision_reason = detect_vision_reason(
         &req,
         collected_contexts.first().is_some_and(|c| c.is_visual_limit),
     );
 
-    let mut active_provider = all_settings.settings.active_provider;
-    let mut active_model = all_settings.settings.active_model.clone();
+    let mut active_role = ProviderRole::Default;
+    let mut active_provider = all_settings.default_provider.provider_type;
+    let mut active_model = if all_settings.default_provider.model.trim().is_empty() {
+        all_settings.settings.active_model.clone()
+    } else {
+        all_settings.default_provider.model.clone()
+    };
+    let mut active_base_url = all_settings.default_provider.base_url.clone();
     let mut switched_info: Option<SwitchedModelInfo> = None;
     let mut vision_jpeg_b64 = req.region_crop_base64.clone();
 
-    if let Some(reason) = vision_reason {
-        if all_settings.settings.auto_switch_vision {
-            if let Some(ref g_key) = gemini_key {
-                let _ = g_key;
-                let gemini_model = all_settings
-                    .providers
-                    .iter()
-                    .find(|p| p.provider_type == ProviderType::Gemini)
-                    .map(|p| p.model.clone())
-                    .filter(|m| !m.trim().is_empty())
-                    .unwrap_or_else(|| "gemini-3.8-flash".to_string());
-                active_provider = ProviderType::Gemini;
-                active_model = gemini_model.clone();
-                switched_info = Some(SwitchedModelInfo {
-                    provider: "gemini".to_string(),
-                    model: gemini_model,
-                    reason: reason.to_string(),
-                });
+    let resolved_vision = resolve_vision_slot(
+        all_settings.settings.auto_switch_vision,
+        all_settings.settings.vision_use_same_as_default,
+        &all_settings.default_provider,
+        &all_settings.vision_provider,
+        legacy_gemini_key.is_some(),
+    );
 
-                if vision_jpeg_b64.is_none() {
-                    if let Ok(bytes) = deps.context.capture_vision_jpeg(&req.tab_id).await {
-                        if !bytes.is_empty() {
-                            use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
-                            vision_jpeg_b64 = Some(BASE64.encode(bytes));
-                        }
+    if let Some(reason) = vision_reason {
+        if let Some((target_role, target_provider, target_model, target_base_url)) =
+            resolved_vision.clone()
+        {
+            active_role = target_role;
+            active_provider = target_provider;
+            active_model = target_model.clone();
+            active_base_url = target_base_url;
+            switched_info = Some(SwitchedModelInfo {
+                provider: provider_key_name(target_provider).to_string(),
+                model: target_model,
+                reason: reason.to_string(),
+            });
+
+            if vision_jpeg_b64.is_none() {
+                if let Ok(bytes) = deps.context.capture_vision_jpeg(&req.tab_id).await {
+                    if !bytes.is_empty() {
+                        use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
+                        vision_jpeg_b64 = Some(BASE64.encode(bytes));
                     }
                 }
             }
         }
     }
 
-    let api_key = deps
-        .keyring
-        .get_secret(&provider_keyring_account(active_provider))
-        .await
-        .ok()
-        .flatten();
-    let base_url = all_settings
-        .providers
-        .iter()
-        .find(|p| p.provider_type == active_provider)
-        .and_then(|p| p.base_url.clone());
+    let api_key = match active_provider {
+        ProviderType::Ollama => None,
+        _ => deps
+            .settings
+            .get_slot_secret(active_role, active_provider)
+            .await
+            .ok()
+            .flatten()
+            .filter(|k| !k.trim().is_empty()),
+    };
+    let base_url = active_base_url;
 
     // 5) 프롬프트 조립 + 기존 세션 이력 포함 + 30~50ms 청크 버퍼링 + 첫 토큰 시 StreamingOverlay 전이
     let prior_messages = deps
@@ -889,7 +908,7 @@ pub(super) async fn run_task_pipeline(
             }
         }
     }
-    let can_vision_fallback = all_settings.settings.auto_switch_vision && gemini_key.is_some();
+    let can_vision_fallback = resolved_vision.is_some();
     let mut extra_tool_turns: Vec<ChatPromptMessage> = Vec::new();
     let accumulated = Arc::new(Mutex::new(String::new()));
     let chunk_buffer = Arc::new(Mutex::new(String::new()));
@@ -1599,9 +1618,55 @@ pub(super) fn provider_key_name(provider: ProviderType) -> &'static str {
     }
 }
 
+/// 비전 자동 전환 조건 충족 시 사용할 (역할, 프로바이더, 모델, 엔드포인트) 슬롯을 결정한다.
+/// - `vision_use_same_as_default == true`: `Default` 슬롯을 그대로 공유한다.
+/// - `vision_use_same_as_default == false`: `Vision` 슬롯을 우선 사용하며, 키 불필요 프로바이더(`Ollama`)도 허용한다.
+/// - `Vision` 슬롯이 준비되지 않았고 구형 Gemini 키가 있는 경우에만 Gemini 폴백을 반환한다.
+pub(super) fn resolve_vision_slot(
+    auto_switch_vision: bool,
+    vision_use_same_as_default: bool,
+    default_slot: &ProviderConfigDto,
+    vision_slot: &ProviderConfigDto,
+    has_legacy_gemini_key: bool,
+) -> Option<(ProviderRole, ProviderType, String, Option<String>)> {
+    if !auto_switch_vision {
+        return None;
+    }
+    let (role, slot) = if vision_use_same_as_default {
+        (ProviderRole::Default, default_slot)
+    } else {
+        (ProviderRole::Vision, vision_slot)
+    };
+    let slot_ready = match slot.provider_type {
+        ProviderType::Ollama => !slot.model.trim().is_empty(),
+        ProviderType::OpenaiCompat | ProviderType::Gemini => slot.has_api_key,
+    };
+    if slot_ready {
+        let model = if slot.model.trim().is_empty() {
+            "gemini-2.5-flash".to_string()
+        } else {
+            slot.model.clone()
+        };
+        return Some((role, slot.provider_type, model, slot.base_url.clone()));
+    }
+    if has_legacy_gemini_key {
+        return Some((
+            ProviderRole::Vision,
+            ProviderType::Gemini,
+            "gemini-3.8-flash".to_string(),
+            None,
+        ));
+    }
+    None
+}
+
 pub(super) fn provider_keyring_account(provider: ProviderType) -> String {
     format!("provider:{}", provider_key_name(provider))
 }
+
+#[cfg(test)]
+#[path = "pipeline_tests.rs"]
+mod pipeline_tests;
 
 pub(super) async fn wait_cancel(cancel_rx: &mut watch::Receiver<bool>) {
     while !*cancel_rx.borrow() {

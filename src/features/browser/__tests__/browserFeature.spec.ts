@@ -249,7 +249,8 @@ describe('browser feature: browserApi, browserStore & runtime fallback', () => {
       { enabled: false, focusedPane: 'left', splitRatio: 0.5 },
     );
     await dispatchContextMenuAction({ tabId: 'tab-1', action: 'split_view' });
-    expect(splitSpy).toHaveBeenCalledWith({ enabled: true, splitTabId: 'tab-2' });
+    // 화면 분할(2-Pane) 임시 비활성화 상태에서는 활성화 IPC가 호출되지 않는다.
+    expect(splitSpy).not.toHaveBeenCalled();
 
     await dispatchContextMenuAction({ tabId: 'tab-1', action: 'print' });
     expect(printSpy).toHaveBeenCalledWith('tab-1');

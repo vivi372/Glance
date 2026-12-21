@@ -67,6 +67,7 @@ impl BrowserService {
         if let Ok(mut thumbs) = self.thumbnails.lock() {
             thumbs.remove(tab_id);
         }
+        self.delete_thumbnail_disk_entry(tab_id);
         if let Ok(mut statuses) = self.thumbnail_statuses.lock() {
             statuses.remove(tab_id);
         }
@@ -531,6 +532,9 @@ impl BrowserService {
         }
         if clear_history {
             self.repo.clear_history(None).await?;
+        }
+        if clear_cache || clear_history || clear_cookies {
+            self.clear_all_thumbnails();
         }
         Ok(true)
     }

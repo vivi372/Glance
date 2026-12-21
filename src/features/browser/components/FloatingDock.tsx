@@ -199,16 +199,19 @@ export function FloatingDock({
                 </span>
                 <span className="font-mono text-[10px] text-[var(--text-muted)]">Ctrl+K</span>
               </button>
-              <button
-                onClick={() => handleToggleSplitMode()}
-                className="w-full h-8 px-2.5 rounded-lg flex items-center justify-between hover:bg-[var(--bg-subtle)]"
-              >
-                <span className="inline-flex items-center gap-2">
-                  <Columns className="w-3.5 h-3.5 text-[var(--text-muted)]" strokeWidth={1.5} />
-                  화면 분할
-                </span>
-                {splitTabId && <Check className="w-3.5 h-3.5" strokeWidth={1.5} />}
-              </button>
+              {/* 화면 분할(2-Pane) 임시 비활성화 */}
+              {false && (
+                <button
+                  onClick={() => handleToggleSplitMode()}
+                  className="w-full h-8 px-2.5 rounded-lg flex items-center justify-between hover:bg-[var(--bg-subtle)]"
+                >
+                  <span className="inline-flex items-center gap-2">
+                    <Columns className="w-3.5 h-3.5 text-[var(--text-muted)]" strokeWidth={1.5} />
+                    화면 분할
+                  </span>
+                  {splitTabId && <Check className="w-3.5 h-3.5" strokeWidth={1.5} />}
+                </button>
+              )}
               <button
                 onClick={() => {
                   setDockMoreOpen(false);

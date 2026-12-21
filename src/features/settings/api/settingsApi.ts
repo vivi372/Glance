@@ -42,6 +42,7 @@ export const settingsApi = {
         baseUrl: req.baseUrl,
         model: req.model,
         apiKey: req.apiKey,
+        role: req.role ?? 'default',
       },
       options,
     );
@@ -59,6 +60,7 @@ export const settingsApi = {
         model: req.model,
         apiKey: req.apiKey,
         setActive: req.setActive,
+        role: req.role ?? 'default',
       },
       options,
     );

@@ -7,6 +7,9 @@ export type ResolvedTheme = 'light' | 'dark';
 /** 지원 LLM 프로바이더 타입 */
 export type ProviderType = 'openai_compat' | 'ollama' | 'gemini';
 
+/** AI 모델 슬롯 역할 */
+export type ProviderRole = 'default' | 'vision';
+
 /** OS 장치 권한 타입 */
 export type SitePermissionType = 'camera' | 'microphone' | 'geolocation' | 'notifications';
 
@@ -23,6 +26,7 @@ export interface AppSettingsDto {
   adblockEnabled: boolean;
   adblockExceptions: string[];
   autoSwitchVision: boolean;
+  visionUseSameAsDefault: boolean;
   defaultSearchEngine: string;
   activeProvider: ProviderType;
   activeModel: string;
@@ -31,13 +35,13 @@ export interface AppSettingsDto {
   quickTemplates: string[];
 }
 
-/** 프로바이더 설정 DTO (API 키 원문 제외) */
+/** 프로바이더 슬롯 설정 DTO (API 키 원문 제외) */
 export interface ProviderConfigDto {
   providerType: ProviderType;
   baseUrl?: string;
   model: string;
   hasApiKey: boolean;
-  isActive: boolean;
+  lastLatencyMs?: number;
 }
 
 /** 차단 도메인 DTO */
@@ -67,7 +71,8 @@ export interface AppErrorDto {
 export interface SettingsGetAllResponse {
   settings: AppSettingsDto;
   resolvedTheme: ResolvedTheme;
-  providers: ProviderConfigDto[];
+  defaultProvider: ProviderConfigDto;
+  visionProvider: ProviderConfigDto;
 }
 
 export interface SettingsUpdateRequest {
@@ -84,6 +89,7 @@ export interface SettingsTestConnectionRequest {
   baseUrl?: string;
   model: string;
   apiKey?: string;
+  role?: ProviderRole;
 }
 
 export interface SettingsTestConnectionResponse {
@@ -98,6 +104,7 @@ export interface SettingsSaveProviderRequest {
   model: string;
   apiKey?: string;
   setActive: boolean;
+  role?: ProviderRole;
 }
 
 export interface SettingsSaveProviderResponse {

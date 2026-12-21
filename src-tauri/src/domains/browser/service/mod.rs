@@ -15,6 +15,8 @@ use crate::shared::error::{AppError, AppResult};
 
 const MIN_PANE_WIDTH: f64 = 320.0;
 const NAVIGATION_TIMEOUT_SECS: u64 = 15;
+/// 추후 화면 분할 재개 전까지 임시 비활성화 플래그 (`false`: 단일 풀사이즈 격리)
+pub const SPLIT_FEATURE_ENABLED: bool = false;
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
@@ -358,6 +360,7 @@ pub struct BrowserService {
     download_cancellations: Mutex<HashMap<String, Arc<AtomicBool>>>,
     thumbnails: Arc<Mutex<HashMap<String, String>>>,
     thumbnail_statuses: Arc<Mutex<HashMap<String, ThumbnailStatus>>>,
+    thumbnail_cache_dir: Option<std::path::PathBuf>,
     visibility_seq: std::sync::atomic::AtomicU64,
     hitl_resolve_cb: std::sync::RwLock<Option<HitlResolveCallback>>,
     hitl_abort_cb: std::sync::RwLock<Option<HitlAbortCallback>>,
@@ -406,11 +409,19 @@ impl BrowserService {
             download_cancellations: Mutex::new(HashMap::new()),
             thumbnails: Arc::new(Mutex::new(HashMap::new())),
             thumbnail_statuses: Arc::new(Mutex::new(HashMap::new())),
+            thumbnail_cache_dir: None,
             visibility_seq: std::sync::atomic::AtomicU64::new(0),
             hitl_resolve_cb: std::sync::RwLock::new(None),
             hitl_abort_cb: std::sync::RwLock::new(None),
             crash_hook: std::sync::RwLock::new(None),
         }
+    }
+
+    /// `PathGuard`로 검증된 썸네일 디스크 캐시 디렉토리(`app_data_dir/thumbnails`)를 연결한다.
+    pub fn with_thumbnail_cache_dir(mut self, dir: std::path::PathBuf) -> Self {
+        let _ = std::fs::create_dir_all(&dir);
+        self.thumbnail_cache_dir = Some(dir);
+        self
     }
 
     /// 웹뷰 크래시 시 연결된 백그라운드 에이전트 작업을 중단하기 위한 콜백을 등록한다.
@@ -463,13 +474,17 @@ impl BrowserService {
             }
         }
         if activate.unwrap_or(true) {
-            let split_replace_pane = self.state.lock().ok().and_then(|g| {
-                if g.split_enabled && g.viewport_bounds.width >= MIN_PANE_WIDTH * 2.0 {
-                    Some(g.focused_pane)
-                } else {
-                    None
-                }
-            });
+            let split_replace_pane = if SPLIT_FEATURE_ENABLED {
+                self.state.lock().ok().and_then(|g| {
+                    if g.split_enabled && g.viewport_bounds.width >= MIN_PANE_WIDTH * 2.0 {
+                        Some(g.focused_pane)
+                    } else {
+                        None
+                    }
+                })
+            } else {
+                None
+            };
             if let Some(target_pane) = split_replace_pane {
                 let (left_id, right_id, left_bounds, right_bounds, global_visible) = {
                     let mut guard = self
@@ -876,6 +891,7 @@ impl BrowserService {
         focused_pane: Option<FocusedPane>,
         split_ratio: Option<f64>,
     ) -> AppResult<SplitStateDto> {
+        let enabled = enabled && SPLIT_FEATURE_ENABLED;
         if enabled {
             let candidate_right = {
                 let guard = self
@@ -1084,7 +1100,8 @@ impl BrowserService {
                 .state
                 .lock()
                 .map_err(|_| AppError::internal_toast("분할 상태를 읽을 수 없습니다."))?;
-            let can_show = guard.split_enabled
+            let can_show = SPLIT_FEATURE_ENABLED
+                && guard.split_enabled
                 && guard.webview_visible
                 && !guard.split_bars_suppressed
                 && guard.viewport_bounds.width >= MIN_PANE_WIDTH * 2.0;
@@ -1490,7 +1507,7 @@ impl BrowserService {
         let Ok(Some(tab)) = self.repo.get_tab(tab_id).await else {
             return;
         };
-        if is_internal_glance_url(&tab.url) || tab.is_sleeping {
+        if is_internal_glance_url(&tab.url) || tab.url == "about:blank" || tab.is_sleeping {
             return;
         }
         let Ok(png) = self.webview.capture_screenshot_png(tab_id, false).await else {
@@ -1500,6 +1517,9 @@ impl BrowserService {
             return;
         }
         if let Ok(jpeg) = crate::shared::image_codec::resize_to_thumbnail_jpeg(&png) {
+            if let Some(ref dir) = self.thumbnail_cache_dir {
+                persist_thumbnail_to_disk(dir, tab_id, &jpeg);
+            }
             use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
             let data_url = format!("data:image/jpeg;base64,{}", BASE64.encode(jpeg));
             if let Ok(mut guard) = self.thumbnails.lock() {
@@ -1508,18 +1528,58 @@ impl BrowserService {
         }
     }
 
-    /// 열린 탭들의 인메모리 썸네일 맵(`tabId -> data URL`)을 반환합니다.
+    /// 열린 탭들의 썸네일 맵(`tabId -> data URL`)을 반환합니다.
+    /// 인메모리에 없는 절전 탭은 디스크 캐시(`app_data_dir/thumbnails/<tab_id>.jpg`)에서 즉시 복원합니다.
     pub async fn get_tab_thumbnails(&self) -> AppResult<HashMap<String, String>> {
         let tabs = self.repo.list_tabs().await?;
         let mut result = HashMap::new();
-        if let Ok(guard) = self.thumbnails.lock() {
-            for tab in tabs {
-                if let Some(data_url) = guard.get(&tab.id) {
-                    result.insert(tab.id, data_url.clone());
+        for tab in tabs {
+            let cached = self
+                .thumbnails
+                .lock()
+                .ok()
+                .and_then(|guard| guard.get(&tab.id).cloned());
+            if let Some(data_url) = cached {
+                result.insert(tab.id, data_url);
+                continue;
+            }
+            if let Some(ref dir) = self.thumbnail_cache_dir {
+                if let Some(data_url) = load_thumbnail_from_disk(dir, &tab.id) {
+                    if let Ok(mut guard) = self.thumbnails.lock() {
+                        guard.insert(tab.id.clone(), data_url.clone());
+                    }
+                    result.insert(tab.id, data_url);
                 }
             }
         }
         Ok(result)
+    }
+
+    fn delete_thumbnail_disk_entry(&self, tab_id: &str) {
+        if let Some(ref dir) = self.thumbnail_cache_dir {
+            if let Some(path) = safe_thumbnail_path(dir, tab_id) {
+                let _ = std::fs::remove_file(path);
+            }
+        }
+    }
+
+    fn clear_all_thumbnails(&self) {
+        if let Ok(mut guard) = self.thumbnails.lock() {
+            guard.clear();
+        }
+        if let Ok(mut st) = self.thumbnail_statuses.lock() {
+            st.clear();
+        }
+        if let Some(ref dir) = self.thumbnail_cache_dir {
+            if let Ok(entries) = std::fs::read_dir(dir) {
+                for entry in entries.flatten() {
+                    let path = entry.path();
+                    if path.is_file() {
+                        let _ = std::fs::remove_file(path);
+                    }
+                }
+            }
+        }
     }
 
 }
@@ -1623,6 +1683,7 @@ impl WebviewRuntimeHooks for BrowserService {
             });
             let webview = Arc::clone(&self.webview);
             let thumbs = Arc::clone(&self.thumbnails);
+            let thumb_dir = self.thumbnail_cache_dir.clone();
             let statuses = Arc::clone(&self.thumbnail_statuses);
             let emitter = Arc::clone(&self.emitter);
             let state = Arc::clone(&self.state);
@@ -1661,6 +1722,9 @@ impl WebviewRuntimeHooks for BrowserService {
                 let encoded = match capture_res {
                     Ok(Ok(png)) if !png.is_empty() => {
                         crate::shared::image_codec::resize_to_thumbnail_jpeg(&png).ok().map(|jpeg| {
+                            if let Some(ref dir) = thumb_dir {
+                                persist_thumbnail_to_disk(dir, &tid_cap, &jpeg);
+                            }
                             use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
                             format!("data:image/jpeg;base64,{}", BASE64.encode(jpeg))
                         })
@@ -1893,6 +1957,38 @@ fn compute_preview_bounds(total: ViewportBounds) -> ViewportBounds {
     }
 }
 
+
+fn safe_thumbnail_path(dir: &std::path::Path, tab_id: &str) -> Option<std::path::PathBuf> {
+    if tab_id.is_empty()
+        || !tab_id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    {
+        return None;
+    }
+    Some(dir.join(format!("{tab_id}.jpg")))
+}
+
+fn persist_thumbnail_to_disk(dir: &std::path::Path, tab_id: &str, jpeg: &[u8]) {
+    if jpeg.is_empty() {
+        return;
+    }
+    if let Some(path) = safe_thumbnail_path(dir, tab_id) {
+        let _ = std::fs::create_dir_all(dir);
+        let _ = std::fs::write(path, jpeg);
+    }
+}
+
+fn load_thumbnail_from_disk(dir: &std::path::Path, tab_id: &str) -> Option<String> {
+    let path = safe_thumbnail_path(dir, tab_id)?;
+    let bytes = std::fs::read(path).ok()?;
+    // 최소 JPEG SOI/EOI 시그니처 검증으로 손상 파일 안전 폴백
+    if bytes.len() < 4 || bytes[0] != 0xFF || bytes[1] != 0xD8 {
+        return None;
+    }
+    use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
+    Some(format!("data:image/jpeg;base64,{}", BASE64.encode(bytes)))
+}
 
 mod features;
 

@@ -6,7 +6,7 @@ import {
 export 
 const DownloadsInternalPage = ({
   downloads,
-  onTriggerSampleDownload,
+  onTriggerSampleDownload: _onTriggerSampleDownload,
   onCancelDownload,
   onOpenDownload,
   onOpenFolder,
@@ -18,7 +18,8 @@ const DownloadsInternalPage = ({
     <button
       onClick={onClosePage}
       title="닫기 (Esc)"
-      className="absolute top-4 right-5 z-10 h-8 px-2.5 rounded-lg bg-[var(--bg-subtle)]/80 hover:bg-[var(--bg-subtle)] text-[12px] font-medium text-[var(--text-muted)] hover:text-[var(--text-primary)] inline-flex items-center gap-1.5 transition-colors"
+      data-testid="downloads-close-btn"
+      className="absolute top-4 right-5 z-10 h-8 px-1 bg-transparent text-[12.5px] font-medium text-[var(--text-muted)] hover:text-[var(--text-primary)] inline-flex items-center gap-1 transition-colors cursor-pointer"
     >
       <span>닫기</span>
       <X className="w-3.5 h-3.5" strokeWidth={1.5} />
@@ -36,12 +37,6 @@ const DownloadsInternalPage = ({
               목록 비우기
             </button>
           )}
-          <button
-            onClick={onTriggerSampleDownload}
-            className="h-8 px-3.5 rounded-lg bg-[var(--bg-dock)] text-[var(--text-on-dock)] text-[12px] font-medium active:scale-[0.98] transition-transform"
-          >
-            샘플 다운로드 시작
-          </button>
         </div>
       </div>
 

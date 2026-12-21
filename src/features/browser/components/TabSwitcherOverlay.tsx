@@ -728,16 +728,19 @@ const TabSwitcherOverlay = ({
                           <div className="h-8 px-3 bg-[var(--bg-sidebar)] flex items-center justify-between gap-2 shrink-0">
                             <span className="text-[11.5px] font-medium truncate">{member.title}</span>
                             <div className="flex items-center gap-0.5 shrink-0">
-                              <button
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  onOpenInSplit(member.id);
-                                }}
-                                title="분할로 열기"
-                                className="p-1 rounded text-[var(--text-muted)] hover:bg-[var(--bg-subtle)]"
-                              >
-                                <Columns className="w-3 h-3" strokeWidth={1.5} />
-                              </button>
+                              {/* 화면 분할(2-Pane) 임시 비활성화 */}
+                              {false && (
+                                <button
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    onOpenInSplit(member.id);
+                                  }}
+                                  title="분할로 열기"
+                                  className="p-1 rounded text-[var(--text-muted)] hover:bg-[var(--bg-subtle)]"
+                                >
+                                  <Columns className="w-3 h-3" strokeWidth={1.5} />
+                                </button>
+                              )}
                               <button
                                 onClick={(e) => {
                                   e.stopPropagation();
@@ -905,7 +908,8 @@ const TabSwitcherOverlay = ({
                     </div>
                   )}
 
-                  {tab.id !== activeTabId && (
+                  {/* 화면 분할(2-Pane) 임시 비활성화 */}
+                  {false && tab.id !== activeTabId && (
                     <button
                       onMouseDown={(e) => e.stopPropagation()}
                       onClick={(e) => {
