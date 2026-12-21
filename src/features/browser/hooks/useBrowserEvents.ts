@@ -26,22 +26,53 @@ export async function dispatchContextMenuAction(
 
   switch (payload.action) {
     case 'new_tab': {
-      const performCreate = async () => {
-        await browserApi.createTab({
+      const performCreate = async (curtainSeq?: number) => {
+        const res = await browserApi.createTab({
           url: payload.linkUrl,
           activate: true,
           openerTabId: payload.tabId,
+          deferReveal: Boolean(curtainSeq),
         });
         const tabsRes = await browserApi.getTabs({ suppressAutoFeedback: true });
         store.hydrateTabs(tabsRes.tabs, tabsRes.groups, tabsRes.splitState);
+
+        if (curtainSeq && isTauriRuntime()) {
+          const newTabId = res.tab.id;
+          let revealed = false;
+          let unlistenReveal: (() => void) | undefined;
+          let revealTimer: ReturnType<typeof setTimeout> | undefined;
+          const sendReveal = () => {
+            if (revealed) return;
+            revealed = true;
+            if (revealTimer) clearTimeout(revealTimer);
+            unlistenReveal?.();
+            // 최신 시퀀스일 때만 reveal 전송 (연타·전환으로 교체된 이전 시퀀스 차단)
+            if (curtainSeq === curtainSeqCounter) {
+              void emitTo('fx_overlay', 'browser:fx_state', {
+                curtainAction: 'reveal',
+                curtainSeq,
+              }).catch(() => {});
+            }
+          };
+          try {
+            unlistenReveal = await listen<{ tabId: string }>(
+              'browser:tab_ready_to_reveal',
+              (ev) => {
+                if (ev.payload?.tabId === newTabId) {
+                  sendReveal();
+                }
+              },
+            );
+            revealTimer = setTimeout(sendReveal, 950);
+          } catch {
+            sendReveal();
+          }
+        }
       };
 
       if (isTauriRuntime()) {
         const seq = ++curtainSeqCounter;
-        const isDarkTheme =
-          typeof window !== 'undefined' &&
-          typeof window.matchMedia === 'function' &&
-          document.documentElement.getAttribute('data-theme') === 'dark';
+        const isDarkTheme = document.documentElement.getAttribute('data-theme') === 'dark';
         await browserApi
           .syncFxOverlay(true, 'full', { suppressAutoFeedback: true })
           .catch(() => {});
@@ -53,7 +84,7 @@ export async function dispatchContextMenuAction(
           settled = true;
           if (timer) clearTimeout(timer);
           unlisten?.();
-          await performCreate();
+          await performCreate(seq);
         };
         try {
           unlisten = await listen<{ seq: number }>('browser:curtain_covered', (ev) => {
@@ -68,7 +99,7 @@ export async function dispatchContextMenuAction(
           });
           timer = setTimeout(() => {
             void finish();
-          }, 260);
+          }, 300);
           return;
         } catch {
           unlisten?.();

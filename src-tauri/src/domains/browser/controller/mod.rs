@@ -149,16 +149,20 @@ pub async fn browser_create_tab(
     group_id: Option<String>,
     activate: Option<bool>,
     opener_tab_id: Option<String>,
+    defer_reveal: Option<bool>,
 ) -> AppResult<ActivateTabResponse> {
     let trace_id = Uuid::new_v4().to_string();
     let started = Instant::now();
     let params = format!(
-        "url={url:?},groupId={group_id:?},activate={activate:?},openerTabId={opener_tab_id:?}"
+        "url={url:?},groupId={group_id:?},activate={activate:?},openerTabId={opener_tab_id:?},deferReveal={defer_reveal:?}"
     );
     match state.browser.create_tab(url, group_id, activate).await {
         Ok(tab) => {
             if let Some(ref opener_id) = opener_tab_id {
                 state.browser.record_opener_tab(&tab.id, opener_id);
+            }
+            if defer_reveal.unwrap_or(false) {
+                state.browser.schedule_deferred_reveal(&tab.id).await;
             }
             log_ipc_ok(
                 &trace_id,

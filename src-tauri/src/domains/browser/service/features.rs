@@ -61,6 +61,7 @@ impl BrowserService {
 
     pub async fn close_tab(&self, tab_id: &str) -> AppResult<Option<String>> {
         self.cancel_navigation_timeout(tab_id);
+        self.cancel_deferred_reveal_if_matches(Some(tab_id));
         let (closed, next_id) = self.repo.delete_tab_and_pick_next(tab_id).await?;
         let _ = self.webview.destroy_webview(tab_id).await;
         if let Ok(mut thumbs) = self.thumbnails.lock() {

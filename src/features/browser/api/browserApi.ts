@@ -35,6 +35,7 @@ export interface BrowserCreateTabRequest {
   groupId?: string;
   activate?: boolean;
   openerTabId?: string;
+  deferReveal?: boolean;
 }
 
 export interface BrowserCloseTabResponse {
