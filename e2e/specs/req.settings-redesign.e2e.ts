@@ -178,8 +178,10 @@ describe('settings-redesign-and-core-prep: REQ-01 ~ REQ-13 실창 검증', () =>
 
     it('REQ-13: 캐시 초기화 실행 시 썸네일 캐시도 함께 정리된다', async () => {
         await switchToMainWindow();
-        await invokeTauri('settings_clear_browsing_data', {
-            opts: { clearCookies: false, clearCache: true, clearHistory: false },
+        await invokeTauri('browser_clear_browsing_data', {
+            clearCookies: false,
+            clearCache: true,
+            clearHistory: false,
         });
         const thumbs = await invokeTauri<Record<string, string>>('browser_get_tab_thumbnails');
         expect(Object.keys(thumbs).length).toBe(0);
