@@ -171,8 +171,8 @@ describe('settings-redesign-and-core-prep: REQ-01 ~ REQ-13 실창 검증', () =>
             activate: true,
         });
         await new Promise((r) => setTimeout(r, 700));
-        const thumbs = await invokeTauri<Record<string, string>>('browser_get_tab_thumbnails');
-        expect(typeof thumbs).toBe('object');
+        const res = await invokeTauri<{ thumbnails: Record<string, string> }>('browser_get_tab_thumbnails');
+        expect(typeof res?.thumbnails).toBe('object');
         await invokeTauri('browser_close_tab', { tabId: tab.tab.id });
     });
 
@@ -183,7 +183,7 @@ describe('settings-redesign-and-core-prep: REQ-01 ~ REQ-13 실창 검증', () =>
             clearCache: true,
             clearHistory: false,
         });
-        const thumbs = await invokeTauri<Record<string, string>>('browser_get_tab_thumbnails');
-        expect(Object.keys(thumbs).length).toBe(0);
+        const res = await invokeTauri<{ thumbnails: Record<string, string> }>('browser_get_tab_thumbnails');
+        expect(Object.keys(res?.thumbnails ?? {}).length).toBe(0);
     });
 });
