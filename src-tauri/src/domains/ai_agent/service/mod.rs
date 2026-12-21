@@ -451,15 +451,19 @@ impl AiAgentService {
     pub async fn get_active_session(&self) -> AppResult<(ChatSessionDto, bool, bool)> {
         let session = self.repo.get_or_create_active_session().await?;
         let all_settings = self.settings.get_all().await?;
-        let active_provider = all_settings.settings.active_provider;
-        let is_configured = match active_provider {
-            ProviderType::Ollama => !all_settings.settings.active_model.trim().is_empty(),
+        let default_slot = &all_settings.default_provider;
+        let is_configured = match default_slot.provider_type {
+            ProviderType::Ollama => !default_slot.model.trim().is_empty(),
             ProviderType::OpenaiCompat | ProviderType::Gemini => {
-                let acc = provider_keyring_account(active_provider);
-                self.keyring
-                    .get_secret(&acc)
-                    .await?
-                    .is_some_and(|k| !k.trim().is_empty())
+                default_slot.has_api_key
+                    || self
+                        .settings
+                        .get_slot_secret(
+                            crate::domains::settings::service::ProviderRole::Default,
+                            default_slot.provider_type,
+                        )
+                        .await?
+                        .is_some_and(|k| !k.trim().is_empty())
             }
         };
         Ok((session, is_configured, all_settings.settings.autonomous_default))

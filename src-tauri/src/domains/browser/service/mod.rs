@@ -1507,7 +1507,7 @@ impl BrowserService {
         let Ok(Some(tab)) = self.repo.get_tab(tab_id).await else {
             return;
         };
-        if is_internal_glance_url(&tab.url) || tab.is_sleeping {
+        if is_internal_glance_url(&tab.url) || tab.url == "about:blank" || tab.is_sleeping {
             return;
         }
         let Ok(png) = self.webview.capture_screenshot_png(tab_id, false).await else {

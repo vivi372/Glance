@@ -114,6 +114,7 @@ export function useAppShellSlots(
 
   const handleSetPinned = (val: boolean) => {
     void bindings?.onToggleAlwaysOnTop?.(val);
+    void bindings?.onUpdateSettings?.({ alwaysOnTop: val });
     st.setPinned(val);
   };
 

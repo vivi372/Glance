@@ -176,7 +176,7 @@ impl SettingsService {
         })
     }
 
-    async fn get_slot_secret(
+    pub async fn get_slot_secret(
         &self,
         role: ProviderRole,
         provider_type: ProviderType,

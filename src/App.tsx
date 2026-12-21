@@ -132,7 +132,12 @@ export function App() {
       onHistoryAction: (tabId, action) => guardTauri(() => dockNav.runHistoryAction(action, tabId)),
       onToggleSplitView: (enabled, splitTabId, splitRatio, focusedPane) =>
         guardTauri(() => dockNav.toggleSplitView(enabled, splitTabId, focusedPane, splitRatio)),
-      onToggleAlwaysOnTop: (pinned) => guardTauri(() => dockNav.toggleAlwaysOnTop(pinned)),
+      onToggleAlwaysOnTop: (pinned) =>
+        guardTauri(async () => {
+          const next = await dockNav.toggleAlwaysOnTop(pinned);
+          await providerSettings.updateSettings({ alwaysOnTop: next });
+          return next;
+        }),
       onFindInPage: (tabId, query, forward) =>
         guardTauri(() => browserApi.findInPage(tabId, query, forward)),
       onSetZoom: (tabId, zoomFactor) => guardTauri(() => dockNav.setZoom(zoomFactor, tabId)),

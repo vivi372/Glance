@@ -122,6 +122,19 @@ describe('settings-redesign-and-core-prep: REQ-01 ~ REQ-13 실창 검증', () =>
         await invokeTauri('settings_update', { patch: { theme: 'light' } });
     });
 
+    it('REQ-07: visionUseSameAsDefault 토글이 백엔드 settings_update와 동기화된다', async () => {
+        await switchToMainWindow();
+        await invokeTauri('settings_update', {
+            patch: { autoSwitchVision: true, visionUseSameAsDefault: false },
+        });
+        const updated = await invokeTauri<Record<string, any>>('settings_get_all');
+        expect(updated.settings?.autoSwitchVision).toBe(true);
+        expect(updated.settings?.visionUseSameAsDefault).toBe(false);
+        await invokeTauri('settings_update', {
+            patch: { visionUseSameAsDefault: true },
+        });
+    });
+
     it('REQ-08: glance://downloads에서 개발용 샘플 다운로드 버튼이 제거되었다', async () => {
         await switchToMainWindow();
         const dlTab = await invokeTauri<{ tab: { id: string } }>('browser_create_tab', {
@@ -174,6 +187,28 @@ describe('settings-redesign-and-core-prep: REQ-01 ~ REQ-13 실창 검증', () =>
         const res = await invokeTauri<{ thumbnails: Record<string, string> }>('browser_get_tab_thumbnails');
         expect(typeof res?.thumbnails).toBe('object');
         await invokeTauri('browser_close_tab', { tabId: tab.tab.id });
+    });
+
+    it('REQ-11: 내부 페이지 및 about:blank 탭은 썸네일 캐시 저장 대상에서 제외된다', async () => {
+        await switchToMainWindow();
+        const blank = await invokeTauri<{ tab: { id: string } }>('browser_create_tab', {
+            url: 'about:blank',
+            activate: true,
+        });
+        const res = await invokeTauri<{ thumbnails: Record<string, string> }>('browser_get_tab_thumbnails');
+        expect(Boolean(res?.thumbnails?.[blank.tab.id])).toBe(false);
+        await invokeTauri('browser_close_tab', { tabId: blank.tab.id });
+    });
+
+    it('REQ-12: 탭 닫기 시 해당 탭의 썸네일 캐시가 함께 정리된다', async () => {
+        await switchToMainWindow();
+        const tab = await invokeTauri<{ tab: { id: string } }>('browser_create_tab', {
+            url: `${srv.baseUrl}/`,
+            activate: true,
+        });
+        await invokeTauri('browser_close_tab', { tabId: tab.tab.id });
+        const res = await invokeTauri<{ thumbnails: Record<string, string> }>('browser_get_tab_thumbnails');
+        expect(Boolean(res?.thumbnails?.[tab.tab.id])).toBe(false);
     });
 
     it('REQ-13: 캐시 초기화 실행 시 썸네일 캐시도 함께 정리된다', async () => {
