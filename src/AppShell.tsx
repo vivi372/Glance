@@ -13,7 +13,6 @@ import { useBrowserShellActions } from './features/browser/hooks/useBrowserShell
 import { useBrowserPaneInteractions } from './features/browser/hooks/useBrowserPaneInteractions';
 import { useTabSwitcherActions } from './features/browser/hooks/useTabSwitcherActions';
 import { useBrowserStore } from './features/browser/store/browserStore';
-import { browserApi } from './features/browser/api/browserApi';
 import { AiFloatingOverlay } from './features/ai_overlay/components/AiFloatingOverlay';
 import { useAiRichEditor } from './features/ai_overlay/hooks/useAiRichEditor';
 import { useAiOverlaySync } from './features/ai_overlay/hooks/useAiOverlaySync';
@@ -331,16 +330,6 @@ export function AppShell({ bindings }: { bindings?: Unit6PublishingBindings } = 
   const isTauriEnv = Boolean(bindings?.isTauri) && isTauriRuntime();
   const thumbnailStatusByTab = useBrowserStore((s) => s.thumbnailStatusByTab);
   const thumbnailDataByTab = useBrowserStore((s) => s.thumbnailDataByTab);
-  const isExternalTab = (url?: string) =>
-    Boolean(url && (url.startsWith('http://') || url.startsWith('https://')));
-  const isLoadingAnyTab =
-    (isExternalTab(st.activeTab?.url) &&
-      (st.isLoadingPage || Boolean(bindings?.loadingByTab?.[st.activeTabId]))) ||
-    Boolean(
-      st.splitTabId &&
-        isExternalTab(st.rightTab?.url) &&
-        bindings?.loadingByTab?.[st.splitTabId],
-    );
   const feedbackToasts = useFeedbackStore((s) => s.toasts);
   const dismissFeedbackToast = useFeedbackStore((s) => s.dismissToast);
   const mergedDockToasts = [
@@ -556,27 +545,11 @@ export function AppShell({ bindings }: { bindings?: Unit6PublishingBindings } = 
     };
   }, [isTauriEnv, st.setDarkMode]);
 
-  // fx_overlay 상단 로딩바(4px 전용)·다크모드 동기화 (평상시 hide()는 FxOverlayWindowApp이 커튼·드래그 상태를 종합해 단일 수행)
+  // 다크모드 data-theme 속성 동기화 (fx_overlay는 로딩바 없이 커튼·드래그 전용으로만 동작)
   useEffect(() => {
     if (!isTauriEnv) return;
     document.documentElement.setAttribute('data-theme', st.darkMode ? 'dark' : 'light');
-    if (isLoadingAnyTab) {
-      if (!st.isSplitResizing) {
-        void browserApi
-          .syncFxOverlay(true, 'loading_bar', { suppressAutoFeedback: true })
-          .catch(() => {});
-      }
-      void emitTo('fx_overlay', 'browser:fx_state', {
-        loading: true,
-        darkMode: st.darkMode,
-      }).catch(() => {});
-      return;
-    }
-    void emitTo('fx_overlay', 'browser:fx_state', {
-      loading: false,
-      darkMode: st.darkMode,
-    }).catch(() => {});
-  }, [isTauriEnv, isLoadingAnyTab, st.darkMode, st.isSplitResizing]);
+  }, [isTauriEnv, st.darkMode]);
 
   // 2분할 플로팅 바 창 상태 동기화 및 명령 수신
   const emitSplitBarStates = useCallback(() => {

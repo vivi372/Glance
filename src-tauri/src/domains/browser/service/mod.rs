@@ -139,6 +139,7 @@ pub trait BrowserEventEmitter: Send + Sync {
     fn emit_selection_asked(&self, payload: SelectionAskedEvent);
     fn emit_region_captured(&self, payload: RegionCapturedEvent);
     fn emit_thumbnail_updated(&self, _payload: ThumbnailUpdatedEvent) {}
+    fn emit_tab_ready_to_reveal(&self, _tab_id: &str) {}
 }
 
 #[derive(Default)]
@@ -351,6 +352,8 @@ pub struct BrowserService {
     closed_tabs: Mutex<Vec<ClosedTabSnapshot>>,
     opener_tabs: Mutex<HashMap<String, String>>,
     nav_history: Mutex<HashMap<String, NavHistoryState>>,
+    pending_reveal: Arc<Mutex<Option<(String, u64)>>>,
+    reveal_seq: std::sync::atomic::AtomicU64,
     recent_queries: Mutex<Vec<String>>,
     download_cancellations: Mutex<HashMap<String, Arc<AtomicBool>>>,
     thumbnails: Arc<Mutex<HashMap<String, String>>>,
@@ -397,6 +400,8 @@ impl BrowserService {
             closed_tabs: Mutex::new(Vec::new()),
             opener_tabs: Mutex::new(HashMap::new()),
             nav_history: Mutex::new(HashMap::new()),
+            pending_reveal: Arc::new(Mutex::new(None)),
+            reveal_seq: std::sync::atomic::AtomicU64::new(0),
             recent_queries: Mutex::new(Vec::new()),
             download_cancellations: Mutex::new(HashMap::new()),
             thumbnails: Arc::new(Mutex::new(HashMap::new())),
@@ -625,6 +630,17 @@ impl BrowserService {
     }
 
     pub async fn activate_tab(&self, tab_id: &str) -> AppResult<TabDto> {
+        // 다른 탭으로 전환되면 이전 파생 탭의 뒤늦은 show()/커튼 해제를 차단한다.
+        let prev_pending = self
+            .pending_reveal
+            .lock()
+            .ok()
+            .and_then(|g| g.as_ref().map(|(id, _)| id.clone()));
+        if let Some(ref pid) = prev_pending {
+            if pid != tab_id {
+                self.cancel_deferred_reveal_if_matches(Some(pid));
+            }
+        }
         let (prev_active, split_tab_id_opt, split_enabled_now) = {
             let guard = self
                 .state
@@ -1307,6 +1323,80 @@ impl BrowserService {
         }
     }
 
+    /// 파생 탭의 초기 미렌더(검은 버퍼) 노출을 막기 위해 첫 로드 완료 또는 900ms 타임아웃까지 웹뷰를 숨겨 둔다.
+    pub async fn schedule_deferred_reveal(&self, tab_id: &str) {
+        let Ok(Some(tab)) = self.repo.get_tab(tab_id).await else {
+            self.emitter.emit_tab_ready_to_reveal(tab_id);
+            return;
+        };
+        if is_internal_glance_url(&tab.url) || tab.url == "about:blank" {
+            self.emitter.emit_tab_ready_to_reveal(tab_id);
+            return;
+        }
+        let seq = self
+            .reveal_seq
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+            + 1;
+        if let Ok(mut guard) = self.pending_reveal.lock() {
+            *guard = Some((tab_id.to_string(), seq));
+        }
+        let _ = self.webview.set_webview_visible(tab_id, false).await;
+
+        let pending = Arc::clone(&self.pending_reveal);
+        let state = Arc::clone(&self.state);
+        let webview = Arc::clone(&self.webview);
+        let emitter = Arc::clone(&self.emitter);
+        let repo = self.repo.clone();
+        let tid = tab_id.to_string();
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(900)).await;
+            let matched = pending
+                .lock()
+                .ok()
+                .is_some_and(|g| g.as_ref().is_some_and(|(id, s)| id == &tid && *s == seq));
+            if !matched {
+                return;
+            }
+            if let Ok(mut g) = pending.lock() {
+                if g.as_ref().is_some_and(|(id, s)| id == &tid && *s == seq) {
+                    *g = None;
+                }
+            }
+            let still_active = state.lock().ok().is_some_and(|st| {
+                st.webview_visible
+                    && (st.active_tab_id.as_deref() == Some(tid.as_str())
+                        || st.split_tab_id.as_deref() == Some(tid.as_str()))
+            });
+            if still_active && repo.get_tab(&tid).await.ok().flatten().is_some() {
+                let _ = webview.set_webview_visible(&tid, true).await;
+            }
+            emitter.emit_tab_ready_to_reveal(&tid);
+        });
+    }
+
+    /// 대기 중인 파생 탭 공개 예약이 해당 탭이면 즉시 취소한다(탭 전환/닫기 경합 차단).
+    fn cancel_deferred_reveal_if_matches(&self, tab_id: Option<&str>) {
+        let should_clear = if let Ok(mut guard) = self.pending_reveal.lock() {
+            if let Some((ref tid, _)) = *guard {
+                if tab_id.is_none() || tab_id == Some(tid.as_str()) {
+                    *guard = None;
+                    true
+                } else {
+                    false
+                }
+            } else {
+                false
+            }
+        } else {
+            false
+        };
+        if should_clear {
+            if let Some(tid) = tab_id {
+                self.emitter.emit_tab_ready_to_reveal(tid);
+            }
+        }
+    }
+
     pub async fn history_action(&self, tab_id: &str, action: HistoryAction) -> AppResult<bool> {
         if action == HistoryAction::Stop {
             self.cancel_navigation_timeout(tab_id);
@@ -1472,6 +1562,37 @@ impl WebviewRuntimeHooks for BrowserService {
 
     fn on_navigation_finished(&self, tab_id: &str, url: &str) {
         self.mark_navigation_completed(tab_id);
+        let should_reveal = self
+            .pending_reveal
+            .lock()
+            .ok()
+            .and_then(|mut g| {
+                if g.as_ref().is_some_and(|(id, _)| id == tab_id) {
+                    *g = None;
+                    Some(())
+                } else {
+                    None
+                }
+            })
+            .is_some();
+        if should_reveal {
+            let still_active = self.state.lock().ok().is_some_and(|st| {
+                st.webview_visible
+                    && (st.active_tab_id.as_deref() == Some(tab_id)
+                        || st.split_tab_id.as_deref() == Some(tab_id))
+            });
+            if still_active {
+                let webview = Arc::clone(&self.webview);
+                let tid_reveal = tab_id.to_string();
+                let emitter_reveal = Arc::clone(&self.emitter);
+                tauri::async_runtime::spawn(async move {
+                    let _ = webview.set_webview_visible(&tid_reveal, true).await;
+                    emitter_reveal.emit_tab_ready_to_reveal(&tid_reveal);
+                });
+            } else {
+                self.emitter.emit_tab_ready_to_reveal(tab_id);
+            }
+        }
         let (can_go_back, can_go_forward) = if !is_internal_glance_url(url) && url != "about:blank" {
             if let Ok(mut hist) = self.nav_history.lock() {
                 let entry = hist

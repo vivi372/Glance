@@ -91,6 +91,13 @@ impl BrowserEventEmitter for TauriBrowserEmitter {
     fn emit_thumbnail_updated(&self, payload: ThumbnailUpdatedEvent) {
         let _ = self.app_handle.emit("browser:thumbnail_updated", payload);
     }
+
+    fn emit_tab_ready_to_reveal(&self, tab_id: &str) {
+        let _ = self.app_handle.emit(
+            "browser:tab_ready_to_reveal",
+            serde_json::json!({ "tabId": tab_id }),
+        );
+    }
 }
 
 struct TauriAiEmitter {
