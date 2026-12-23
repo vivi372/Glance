@@ -41,6 +41,7 @@ export interface BrowserState {
   audibleByTab: Record<string, boolean>;
   errorByTab: Record<string, string | undefined>;
   zoomByTab: Record<string, number>;
+  themeColorByTab: Record<string, string>;
   bookmarks: BookmarkDto[];
   historyItems: HistoryDto[];
   boosts: SiteBoostDto[];
@@ -68,6 +69,7 @@ export interface BrowserState {
   setMiniPreview: (preview: MiniPreviewState | null) => void;
   setAlwaysOnTop: (pinned: boolean) => void;
   setZoomForTab: (tabId: string, zoomFactor: number) => void;
+  setThemeColorForTab: (tabId: string, themeColor: string) => void;
   setInternalModalOpen: (open: boolean) => void;
   setViewportBounds: (bounds: BrowserSetViewportBoundsRequest) => void;
   reset: () => void;
@@ -93,6 +95,7 @@ export const useBrowserStore = create<BrowserState>((set) => ({
   audibleByTab: {},
   errorByTab: {},
   zoomByTab: {},
+  themeColorByTab: {},
   bookmarks: [],
   historyItems: [],
   boosts: [],
@@ -197,6 +200,10 @@ export const useBrowserStore = create<BrowserState>((set) => ({
   setFindResult: (findResult) => set({ findResult }),
   setMiniPreview: (miniPreview) => set({ miniPreview }),
   setAlwaysOnTop: (alwaysOnTop) => set({ alwaysOnTop }),
+  setThemeColorForTab: (tabId, themeColor) =>
+    set((state) => ({
+      themeColorByTab: { ...state.themeColorByTab, [tabId]: themeColor },
+    })),
   setZoomForTab: (tabId, zoomFactor) =>
     set((state) => ({
       zoomByTab: { ...state.zoomByTab, [tabId]: zoomFactor },

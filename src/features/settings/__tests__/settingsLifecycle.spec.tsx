@@ -51,8 +51,8 @@ describe('settings lifecycle integration', () => {
       .hydrateSettings(
         { ...DEFAULT_APP_SETTINGS, theme: 'system' },
         'light',
-        { providerType: 'openai_compat', model: 'gpt-4o-mini', hasApiKey: false },
-        { providerType: 'gemini', model: 'gemini-2.5-flash', hasApiKey: false },
+        { providerType: 'google', model: 'gemini-2.5-flash', hasApiKey: false },
+        { providerType: 'anthropic', model: 'claude-sonnet-4-20250514', hasApiKey: false },
       );
 
     await act(async () => {
@@ -87,8 +87,8 @@ describe('settings lifecycle integration', () => {
       .hydrateSettings(
         { ...DEFAULT_APP_SETTINGS, theme: 'light' },
         'light',
-        { providerType: 'openai_compat', model: 'gpt-4o-mini', hasApiKey: false },
-        { providerType: 'gemini', model: 'gemini-2.5-flash', hasApiKey: false },
+        { providerType: 'google', model: 'gemini-2.5-flash', hasApiKey: false },
+        { providerType: 'anthropic', model: 'claude-sonnet-4-20250514', hasApiKey: false },
       );
 
     await act(async () => {
@@ -146,11 +146,12 @@ describe('settings lifecycle integration', () => {
     expect(onUpsertBoost).not.toHaveBeenCalled();
   });
 
-  it('SettingsAiSection이 2슬롯(default/vision) BYOK 폼을 렌더링하고 역할별 저장 및 연결 테스트를 호출한다', async () => {
+  it('SettingsAiSection이 연결 테스트 전 잠금, 성공 후 해제, 키 변경 시 재잠금 대칭을 보장한다', async () => {
     const onSaveProvider = vi.fn().mockResolvedValue(undefined);
     const onTestConnection = vi.fn().mockResolvedValue({
       ok: true,
       latencyMs: 42,
+      models: [{ id: 'gemini-2.5-flash', displayName: 'Gemini 2.5 Flash' }],
       message: '연결 성공',
     });
 
@@ -158,14 +159,13 @@ describe('settings lifecycle integration', () => {
       root.render(
         <SettingsAiSection
           defaultProvider={{
-            providerType: 'openai_compat',
-            baseUrl: 'https://api.openai.com/v1',
-            model: 'gpt-4o-mini',
+            providerType: 'google',
+            model: 'gemini-2.5-flash',
             hasApiKey: false,
           }}
           visionProvider={{
-            providerType: 'gemini',
-            model: 'gemini-2.5-flash',
+            providerType: 'anthropic',
+            model: 'claude-sonnet-4-20250514',
             hasApiKey: true,
             lastLatencyMs: 88,
           }}
@@ -180,12 +180,15 @@ describe('settings lifecycle integration', () => {
     });
 
     // 기본 모델 아코디언 열기
-    const defaultHeader = Array.from(container.querySelectorAll('button')).find((b) =>
-      b.textContent?.includes('기본 모델'),
-    );
+    const defaultHeader = container.querySelector('[data-testid="ai-slot-toggle-default"]') as HTMLButtonElement | null;
     await act(async () => {
       defaultHeader?.click();
     });
+
+    // 1. 연결 테스트 전에는 모델 드롭다운과 저장 버튼이 잠겨 있어야 한다.
+    const saveBtn = container.querySelector('[data-testid="ai-save-btn-default"]') as HTMLButtonElement | null;
+    expect(saveBtn?.disabled).toBe(true);
+    expect(container.querySelector('[data-testid="ai-model-locked-default"]')).not.toBeNull();
 
     const keyInput = container.querySelector('input[type="password"]') as HTMLInputElement | null;
     expect(keyInput).not.toBeNull();
@@ -193,40 +196,47 @@ describe('settings lifecycle integration', () => {
 
     await act(async () => {
       const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
-      setter?.call(keyInput, 'sk-unit-test-key');
+      setter?.call(keyInput, 'AIza-unit-test-key');
       keyInput?.dispatchEvent(new Event('input', { bubbles: true }));
     });
 
     const buttons = Array.from(container.querySelectorAll('button'));
     const testBtn = buttons.find((b) => b.textContent?.includes('연결 테스트'));
-    const saveBtn = buttons.find((b) => b.textContent?.trim() === '저장');
     expect(testBtn).toBeDefined();
-    expect(saveBtn).toBeDefined();
 
+    // 2. 연결 테스트 성공 후 모델 잠금이 해제되고 저장 버튼이 활성화된다.
     await act(async () => {
       testBtn?.click();
     });
-    expect(onTestConnection).toHaveBeenCalledWith(
-      expect.objectContaining({
-        role: 'default',
-        providerType: 'openai_compat',
-        baseUrl: 'https://api.openai.com/v1',
-        model: 'gpt-4o-mini',
-        apiKey: 'sk-unit-test-key',
-      }),
-    );
+    expect(onTestConnection).toHaveBeenCalledWith({
+      role: 'default',
+      providerType: 'google',
+      apiKey: 'AIza-unit-test-key',
+    });
     expect(container.textContent).toContain('42ms');
+    expect((container.querySelector('[data-testid="ai-save-btn-default"]') as HTMLButtonElement | null)?.disabled).toBe(false);
 
+    // 3. API 키를 수정하면 즉시 다시 잠겨야 한다.
     await act(async () => {
-      saveBtn?.click();
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+      setter?.call(keyInput, 'AIza-changed-key');
+      keyInput?.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    expect((container.querySelector('[data-testid="ai-save-btn-default"]') as HTMLButtonElement | null)?.disabled).toBe(true);
+
+    // 재테스트 후 저장 호출 확인
+    await act(async () => {
+      testBtn?.click();
+    });
+    await act(async () => {
+      (container.querySelector('[data-testid="ai-save-btn-default"]') as HTMLButtonElement | null)?.click();
     });
     expect(onSaveProvider).toHaveBeenCalledWith(
       expect.objectContaining({
         role: 'default',
-        providerType: 'openai_compat',
-        baseUrl: 'https://api.openai.com/v1',
-        model: 'gpt-4o-mini',
-        apiKey: 'sk-unit-test-key',
+        providerType: 'google',
+        model: 'gemini-2.5-flash',
+        apiKey: 'AIza-changed-key',
         setActive: true,
       }),
     );
@@ -237,13 +247,13 @@ describe('settings lifecycle integration', () => {
       root.render(
         <SettingsAiSection
           defaultProvider={{
-            providerType: 'openai_compat',
-            model: 'gpt-4o-mini',
+            providerType: 'google',
+            model: 'gemini-2.5-flash',
             hasApiKey: true,
           }}
           visionProvider={{
-            providerType: 'gemini',
-            model: 'gemini-2.5-flash',
+            providerType: 'anthropic',
+            model: 'claude-sonnet-4-20250514',
             hasApiKey: false,
           }}
           autoSwitchVision={true}

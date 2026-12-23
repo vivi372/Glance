@@ -49,7 +49,9 @@ const DownloadsInternalPage = ({
           {downloads.map((dl: any) => (
             <div
               key={dl.id}
-              className="p-4 rounded-xl bg-[var(--bg-sidebar)] ring-1 ring-inset ring-[var(--ring-subtle)] space-y-2.5"
+              className={`p-4 rounded-xl bg-[var(--bg-sidebar)] ring-1 ring-inset ring-[var(--ring-subtle)] space-y-2.5 transition-all duration-300 ${
+                dl.status === 'completed' ? 'glance-optical-glow-flash' : ''
+              }`}
             >
               <div className="flex items-center justify-between gap-4">
                 <div className="min-w-0">

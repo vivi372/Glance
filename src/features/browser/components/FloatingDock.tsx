@@ -39,7 +39,6 @@ export function FloatingDock({
   handleRefresh,
   handleReopenClosedTab,
   handleToggleSplitMode,
-  handleToggleTranslate,
   isLoadingPage,
   navigateToUrl,
   openInternalTab,
@@ -407,15 +406,6 @@ export function FloatingDock({
                   <span className="truncate">{activeTab.domain || 'URL 입력'}</span>
                 </button>
 
-                {activeTab.translated && (
-                  <button
-                    onClick={() => handleToggleTranslate(activeTabId)}
-                    className="inline-flex items-center h-5 px-1.5 rounded bg-white/15 text-[10.5px] leading-none font-medium hover:bg-white/25"
-                  >
-                    원문
-                  </button>
-                )}
-
                 <div className="w-6 h-6 flex items-center justify-center shrink-0">
                   <button
                     onClick={() => (isLoadingPage ? setIsLoadingPage(false) : handleRefresh())}
@@ -467,8 +457,9 @@ export function FloatingDock({
               </span>
             </button>
 
-            {(activeDownload || typeof bindings?.dockDownloadProgress === 'number') && (
+            {activeDownload || typeof bindings?.dockDownloadProgress === 'number' ? (
               <button
+                data-testid="dock-download-progress-btn"
                 onClick={() => openInternalTab('downloads')}
                 title={`다운로드 중 ${
                   typeof bindings?.dockDownloadProgress === 'number'
@@ -505,7 +496,23 @@ export function FloatingDock({
                   />
                 </svg>
               </button>
-            )}
+            ) : bindings?.hasUnreadCompletedDownload ? (
+              <button
+                data-testid="dock-download-unread-btn"
+                onClick={() => {
+                  bindings?.onClearUnreadDownload?.();
+                  openInternalTab('downloads');
+                }}
+                title="다운로드 완료 (클릭하여 확인)"
+                className="relative w-7 h-7 rounded-full flex items-center justify-center opacity-85 hover:opacity-100 hover:bg-white/10 active:scale-[0.95] transition-transform cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5" strokeWidth={1.5} />
+                <span
+                  data-testid="dock-download-unread-dot"
+                  className="absolute top-1 right-1 w-1.5 h-1.5 rounded-full bg-[#2563EB]"
+                />
+              </button>
+            ) : null}
 
             <button
               onClick={() => setDockMoreOpen((v: any) => !v)}

@@ -8,6 +8,7 @@ import { useGlobalShellShortcuts } from './shared/hooks/useGlobalShellShortcuts'
 import { TabSwitcherOverlay } from './features/browser/components/TabSwitcherOverlay';
 import { MiniPopupPreviewOverlay } from './features/browser/components/MiniPopupPreviewOverlay';
 import { FloatingDock } from './features/browser/components/FloatingDock';
+import { AdaptiveAppHeader } from './features/browser/components/AdaptiveAppHeader';
 import { useBrowserShellSync } from './features/browser/hooks/useBrowserShellSync';
 import { useBrowserShellActions } from './features/browser/hooks/useBrowserShellActions';
 import { useBrowserPaneInteractions } from './features/browser/hooks/useBrowserPaneInteractions';
@@ -639,13 +640,31 @@ export function AppShell({ bindings }: { bindings?: Unit6PublishingBindings } = 
     }
   }, [isTauriEnv]);
 
+  const activeTabThemeColor = useBrowserStore((s) =>
+    st.activeTabId ? s.themeColorByTab[st.activeTabId] : undefined,
+  );
+  const activeUrl = st.activeTab?.url ?? '';
+  const isActiveInternalPage =
+    activeUrl.startsWith('glance://') || activeUrl === 'about:blank';
+
   return (
     <div
       style={{ ...themeVars, fontFamily: '"Pretendard Variable", "Inter", -apple-system, sans-serif' }}
       onClick={handleShellRootClick}
       onPointerDown={handleShellPointerDown}
-      className="h-screen w-screen overflow-hidden flex flex-col bg-[var(--bg-frame)] text-[var(--text-primary)] select-none"
+      className="h-screen w-screen pt-[28px] overflow-hidden flex flex-col bg-[var(--bg-frame)] text-[var(--text-primary)] select-none"
     >
+      <AdaptiveAppHeader
+        themeColor={activeTabThemeColor}
+        darkMode={st.darkMode}
+        isInternalPage={isActiveInternalPage}
+        alwaysOnTop={st.pinned}
+        onUnpinAlwaysOnTop={() => {
+          void bindings?.onToggleAlwaysOnTop?.(false);
+          void bindings?.onUpdateSettings?.({ alwaysOnTop: false });
+          st.setPinned(false);
+        }}
+      />
       {activeBoostCss && <style>{activeBoostCss}</style>}
 
       {/* 비-Tauri 미리보기 환경 전용 상단 4px 오버레이 로딩바 (Tauri 실창에서는 fx_overlay 창이 Z축 위에서 렌더링) */}

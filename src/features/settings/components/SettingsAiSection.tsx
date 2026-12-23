@@ -1,10 +1,14 @@
 import { useEffect, useState } from 'react';
 import { ChevronRight } from 'lucide-react';
-import type { ProviderConfigDto, ProviderRole, ProviderType } from '../../../shared/types/ipc';
-import { MODEL_PRESETS, PROVIDER_OPTIONS, VISION_PRESETS } from './settingsConstants';
+import type {
+  ModelOptionDto,
+  ProviderConfigDto,
+  ProviderRole,
+  ProviderType,
+} from '../../../shared/types/ipc';
+import { EXAONE_FIXED_MODEL, PROVIDER_OPTIONS } from './settingsConstants';
 import {
   GlanceDropdown,
-  ModelCombobox,
   MorphingTestButton,
   RecessedInput,
   SquashSwitch,
@@ -20,7 +24,6 @@ interface SettingsAiSectionProps {
   onSaveProvider: (params: {
     role: ProviderRole;
     providerType: ProviderType;
-    baseUrl?: string;
     model: string;
     apiKey?: string;
     setActive: boolean;
@@ -28,15 +31,17 @@ interface SettingsAiSectionProps {
   onTestConnection: (params: {
     role: ProviderRole;
     providerType: ProviderType;
-    baseUrl?: string;
-    model: string;
     apiKey?: string;
-  }) => Promise<{ ok: boolean; latencyMs: number; message: string } | undefined>;
+  }) => Promise<
+    { ok: boolean; latencyMs: number; models: ModelOptionDto[]; message: string } | undefined
+  >;
 }
 
 /**
  * 2슬롯(default 기본 모델 / vision 화면 분석 보조 모델) AI 모델 설정 섹션.
- * API 키 평문은 상태에 보관하지 않고 입력 직후 저장소로 전달하며, 빈 값 저장 시 기존 키를 보존한다.
+ * - Google / Anthropic / EXAONE 3종 고정, Base URL 수동 입력 없음.
+ * - 연결 테스트 성공 전까지 모델 드롭다운(EXAONE 제외)과 저장 버튼을 잠금 상태로 유지한다.
+ * - 프로바이더 또는 API 키 입력값을 변경하는 즉시 잠금 상태로 복귀해 재테스트를 요구한다.
  */
 export function SettingsAiSection({
   defaultProvider,
@@ -51,204 +56,291 @@ export function SettingsAiSection({
   const [defaultOpen, setDefaultOpen] = useState(false);
   const [visionOpen, setVisionOpen] = useState(false);
 
+  // default 슬롯 상태
   const [defType, setDefType] = useState<ProviderType>(defaultProvider.providerType);
-  const [defBaseUrl, setDefBaseUrl] = useState(defaultProvider.baseUrl ?? '');
-  const [defModel, setDefModel] = useState(defaultProvider.model);
+  const [defModel, setDefModel] = useState(
+    defaultProvider.providerType === 'exaone' ? EXAONE_FIXED_MODEL : defaultProvider.model,
+  );
   const [defApiKey, setDefApiKey] = useState('');
-  const [defTestStatus, setDefTestStatus] = useState<'idle' | 'testing' | 'success' | 'error'>('idle');
-  const [defLatency, setDefLatency] = useState<number | null>(defaultProvider.lastLatencyMs ?? null);
+  const [defModels, setDefModels] = useState<ModelOptionDto[]>([]);
+  const [defVerified, setDefVerified] = useState(false);
+  const [defTestStatus, setDefTestStatus] = useState<'idle' | 'testing' | 'success' | 'error'>(
+    'idle',
+  );
+  const [defLatency, setDefLatency] = useState<number | null>(
+    defaultProvider.lastLatencyMs ?? null,
+  );
   const [defGlow, setDefGlow] = useState(false);
 
+  // vision 슬롯 상태
   const [visType, setVisType] = useState<ProviderType>(visionProvider.providerType);
-  const [visBaseUrl, setVisBaseUrl] = useState(visionProvider.baseUrl ?? '');
-  const [visModel, setVisModel] = useState(visionProvider.model);
+  const [visModel, setVisModel] = useState(
+    visionProvider.providerType === 'exaone' ? EXAONE_FIXED_MODEL : visionProvider.model,
+  );
   const [visApiKey, setVisApiKey] = useState('');
-  const [visTestStatus, setVisTestStatus] = useState<'idle' | 'testing' | 'success' | 'error'>('idle');
-  const [visLatency, setVisLatency] = useState<number | null>(visionProvider.lastLatencyMs ?? null);
+  const [visModels, setVisModels] = useState<ModelOptionDto[]>([]);
+  const [visVerified, setVisVerified] = useState(false);
+  const [visTestStatus, setVisTestStatus] = useState<'idle' | 'testing' | 'success' | 'error'>(
+    'idle',
+  );
+  const [visLatency, setVisLatency] = useState<number | null>(
+    visionProvider.lastLatencyMs ?? null,
+  );
   const [visGlow, setVisGlow] = useState(false);
 
   useEffect(() => {
     setDefType(defaultProvider.providerType);
-    setDefBaseUrl(defaultProvider.baseUrl ?? '');
-    setDefModel(defaultProvider.model);
-    if (typeof defaultProvider.lastLatencyMs === 'number') {
-      setDefLatency(defaultProvider.lastLatencyMs);
-    }
-  }, [defaultProvider]);
+    setDefModel(
+      defaultProvider.providerType === 'exaone' ? EXAONE_FIXED_MODEL : defaultProvider.model,
+    );
+    setDefLatency(defaultProvider.lastLatencyMs ?? null);
+  }, [defaultProvider.providerType, defaultProvider.model, defaultProvider.lastLatencyMs]);
 
   useEffect(() => {
     setVisType(visionProvider.providerType);
-    setVisBaseUrl(visionProvider.baseUrl ?? '');
-    setVisModel(visionProvider.model);
-    if (typeof visionProvider.lastLatencyMs === 'number') {
-      setVisLatency(visionProvider.lastLatencyMs);
-    }
-  }, [visionProvider]);
+    setVisModel(
+      visionProvider.providerType === 'exaone' ? EXAONE_FIXED_MODEL : visionProvider.model,
+    );
+    setVisLatency(visionProvider.lastLatencyMs ?? null);
+  }, [visionProvider.providerType, visionProvider.model, visionProvider.lastLatencyMs]);
 
-  const pulseGlow = (role: ProviderRole) => {
+  const handleResetLock = (role: ProviderRole) => {
     if (role === 'default') {
-      setDefGlow(false);
-      requestAnimationFrame(() => setDefGlow(true));
+      setDefVerified(false);
+      setDefModels([]);
+      setDefTestStatus('idle');
     } else {
-      setVisGlow(false);
-      requestAnimationFrame(() => setVisGlow(true));
+      setVisVerified(false);
+      setVisModels([]);
+      setVisTestStatus('idle');
+    }
+  };
+
+  const handleChangeProvider = (role: ProviderRole, next: ProviderType) => {
+    handleResetLock(role);
+    if (role === 'default') {
+      setDefType(next);
+      setDefModel(next === 'exaone' ? EXAONE_FIXED_MODEL : '');
+    } else {
+      setVisType(next);
+      setVisModel(next === 'exaone' ? EXAONE_FIXED_MODEL : '');
+    }
+  };
+
+  const handleChangeApiKey = (role: ProviderRole, value: string) => {
+    handleResetLock(role);
+    if (role === 'default') {
+      setDefApiKey(value);
+    } else {
+      setVisApiKey(value);
     }
   };
 
   const handleTest = async (role: ProviderRole) => {
-    const isDef = role === 'default';
-    const setStatus = isDef ? setDefTestStatus : setVisTestStatus;
-    const setLat = isDef ? setDefLatency : setVisLatency;
+    const isDefault = role === 'default';
+    const providerType = isDefault ? defType : visType;
+    const rawKey = isDefault ? defApiKey : visApiKey;
+    const setStatus = isDefault ? setDefTestStatus : setVisTestStatus;
+    const setLat = isDefault ? setDefLatency : setVisLatency;
+    const setGlow = isDefault ? setDefGlow : setVisGlow;
+    const setVerified = isDefault ? setDefVerified : setVisVerified;
+    const setModels = isDefault ? setDefModels : setVisModels;
+    const setModel = isDefault ? setDefModel : setVisModel;
+    const currentModel = isDefault ? defModel : visModel;
+
     setStatus('testing');
+    setVerified(false);
     try {
       const res = await onTestConnection({
         role,
-        providerType: isDef ? defType : visType,
-        baseUrl: (isDef ? defBaseUrl : visBaseUrl).trim() || undefined,
-        model: (isDef ? defModel : visModel).trim(),
-        apiKey: (isDef ? defApiKey : visApiKey).trim() || undefined,
+        providerType,
+        apiKey: rawKey.trim() || undefined,
       });
       if (res?.ok) {
         setStatus('success');
         setLat(res.latencyMs);
-        pulseGlow(role);
+        const list =
+          providerType === 'exaone'
+            ? [{ id: EXAONE_FIXED_MODEL, displayName: 'EXAONE (k-exaone)' }]
+            : res.models ?? [];
+        setModels(list);
+        if (providerType === 'exaone') {
+          setModel(EXAONE_FIXED_MODEL);
+        } else if (list.length > 0 && !list.some((m) => m.id === currentModel)) {
+          setModel(list[0].id);
+        }
+        setVerified(true);
+        setGlow(true);
+        window.setTimeout(() => setGlow(false), 900);
       } else {
         setStatus('error');
+        setModels([]);
+        setVerified(false);
       }
     } catch {
       setStatus('error');
+      setModels([]);
+      setVerified(false);
     }
   };
 
   const handleSave = async (role: ProviderRole) => {
-    const isDef = role === 'default';
+    const isDefault = role === 'default';
+    const providerType = isDefault ? defType : visType;
+    const verified = isDefault ? defVerified : visVerified;
+    const model =
+      providerType === 'exaone'
+        ? EXAONE_FIXED_MODEL
+        : (isDefault ? defModel : visModel).trim();
+    const rawKey = isDefault ? defApiKey : visApiKey;
+    if (!verified || !model) return;
+
     await onSaveProvider({
       role,
-      providerType: isDef ? defType : visType,
-      baseUrl: (isDef ? defBaseUrl : visBaseUrl).trim() || undefined,
-      model: (isDef ? defModel : visModel).trim(),
-      apiKey: (isDef ? defApiKey : visApiKey).trim() || undefined,
-      setActive: isDef,
+      providerType,
+      model,
+      apiKey: rawKey.trim() || undefined,
+      setActive: isDefault,
     });
-    if (isDef) setDefApiKey('');
+    if (isDefault) setDefApiKey('');
     else setVisApiKey('');
-    pulseGlow(role);
   };
 
-  const defProviderLabel =
-    PROVIDER_OPTIONS.find((p) => p.value === defType)?.label ?? defType;
-  const visProviderLabel =
-    PROVIDER_OPTIONS.find((p) => p.value === visType)?.label ?? visType;
+  const renderSlotCard = (role: ProviderRole) => {
+    const isDefault = role === 'default';
+    const title = isDefault ? '기본 모델' : '화면 분석 보조 모델';
+    const open = isDefault ? defaultOpen : visionOpen;
+    const setOpen = isDefault ? setDefaultOpen : setVisionOpen;
+    const providerType = isDefault ? defType : visType;
+    const model = isDefault ? defModel : visModel;
+    const setModel = isDefault ? setDefModel : setVisModel;
+    const apiKey = isDefault ? defApiKey : visApiKey;
+    const models = isDefault ? defModels : visModels;
+    const verified = isDefault ? defVerified : visVerified;
+    const testStatus = isDefault ? defTestStatus : visTestStatus;
+    const latency = isDefault ? defLatency : visLatency;
+    const glow = isDefault ? defGlow : visGlow;
+    const savedSlot = isDefault ? defaultProvider : visionProvider;
+    const providerLabel =
+      PROVIDER_OPTIONS.find((p) => p.value === providerType)?.label ?? providerType;
+    const canSave = verified && (providerType === 'exaone' || model.trim().length > 0);
+    const modelOptions = models.map((m) => ({
+      value: m.id,
+      label: m.displayName || m.id,
+    }));
 
-  return (
-    <div className="space-y-4">
-      {/* 슬롯 1: 기본 AI 모델 */}
+    return (
       <div
-        className={`rounded-[20px] p-1.5 glance-tactile-card ${
-          defGlow ? 'glance-optical-glow' : ''
+        className={`rounded-[20px] p-1.5 glance-tactile-card transition-shadow ${
+          glow ? 'glance-optical-glow-flash' : ''
         }`}
       >
         <button
           type="button"
-          onClick={() => setDefaultOpen((v) => !v)}
+          onClick={() => setOpen((v) => !v)}
+          data-testid={`ai-slot-toggle-${role}`}
           className="w-full px-4 py-3.5 flex items-center justify-between gap-4 text-left cursor-pointer"
         >
           <div className="min-w-0">
             <div className="flex items-center gap-2">
-              <p className="text-[13.5px] font-medium">기본 모델</p>
+              <p className="text-[13.5px] font-medium">{title}</p>
               <span
                 className={`px-2 py-0.5 rounded-full text-[10.5px] font-medium ${
-                  defaultProvider.hasApiKey || defType === 'ollama'
+                  savedSlot.hasApiKey
                     ? 'bg-[var(--accent-signal)]/12 text-[var(--accent-signal)]'
                     : 'bg-[var(--bg-subtle)] text-[var(--text-muted)]'
                 }`}
               >
-                {defaultProvider.hasApiKey || defType === 'ollama' ? '연결됨' : '미등록'}
+                {savedSlot.hasApiKey ? '연결됨' : '미등록'}
               </span>
             </div>
             <p className="text-[12px] text-[var(--text-muted)] mt-0.5 font-mono truncate">
-              {defProviderLabel} · {defModel || '모델 미설정'}
-              {typeof defLatency === 'number' ? ` · ${defLatency}ms` : ''}
+              {providerLabel} ·{' '}
+              {providerType === 'exaone' ? EXAONE_FIXED_MODEL : model || '모델 미선택'}
+              {typeof latency === 'number' ? ` · ${latency}ms` : ''}
             </p>
           </div>
           <ChevronRight
             className={`w-4 h-4 text-[var(--text-muted)] shrink-0 transition-transform duration-300 ${
-              defaultOpen ? 'rotate-90' : ''
+              open ? 'rotate-90' : ''
             }`}
             strokeWidth={1.5}
           />
         </button>
 
-        <div className="glance-fold" data-open={defaultOpen ? 'true' : 'false'}>
+        <div className="glance-fold" data-open={open ? 'true' : 'false'}>
           <div>
             <div className="px-4 pb-4 pt-2 border-t border-[var(--ring-subtle)] space-y-3.5">
               <div className="flex items-center justify-between gap-4">
                 <span className="text-[12.5px] text-[var(--text-muted)]">프로바이더</span>
                 <GlanceDropdown
-                  value={defType}
-                  onChange={(next) => {
-                    setDefType(next);
-                    setDefModel(MODEL_PRESETS[next][0] ?? '');
-                    setDefTestStatus('idle');
-                  }}
+                  value={providerType}
+                  onChange={(next) => handleChangeProvider(role, next)}
                   options={PROVIDER_OPTIONS}
-                  widthClass="w-48"
+                  widthClass="w-52"
                 />
               </div>
 
               <div className="space-y-1.5">
-                <span className="text-[12px] text-[var(--text-muted)]">모델 이름</span>
-                <ModelCombobox
-                  value={defModel}
-                  onChange={setDefModel}
-                  presets={MODEL_PRESETS[defType]}
+                <span className="text-[12px] text-[var(--text-muted)]">API 키</span>
+                <RecessedInput
+                  type="password"
+                  value={apiKey}
+                  onChange={(e) => handleChangeApiKey(role, e.target.value)}
+                  placeholder={
+                    savedSlot.hasApiKey
+                      ? '기존 키 유지 (변경 시에만 입력)'
+                      : 'API 키 입력'
+                  }
+                  mono
+                  rightBadge={savedSlot.hasApiKey ? '저장됨' : null}
                 />
               </div>
 
-              {defType !== 'gemini' && (
-                <div className="space-y-1.5">
-                  <span className="text-[12px] text-[var(--text-muted)]">엔드포인트 URL (선택)</span>
-                  <RecessedInput
-                    value={defBaseUrl}
-                    onChange={(e) => setDefBaseUrl(e.target.value)}
-                    placeholder={
-                      defType === 'ollama'
-                        ? 'http://127.0.0.1:11434'
-                        : 'https://api.openai.com/v1'
-                    }
-                    mono
-                  />
+              {providerType === 'exaone' ? (
+                <div className="flex items-center justify-between gap-4">
+                  <span className="text-[12.5px] text-[var(--text-muted)]">모델</span>
+                  <span className="px-2.5 py-1 rounded-[10px] bg-[var(--bg-subtle)] text-[12px] font-mono text-[var(--text-primary)]">
+                    {EXAONE_FIXED_MODEL} (고정)
+                  </span>
                 </div>
-              )}
-
-              {defType !== 'ollama' && (
-                <div className="space-y-1.5">
-                  <span className="text-[12px] text-[var(--text-muted)]">API 키</span>
-                  <RecessedInput
-                    type="password"
-                    value={defApiKey}
-                    onChange={(e) => setDefApiKey(e.target.value)}
-                    placeholder={
-                      defaultProvider.hasApiKey
-                        ? '기존 키 유지 (변경 시에만 입력)'
-                        : 'API 키 입력'
-                    }
-                    mono
-                    rightBadge={defaultProvider.hasApiKey ? '저장됨' : null}
-                  />
+              ) : (
+                <div className="flex items-center justify-between gap-4">
+                  <span className="text-[12.5px] text-[var(--text-muted)]">모델</span>
+                  {verified && modelOptions.length > 0 ? (
+                    <GlanceDropdown
+                      value={model}
+                      onChange={setModel}
+                      options={modelOptions}
+                      widthClass="w-60"
+                    />
+                  ) : (
+                    <span
+                      data-testid={`ai-model-locked-${role}`}
+                      className="px-2.5 py-1 rounded-[10px] bg-[var(--bg-subtle)] text-[11.5px] text-[var(--text-muted)]"
+                    >
+                      연결 테스트 후 선택 가능
+                    </span>
+                  )}
                 </div>
               )}
 
               <div className="pt-1 flex items-center justify-end gap-2">
                 <MorphingTestButton
-                  status={defTestStatus}
-                  latencyMs={defLatency}
-                  onTest={() => void handleTest('default')}
+                  status={testStatus}
+                  latencyMs={latency}
+                  onTest={() => void handleTest(role)}
                 />
                 <button
                   type="button"
-                  onClick={() => void handleSave('default')}
-                  className="h-8 px-4 rounded-full bg-[var(--bg-dock)] text-[var(--text-on-dock)] text-[12px] font-medium active:scale-[0.97] transition-transform glance-ink-btn cursor-pointer"
+                  disabled={!canSave}
+                  data-testid={`ai-save-btn-${role}`}
+                  onClick={() => void handleSave(role)}
+                  className={`h-8 px-4 rounded-full bg-[var(--bg-dock)] text-[var(--text-on-dock)] text-[12px] font-medium transition-all glance-ink-btn ${
+                    canSave
+                      ? 'active:scale-[0.95] cursor-pointer opacity-100'
+                      : 'opacity-40 cursor-not-allowed'
+                  }`}
                 >
                   저장
                 </button>
@@ -257,9 +349,14 @@ export function SettingsAiSection({
           </div>
         </div>
       </div>
+    );
+  };
 
-      {/* 자동 비전 전환 & 기본 모델 공유 스위치 */}
-      <div className="rounded-[20px] p-1.5 space-y-0.5 glance-tactile-card">
+  return (
+    <div className="space-y-4">
+      {renderSlotCard('default')}
+
+      <div className="rounded-[20px] p-1.5 glance-tactile-card">
         <div className="px-4 py-3.5 flex items-center justify-between gap-4">
           <div>
             <p className="text-[13.5px] font-medium">화면 분석 자동 전환</p>
@@ -291,123 +388,7 @@ export function SettingsAiSection({
         </div>
       </div>
 
-      {/* 슬롯 2: 화면 분석 보조 모델 */}
-      {!visionUseSameAsDefault && (
-        <div
-          className={`rounded-[20px] p-1.5 glance-tactile-card ${
-            visGlow ? 'glance-optical-glow' : ''
-          }`}
-        >
-          <button
-            type="button"
-            onClick={() => setVisionOpen((v) => !v)}
-            className="w-full px-4 py-3.5 flex items-center justify-between gap-4 text-left cursor-pointer"
-          >
-            <div className="min-w-0">
-              <div className="flex items-center gap-2">
-                <p className="text-[13.5px] font-medium">화면 분석 보조 모델</p>
-                <span
-                  className={`px-2 py-0.5 rounded-full text-[10.5px] font-medium ${
-                    visionProvider.hasApiKey || visType === 'ollama'
-                      ? 'bg-[var(--accent-signal)]/12 text-[var(--accent-signal)]'
-                      : 'bg-[var(--bg-subtle)] text-[var(--text-muted)]'
-                  }`}
-                >
-                  {visionProvider.hasApiKey || visType === 'ollama' ? '연결됨' : '미등록'}
-                </span>
-              </div>
-              <p className="text-[12px] text-[var(--text-muted)] mt-0.5 font-mono truncate">
-                {visProviderLabel} · {visModel || '모델 미설정'}
-                {typeof visLatency === 'number' ? ` · ${visLatency}ms` : ''}
-              </p>
-            </div>
-            <ChevronRight
-              className={`w-4 h-4 text-[var(--text-muted)] shrink-0 transition-transform duration-300 ${
-                visionOpen ? 'rotate-90' : ''
-              }`}
-              strokeWidth={1.5}
-            />
-          </button>
-
-          <div className="glance-fold" data-open={visionOpen ? 'true' : 'false'}>
-            <div>
-              <div className="px-4 pb-4 pt-2 border-t border-[var(--ring-subtle)] space-y-3.5">
-                <div className="flex items-center justify-between gap-4">
-                  <span className="text-[12.5px] text-[var(--text-muted)]">프로바이더</span>
-                  <GlanceDropdown
-                    value={visType}
-                    onChange={(next) => {
-                      setVisType(next);
-                      setVisModel(VISION_PRESETS[next][0] ?? '');
-                      setVisTestStatus('idle');
-                    }}
-                    options={PROVIDER_OPTIONS}
-                    widthClass="w-48"
-                  />
-                </div>
-
-                <div className="space-y-1.5">
-                  <span className="text-[12px] text-[var(--text-muted)]">모델 이름</span>
-                  <ModelCombobox
-                    value={visModel}
-                    onChange={setVisModel}
-                    presets={VISION_PRESETS[visType]}
-                  />
-                </div>
-
-                {visType !== 'gemini' && (
-                  <div className="space-y-1.5">
-                    <span className="text-[12px] text-[var(--text-muted)]">엔드포인트 URL (선택)</span>
-                    <RecessedInput
-                      value={visBaseUrl}
-                      onChange={(e) => setVisBaseUrl(e.target.value)}
-                      placeholder={
-                        visType === 'ollama'
-                          ? 'http://127.0.0.1:11434'
-                          : 'https://api.openai.com/v1'
-                      }
-                      mono
-                    />
-                  </div>
-                )}
-
-                {visType !== 'ollama' && (
-                  <div className="space-y-1.5">
-                    <span className="text-[12px] text-[var(--text-muted)]">API 키</span>
-                    <RecessedInput
-                      type="password"
-                      value={visApiKey}
-                      onChange={(e) => setVisApiKey(e.target.value)}
-                      placeholder={
-                        visionProvider.hasApiKey
-                          ? '기존 키 유지 (변경 시에만 입력)'
-                          : 'API 키 입력'
-                      }
-                      mono
-                      rightBadge={visionProvider.hasApiKey ? '저장됨' : null}
-                    />
-                  </div>
-                )}
-
-                <div className="pt-1 flex items-center justify-end gap-2">
-                  <MorphingTestButton
-                    status={visTestStatus}
-                    latencyMs={visLatency}
-                    onTest={() => void handleTest('vision')}
-                  />
-                  <button
-                    type="button"
-                    onClick={() => void handleSave('vision')}
-                    className="h-8 px-4 rounded-full bg-[var(--bg-dock)] text-[var(--text-on-dock)] text-[12px] font-medium active:scale-[0.97] transition-transform glance-ink-btn cursor-pointer"
-                  >
-                    저장
-                  </button>
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
+      {!visionUseSameAsDefault && renderSlotCard('vision')}
     </div>
   );
 }

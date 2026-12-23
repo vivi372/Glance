@@ -7,9 +7,9 @@ import { DownloadsInternalPage } from '../features/downloads/components/Download
 
 function resolveProviderType(modelName: string) {
   const lower = modelName.toLowerCase();
-  if (lower.includes('gemini')) return 'gemini' as const;
-  if (lower.includes('ollama')) return 'ollama' as const;
-  return 'openai_compat' as const;
+  if (lower.includes('claude') || lower.includes('anthropic')) return 'anthropic' as const;
+  if (lower.includes('exaone')) return 'exaone' as const;
+  return 'google' as const;
 }
 
 /**
@@ -141,9 +141,7 @@ export function useAppShellSlots(
 
   const handleTestConnection = async (params?: {
     role?: 'default' | 'vision';
-    providerType: 'openai_compat' | 'ollama' | 'gemini';
-    baseUrl?: string;
-    model: string;
+    providerType: 'google' | 'anthropic' | 'exaone';
     apiKey?: string;
   }) => {
     if (!bindings?.onTestProviderConnection) return undefined;
@@ -151,7 +149,6 @@ export function useAppShellSlots(
       params ?? {
         role: 'default',
         providerType: resolveProviderType(st.primaryProvider),
-        model: st.primaryProvider,
       },
     );
     return res ?? undefined;
@@ -159,8 +156,7 @@ export function useAppShellSlots(
 
   const handleSaveProvider = async (params: {
     role?: 'default' | 'vision';
-    providerType: 'openai_compat' | 'ollama' | 'gemini';
-    baseUrl?: string;
+    providerType: 'google' | 'anthropic' | 'exaone';
     model: string;
     apiKey?: string;
     setActive: boolean;
@@ -234,8 +230,12 @@ export function useAppShellSlots(
     />
   );
 
-  const renderDownloadsSlot = (tabId: string) => (
-    <DownloadsInternalPage
+  const renderDownloadsSlot = (tabId: string) => {
+    if (bindings?.hasUnreadCompletedDownload) {
+      bindings.onClearUnreadDownload?.();
+    }
+    return (
+      <DownloadsInternalPage
       downloads={st.downloads}
       onTriggerSampleDownload={browserActions.triggerSampleDownload}
       onCancelDownload={handleCancelDownload}
@@ -244,8 +244,9 @@ export function useAppShellSlots(
       onRemoveDownload={handleRemoveDownload}
       onClearAll={handleClearDownloads}
       onClosePage={() => browserActions.handleCloseTab(tabId)}
-    />
-  );
+      />
+    );
+  };
 
   const renderPane = (pane: 'left' | 'right', tab: any, paneStyle: React.CSSProperties) => (
     <WebViewPaneContent

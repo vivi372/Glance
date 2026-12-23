@@ -951,38 +951,17 @@ const TabSwitcherOverlay = ({
                 </div>
               </div>
 
-              <div className="flex-1 p-4 rounded-b-xl flex flex-col justify-between bg-[var(--bg-surface)]">
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-[10px] font-mono text-[var(--text-muted)] truncate">
-                      {getNativePageCardMeta(tab)?.label ?? (tab.domain || tab.url)}
-                    </span>
-                    {group && (
-                      <span
-                        className="px-1.5 py-0.5 rounded text-[9.5px] font-medium"
-                        style={{ backgroundColor: `${group.color}18`, color: group.color }}
-                      >
-                        {group.name}
-                      </span>
-                    )}
-                  </div>
+              <div className="relative flex-1 p-2 rounded-b-xl overflow-hidden flex flex-col bg-[var(--bg-surface)]">
+                {group && (
+                  <span
+                    className="absolute top-3 right-3 z-10 px-1.5 py-0.5 rounded text-[9.5px] font-medium"
+                    style={{ backgroundColor: `${group.color}18`, color: group.color }}
+                  >
+                    {group.name}
+                  </span>
+                )}
+                <div className="flex-1 min-h-0 flex flex-col">
                   {renderCardPreview(tab, thumbSrc)}
-                </div>
-                <div className="flex items-center justify-between text-[10.5px] text-[var(--text-muted)]">
-                  <span>
-                    {tab.pinned ? '고정된 탭' : tab.id === activeTabId ? '현재 탭' : tab.id === splitTabId ? '분할 열림' : '열림'}
-                  </span>
-                  <span>
-                    {tab.isProtected
-                      ? '보안 보호'
-                      : tab.audioPlaying
-                      ? tab.muted
-                        ? '음소거됨'
-                        : '재생 중'
-                      : tab.translated
-                      ? '번역됨'
-                      : ''}
-                  </span>
                 </div>
               </div>
             </div>

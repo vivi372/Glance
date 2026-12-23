@@ -806,19 +806,18 @@ pub(super) async fn run_task_pipeline(
         }
     };
 
-    let gemini_key = deps
+    let google_key = deps
         .settings
-        .get_slot_secret(ProviderRole::Vision, ProviderType::Gemini)
+        .get_slot_secret(ProviderRole::Vision, ProviderType::Google)
         .await
         .ok()
         .flatten()
-        .filter(|k| !k.trim().is_empty())
-        .or_else(|| None);
-    let legacy_gemini_key = if gemini_key.is_some() {
-        gemini_key.clone()
+        .filter(|k| !k.trim().is_empty());
+    let legacy_google_key = if google_key.is_some() {
+        google_key.clone()
     } else {
         deps.keyring
-            .get_secret(&provider_keyring_account(ProviderType::Gemini))
+            .get_secret(&provider_keyring_account(ProviderType::Google))
             .await
             .ok()
             .flatten()
@@ -833,11 +832,14 @@ pub(super) async fn run_task_pipeline(
     let mut active_role = ProviderRole::Default;
     let mut active_provider = all_settings.default_provider.provider_type;
     let mut active_model = if all_settings.default_provider.model.trim().is_empty() {
-        all_settings.settings.active_model.clone()
+        if all_settings.settings.active_model.trim().is_empty() {
+            active_provider.default_model().to_string()
+        } else {
+            all_settings.settings.active_model.clone()
+        }
     } else {
         all_settings.default_provider.model.clone()
     };
-    let mut active_base_url = all_settings.default_provider.base_url.clone();
     let mut switched_info: Option<SwitchedModelInfo> = None;
     let mut vision_jpeg_b64 = req.region_crop_base64.clone();
 
@@ -846,17 +848,14 @@ pub(super) async fn run_task_pipeline(
         all_settings.settings.vision_use_same_as_default,
         &all_settings.default_provider,
         &all_settings.vision_provider,
-        legacy_gemini_key.is_some(),
+        legacy_google_key.is_some(),
     );
 
     if let Some(reason) = vision_reason {
-        if let Some((target_role, target_provider, target_model, target_base_url)) =
-            resolved_vision.clone()
-        {
+        if let Some((target_role, target_provider, target_model)) = resolved_vision.clone() {
             active_role = target_role;
             active_provider = target_provider;
             active_model = target_model.clone();
-            active_base_url = target_base_url;
             switched_info = Some(SwitchedModelInfo {
                 provider: provider_key_name(target_provider).to_string(),
                 model: target_model,
@@ -874,17 +873,13 @@ pub(super) async fn run_task_pipeline(
         }
     }
 
-    let api_key = match active_provider {
-        ProviderType::Ollama => None,
-        _ => deps
-            .settings
-            .get_slot_secret(active_role, active_provider)
-            .await
-            .ok()
-            .flatten()
-            .filter(|k| !k.trim().is_empty()),
-    };
-    let base_url = active_base_url;
+    let api_key = deps
+        .settings
+        .get_slot_secret(active_role, active_provider)
+        .await
+        .ok()
+        .flatten()
+        .filter(|k| !k.trim().is_empty());
 
     // 5) 프롬프트 조립 + 기존 세션 이력 포함 + 30~50ms 청크 버퍼링 + 첫 토큰 시 StreamingOverlay 전이
     let prior_messages = deps
@@ -982,7 +977,6 @@ pub(super) async fn run_task_pipeline(
 
         let stream_input = StreamChatInput {
             provider_type: active_provider,
-            base_url: base_url.clone(),
             model: active_model.clone(),
             api_key: api_key.clone(),
             system_prefix: STATIC_SYSTEM_PREFIX.to_string(),
@@ -1611,24 +1605,17 @@ fn is_ambiguous_request(text: &str) -> bool {
 }
 
 pub(super) fn provider_key_name(provider: ProviderType) -> &'static str {
-    match provider {
-        ProviderType::OpenaiCompat => "openai_compat",
-        ProviderType::Ollama => "ollama",
-        ProviderType::Gemini => "gemini",
-    }
+    provider.key_name()
 }
 
-/// 비전 자동 전환 조건 충족 시 사용할 (역할, 프로바이더, 모델, 엔드포인트) 슬롯을 결정한다.
-/// - `vision_use_same_as_default == true`: `Default` 슬롯을 그대로 공유한다.
-/// - `vision_use_same_as_default == false`: `Vision` 슬롯을 우선 사용하며, 키 불필요 프로바이더(`Ollama`)도 허용한다.
-/// - `Vision` 슬롯이 준비되지 않았고 구형 Gemini 키가 있는 경우에만 Gemini 폴백을 반환한다.
+/// 비전 자동 전환 조건 충족 시 사용할 (역할, 프로바이더, 모델) 슬롯을 결정한다.
 pub(super) fn resolve_vision_slot(
     auto_switch_vision: bool,
     vision_use_same_as_default: bool,
     default_slot: &ProviderConfigDto,
     vision_slot: &ProviderConfigDto,
-    has_legacy_gemini_key: bool,
-) -> Option<(ProviderRole, ProviderType, String, Option<String>)> {
+    has_legacy_google_key: bool,
+) -> Option<(ProviderRole, ProviderType, String)> {
     if !auto_switch_vision {
         return None;
     }
@@ -1637,24 +1624,19 @@ pub(super) fn resolve_vision_slot(
     } else {
         (ProviderRole::Vision, vision_slot)
     };
-    let slot_ready = match slot.provider_type {
-        ProviderType::Ollama => !slot.model.trim().is_empty(),
-        ProviderType::OpenaiCompat | ProviderType::Gemini => slot.has_api_key,
-    };
-    if slot_ready {
+    if slot.has_api_key {
         let model = if slot.model.trim().is_empty() {
-            "gemini-2.5-flash".to_string()
+            slot.provider_type.default_model().to_string()
         } else {
             slot.model.clone()
         };
-        return Some((role, slot.provider_type, model, slot.base_url.clone()));
+        return Some((role, slot.provider_type, model));
     }
-    if has_legacy_gemini_key {
+    if has_legacy_google_key {
         return Some((
             ProviderRole::Vision,
-            ProviderType::Gemini,
-            "gemini-3.8-flash".to_string(),
-            None,
+            ProviderType::Google,
+            ProviderType::Google.default_model().to_string(),
         ));
     }
     None

@@ -126,6 +126,24 @@ impl TauriWebviewController {
     }
 }
 
+const HEADER_HEIGHT_PX: f64 = 28.0;
+
+/// 메인 창 최상단 28px 어댑티브 앱 헤더 아래에 자식 웹뷰를 정렬한다.
+fn offset_below_header(bounds: ViewportBounds) -> ViewportBounds {
+    let y = if bounds.y < HEADER_HEIGHT_PX {
+        HEADER_HEIGHT_PX
+    } else {
+        bounds.y
+    };
+    let delta = (y - bounds.y).max(0.0);
+    ViewportBounds {
+        x: bounds.x,
+        y,
+        width: bounds.width.max(1.0),
+        height: (bounds.height - delta).max(1.0),
+    }
+}
+
 #[async_trait]
 impl WebviewController for TauriWebviewController {
     async fn ensure_tab_webview(
@@ -135,6 +153,7 @@ impl WebviewController for TauriWebviewController {
         bounds: ViewportBounds,
         visible: bool,
     ) -> AppResult<bool> {
+        let bounds = offset_below_header(bounds);
         let _create_guard = self.webview_create_lock.lock().await;
         if let Some(existing) = self.child_webview(webview_id) {
             let _ = existing.set_position(LogicalPosition::new(bounds.x, bounds.y));
@@ -190,6 +209,7 @@ impl WebviewController for TauriWebviewController {
         let theme_for_load = Arc::clone(&self.resolved_theme);
 
         let app_for_popup = self.app_handle.clone();
+        let app_for_req = self.app_handle.clone();
         let tab_for_popup = webview_id.to_string();
 
         let hooks_for_req = Arc::clone(&self.hooks);
@@ -592,6 +612,30 @@ impl WebviewController for TauriWebviewController {
             })
             .on_web_resource_request(move |req, resp| {
                 let req_url = req.uri().to_string();
+                if req_url.starts_with("https://glance-theme.invalid/") {
+                    if let Ok(parsed_req) = Url::parse(&req_url) {
+                        let valid_tok = parsed_req
+                            .query_pairs()
+                            .any(|(k, v)| k == "token" && v == ctx_token_for_req.as_str());
+                        if valid_tok {
+                            let color = parsed_req
+                                .query_pairs()
+                                .find(|(k, _)| k == "color")
+                                .map(|(_, v)| v.to_string())
+                                .unwrap_or_default();
+                            let _ = app_for_req.emit(
+                                "browser:theme_color_changed",
+                                serde_json::json!({
+                                    "tabId": tab_for_req,
+                                    "themeColor": color,
+                                }),
+                            );
+                        }
+                    }
+                    *resp.status_mut() = tauri::http::StatusCode::NO_CONTENT;
+                    *resp.body_mut() = std::borrow::Cow::Borrowed(&[]);
+                    return;
+                }
                 if req_url.starts_with("https://glance-gesture.invalid/") {
                     if let Ok(parsed_req) = Url::parse(&req_url) {
                         let valid_tok = parsed_req
@@ -665,6 +709,7 @@ impl WebviewController for TauriWebviewController {
     }
 
     async fn set_webview_bounds(&self, webview_id: &str, bounds: ViewportBounds) -> AppResult<()> {
+        let bounds = offset_below_header(bounds);
         if let Some(webview) = self.child_webview(webview_id) {
             webview
                 .set_position(LogicalPosition::new(bounds.x, bounds.y))

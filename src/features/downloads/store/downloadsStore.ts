@@ -5,8 +5,10 @@ export interface DownloadsState {
   items: DownloadDto[];
   hasMore: boolean;
   nextCursor: string | null;
+  hasUnreadCompleted: boolean;
   setDownloads: (items: DownloadDto[], hasMore?: boolean, nextCursor?: string | null) => void;
   upsertDownload: (download: DownloadDto) => void;
+  clearUnreadCompleted: () => void;
   clearCompleted: () => void;
   reset: () => void;
 }
@@ -35,6 +37,7 @@ export const useDownloadsStore = create<DownloadsState>((set) => ({
   items: [],
   hasMore: false,
   nextCursor: null,
+  hasUnreadCompleted: false,
 
   setDownloads: (items, hasMore = false, nextCursor = null) =>
     set({ items, hasMore, nextCursor }),
@@ -42,18 +45,31 @@ export const useDownloadsStore = create<DownloadsState>((set) => ({
   upsertDownload: (download) =>
     set((state) => {
       const idx = state.items.findIndex((item) => item.id === download.id);
+      const prev = idx >= 0 ? state.items[idx] : undefined;
+      const justCompleted =
+        download.status === 'completed' && prev?.status !== 'completed';
       if (idx === -1) {
-        return { items: [download, ...state.items] };
+        return {
+          items: [download, ...state.items],
+          hasUnreadCompleted: state.hasUnreadCompleted || download.status === 'completed',
+        };
       }
       const next = [...state.items];
       next[idx] = download;
-      return { items: next };
+      return {
+        items: next,
+        hasUnreadCompleted: state.hasUnreadCompleted || justCompleted,
+      };
     }),
+
+  clearUnreadCompleted: () => set({ hasUnreadCompleted: false }),
 
   clearCompleted: () =>
     set((state) => ({
       items: state.items.filter((item) => item.status === 'in_progress'),
+      hasUnreadCompleted: false,
     })),
 
-  reset: () => set({ items: [], hasMore: false, nextCursor: null }),
+  reset: () =>
+    set({ items: [], hasMore: false, nextCursor: null, hasUnreadCompleted: false }),
 }));

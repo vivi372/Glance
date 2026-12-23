@@ -57,14 +57,19 @@ interface SettingsInternalPageProps {
   onTestConnection?: (params: {
     role?: ProviderRole;
     providerType: ProviderType;
-    baseUrl?: string;
-    model: string;
     apiKey?: string;
-  }) => Promise<{ ok: boolean; latencyMs: number; message: string } | undefined>;
+  }) => Promise<
+    | {
+        ok: boolean;
+        latencyMs: number;
+        models: Array<{ id: string; displayName: string }>;
+        message: string;
+      }
+    | undefined
+  >;
   onSaveProvider?: (params: {
     role?: ProviderRole;
     providerType: ProviderType;
-    baseUrl?: string;
     model: string;
     apiKey?: string;
     setActive: boolean;
@@ -85,13 +90,13 @@ interface SettingsInternalPageProps {
 }
 
 const FALLBACK_DEFAULT_SLOT: ProviderConfigDto = {
-  providerType: 'openai_compat',
-  model: 'gpt-4o-mini',
+  providerType: 'google',
+  model: 'gemini-2.5-flash',
   hasApiKey: false,
 };
 
 const FALLBACK_VISION_SLOT: ProviderConfigDto = {
-  providerType: 'gemini',
+  providerType: 'google',
   model: 'gemini-2.5-flash',
   hasApiKey: false,
 };
@@ -157,7 +162,6 @@ export function SettingsInternalPage({
   const handleSaveProvider = async (params: {
     role: ProviderRole;
     providerType: ProviderType;
-    baseUrl?: string;
     model: string;
     apiKey?: string;
     setActive: boolean;
@@ -173,8 +177,6 @@ export function SettingsInternalPage({
   const handleTestConnection = async (params: {
     role: ProviderRole;
     providerType: ProviderType;
-    baseUrl?: string;
-    model: string;
     apiKey?: string;
   }) => {
     return onTestConnection?.(params);

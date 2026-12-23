@@ -140,7 +140,6 @@
       // 화면 분할(2-Pane) 임시 비활성화 (추후 재개 시 복원)
     ],
     [
-      { action: 'translate', label: '페이지 번역', icon: 'languages' },
       { action: 'reader_mode', label: '리더 모드', icon: 'bookOpen' },
       { action: 'ask_ai', label: 'AI에게 묻기', icon: 'messageSquare', requiresSelection: true },
       { action: 'region_capture', label: '영역 캡처해서 AI에게 묻기', icon: 'crop' },
@@ -172,6 +171,10 @@
       --ring-subtle: rgba(255, 255, 255, 0.12);
       --shadow-menu: 0 18px 40px rgba(0, 0, 0, 0.55), 0 4px 14px rgba(0, 0, 0, 0.35);
     }
+    @keyframes glanceMenuPop {
+      from { opacity: 0; transform: scale(0.93); }
+      to { opacity: 1; transform: scale(1); }
+    }
     .panel {
       position: fixed;
       width: 228px;
@@ -186,6 +189,8 @@
       line-height: 1.4;
       box-sizing: border-box;
       user-select: none;
+      transform-origin: top left;
+      animation: glanceMenuPop 140ms cubic-bezier(0.34, 1.4, 0.64, 1) forwards;
     }
     .quick-row {
       display: grid;
@@ -453,4 +458,67 @@
     true,
   );
   window.addEventListener('submit', notifyUserGesture, true);
+
+  // Shift + 클릭 링크 -> 미니 팝업 프리뷰(Little Arc) 열기 복구
+  window.addEventListener(
+    'click',
+    (e) => {
+      if (!e || !e.isTrusted || !e.shiftKey || e.button !== 0) return;
+      if (hostEl && typeof e.composedPath === 'function' && e.composedPath().includes(hostEl)) {
+        return;
+      }
+      const target = e.target instanceof Element ? e.target : null;
+      const anchor = target ? target.closest('a[href]') : null;
+      if (!anchor || !anchor.href) return;
+      if (!/^https?:\/\//i.test(anchor.href)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      dispatchAction('preview', anchor.href);
+    },
+    true,
+  );
+
+  // <meta name="theme-color"> 초기 조회 및 SPA MutationObserver 추적 -> 28px 앱 헤더 동기화
+  let lastThemeColor = null;
+  function reportThemeColor() {
+    try {
+      const meta = document.querySelector('meta[name="theme-color"]');
+      const raw = meta ? (meta.getAttribute('content') || '').trim() : '';
+      if (raw === lastThemeColor) return;
+      lastThemeColor = raw;
+      const img = new Image();
+      img.src = `https://glance-theme.invalid/?token=${encodeURIComponent(CTX_TOKEN)}&color=${encodeURIComponent(raw)}&t=${Date.now()}`;
+    } catch {
+      // 테마 메타 읽기 실패 시 기본 헤더 톤 유지
+    }
+  }
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', reportThemeColor, { once: true });
+  } else {
+    reportThemeColor();
+  }
+  const headObserver = new MutationObserver(() => reportThemeColor());
+  if (document.head) {
+    headObserver.observe(document.head, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ['content', 'name'],
+    });
+  } else {
+    document.addEventListener(
+      'DOMContentLoaded',
+      () => {
+        if (document.head) {
+          headObserver.observe(document.head, {
+            childList: true,
+            subtree: true,
+            attributes: true,
+            attributeFilter: ['content', 'name'],
+          });
+        }
+      },
+      { once: true },
+    );
+  }
 })();

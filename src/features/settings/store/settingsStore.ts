@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import type {
   AppSettingsDto,
   BlockedDomainDto,
+  ModelOptionDto,
   ProviderConfigDto,
   ResolvedTheme,
   SitePermissionDto,
@@ -14,7 +15,12 @@ export interface SettingsState {
   visionProvider: ProviderConfigDto;
   blockedDomains: BlockedDomainDto[];
   sitePermissions: SitePermissionDto[];
-  connectionTestResult: { ok: boolean; latencyMs: number; message: string } | null;
+  connectionTestResult: {
+    ok: boolean;
+    latencyMs: number;
+    models: ModelOptionDto[];
+    message: string;
+  } | null;
   isTestingConnection: boolean;
   isSavingProvider: boolean;
 
@@ -29,7 +35,12 @@ export interface SettingsState {
   setBlockedDomains: (items: BlockedDomainDto[]) => void;
   setSitePermissions: (items: SitePermissionDto[]) => void;
   setConnectionTestResult: (
-    result: { ok: boolean; latencyMs: number; message: string } | null,
+    result: {
+      ok: boolean;
+      latencyMs: number;
+      models: ModelOptionDto[];
+      message: string;
+    } | null,
   ) => void;
   setIsTestingConnection: (testing: boolean) => void;
   setIsSavingProvider: (saving: boolean) => void;
@@ -44,21 +55,21 @@ export const DEFAULT_APP_SETTINGS: AppSettingsDto = {
   autoSwitchVision: true,
   visionUseSameAsDefault: true,
   defaultSearchEngine: 'google',
-  activeProvider: 'openai_compat',
-  activeModel: 'gpt-4o-mini',
+  activeProvider: 'google',
+  activeModel: 'gemini-2.5-flash',
   autonomousDefault: false,
   alwaysOnTop: false,
   quickTemplates: [],
 };
 
 export const DEFAULT_PROVIDER_SLOT: ProviderConfigDto = {
-  providerType: 'openai_compat',
-  model: 'gpt-4o-mini',
+  providerType: 'google',
+  model: 'gemini-2.5-flash',
   hasApiKey: false,
 };
 
 export const DEFAULT_VISION_SLOT: ProviderConfigDto = {
-  providerType: 'gemini',
+  providerType: 'google',
   model: 'gemini-2.5-flash',
   hasApiKey: false,
 };

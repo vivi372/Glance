@@ -6,7 +6,7 @@ use tokio::sync::{oneshot, watch};
 use uuid::Uuid;
 
 use crate::clients::keyring::KeyringClient;
-use crate::clients::llm::{LlmClient, ProviderType};
+use crate::clients::llm::LlmClient;
 use crate::clients::webview::{HitlCursorCoord, OverlayMode, WebviewController};
 use crate::domains::ai_agent::repository::{AiAgentRepository, ChatSessionDto};
 use crate::domains::browser::service::BrowserService;
@@ -452,20 +452,15 @@ impl AiAgentService {
         let session = self.repo.get_or_create_active_session().await?;
         let all_settings = self.settings.get_all().await?;
         let default_slot = &all_settings.default_provider;
-        let is_configured = match default_slot.provider_type {
-            ProviderType::Ollama => !default_slot.model.trim().is_empty(),
-            ProviderType::OpenaiCompat | ProviderType::Gemini => {
-                default_slot.has_api_key
-                    || self
-                        .settings
-                        .get_slot_secret(
-                            crate::domains::settings::service::ProviderRole::Default,
-                            default_slot.provider_type,
-                        )
-                        .await?
-                        .is_some_and(|k| !k.trim().is_empty())
-            }
-        };
+        let is_configured = default_slot.has_api_key
+            || self
+                .settings
+                .get_slot_secret(
+                    crate::domains::settings::service::ProviderRole::Default,
+                    default_slot.provider_type,
+                )
+                .await?
+                .is_some_and(|k| !k.trim().is_empty());
         Ok((session, is_configured, all_settings.settings.autonomous_default))
     }
 

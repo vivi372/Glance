@@ -480,7 +480,6 @@ pub fn run() {
             domains::browser::controller::browser_create_tab,
             domains::browser::controller::browser_activate_tab,
             domains::browser::controller::browser_navigate,
-            domains::browser::controller::browser_toggle_translate,
             domains::browser::controller::browser_set_split_view,
             domains::browser::controller::browser_open_preview,
             domains::browser::controller::browser_close_preview,

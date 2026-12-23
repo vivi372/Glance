@@ -53,9 +53,9 @@ async fn 프로바이더_저장시_api키는_키링에만_보관되고_조회응
     };
 
     let saved = service
-        .save_provider(
-            ProviderType::Gemini,
-            None,
+        .save_provider_for_role(
+            super::ProviderRole::Default,
+            ProviderType::Google,
             "gemini-2.5-flash".to_string(),
             Some("AIzaSySecretKey12345".to_string()),
             true,
@@ -70,24 +70,23 @@ async fn 프로바이더_저장시_api키는_키링에만_보관되고_조회응
     let all = service.get_all().await;
     assert!(all.is_ok());
     let Ok(all) = all else { return };
-    assert_eq!(all.settings.active_provider, ProviderType::Gemini);
+    assert_eq!(all.settings.active_provider, ProviderType::Google);
     assert_eq!(all.settings.active_model, "gemini-2.5-flash");
 
     let serialized = serde_json::to_string(&all).unwrap_or_default();
     assert!(!serialized.contains("AIzaSySecretKey12345"));
 
-    let gemini = &all.default_provider;
-    assert_eq!(gemini.provider_type, ProviderType::Gemini);
-    assert!(gemini.has_api_key);
+    let google = &all.default_provider;
+    assert_eq!(google.provider_type, ProviderType::Google);
+    assert!(google.has_api_key);
 
     // 2슬롯(vision) 분리 저장 및 빈 키 재사용 확인
     let saved_vision = service
         .save_provider_for_role(
             super::ProviderRole::Vision,
-            ProviderType::OpenaiCompat,
-            None,
-            "gpt-4o".to_string(),
-            Some("sk-vision-secret-999".to_string()),
+            ProviderType::Anthropic,
+            "claude-sonnet-4-20250514".to_string(),
+            Some("sk-ant-vision-secret-999".to_string()),
             false,
             "test-trace-v",
         )
@@ -97,24 +96,22 @@ async fn 프로바이더_저장시_api키는_키링에만_보관되고_조회응
     let test_res = service
         .test_connection_for_role(
             super::ProviderRole::Vision,
-            ProviderType::OpenaiCompat,
-            None,
-            "gpt-4o".to_string(),
+            ProviderType::Anthropic,
             None,
         )
         .await;
-    assert!(test_res.is_ok_and(|r| r.ok && r.latency_ms == 42));
+    assert!(test_res.is_ok_and(|r| r.ok && r.latency_ms == 42 && !r.models.is_empty()));
 
     let refreshed = service.get_all().await;
     assert!(refreshed.is_ok());
     let Ok(refreshed) = refreshed else { return };
-    assert_eq!(refreshed.vision_provider.provider_type, ProviderType::OpenaiCompat);
-    assert_eq!(refreshed.vision_provider.model, "gpt-4o");
+    assert_eq!(refreshed.vision_provider.provider_type, ProviderType::Anthropic);
+    assert_eq!(refreshed.vision_provider.model, "claude-sonnet-4-20250514");
     assert!(refreshed.vision_provider.has_api_key);
     assert_eq!(refreshed.vision_provider.last_latency_ms, Some(42));
     assert!(!serde_json::to_string(&refreshed)
         .unwrap_or_default()
-        .contains("sk-vision-secret-999"));
+        .contains("sk-ant-vision-secret-999"));
 }
 
 #[tokio::test]
@@ -123,15 +120,23 @@ async fn 연결_테스트_성공_및_실패_에러코드를_반환한다() {
         panic!("테스트 서비스 생성 실패");
     };
     let res = ok_service
-        .test_connection(ProviderType::Ollama, None, "llama3".to_string(), None)
+        .test_connection_for_role(
+            super::ProviderRole::Default,
+            ProviderType::Exaone,
+            Some("exaone-test-key".to_string()),
+        )
         .await;
-    assert!(res.is_ok_and(|r| r.ok && r.latency_ms == 42));
+    assert!(res.is_ok_and(|r| r.ok && r.latency_ms == 42 && r.models.len() == 1 && r.models[0].id == "k-exaone"));
 
     let Some(fail_service) = create_test_service(OsTheme::Light, false, StorageBackend::CredentialManager).await else {
         panic!("테스트 서비스 생성 실패");
     };
     let err = fail_service
-        .test_connection(ProviderType::OpenaiCompat, None, "gpt-4o".to_string(), None)
+        .test_connection_for_role(
+            super::ProviderRole::Default,
+            ProviderType::Google,
+            Some("bad-key".to_string()),
+        )
         .await;
     assert!(err.is_err());
     if let Err(app_err) = err {

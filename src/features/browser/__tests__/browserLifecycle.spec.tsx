@@ -397,11 +397,7 @@ describe('browser lifecycle & AppShell DOM integration', () => {
     const originalBtn = Array.from(container.querySelectorAll('button')).find(
       (btn) => btn.textContent?.trim() === '원문',
     );
-    expect(originalBtn).toBeDefined();
-    await act(async () => {
-      originalBtn?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
-    });
-    expect(onToggleTranslate).toHaveBeenCalledWith('tab-1');
+    expect(originalBtn).toBeUndefined();
 
     // Ctrl+L 로 독 확장 후 입력 시 onGetAutocomplete 호출 및 'Glance Docs' 렌더링 확인
     await act(async () => {

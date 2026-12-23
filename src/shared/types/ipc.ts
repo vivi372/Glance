@@ -4,8 +4,14 @@ export type ThemePreference = 'system' | 'light' | 'dark';
 /** 해석된 실제 테마 */
 export type ResolvedTheme = 'light' | 'dark';
 
-/** 지원 LLM 프로바이더 타입 */
-export type ProviderType = 'openai_compat' | 'ollama' | 'gemini';
+/** 지원 LLM 프로바이더 타입 (3종 고정) */
+export type ProviderType = 'google' | 'anthropic' | 'exaone';
+
+/** 연결 테스트에서 반환되는 모델 옵션 DTO */
+export interface ModelOptionDto {
+  id: string;
+  displayName: string;
+}
 
 /** AI 모델 슬롯 역할 */
 export type ProviderRole = 'default' | 'vision';
@@ -38,7 +44,6 @@ export interface AppSettingsDto {
 /** 프로바이더 슬롯 설정 DTO (API 키 원문 제외) */
 export interface ProviderConfigDto {
   providerType: ProviderType;
-  baseUrl?: string;
   model: string;
   hasApiKey: boolean;
   lastLatencyMs?: number;
@@ -86,8 +91,6 @@ export interface SettingsUpdateResponse {
 
 export interface SettingsTestConnectionRequest {
   providerType: ProviderType;
-  baseUrl?: string;
-  model: string;
   apiKey?: string;
   role?: ProviderRole;
 }
@@ -95,12 +98,12 @@ export interface SettingsTestConnectionRequest {
 export interface SettingsTestConnectionResponse {
   ok: boolean;
   latencyMs: number;
+  models: ModelOptionDto[];
   message: string;
 }
 
 export interface SettingsSaveProviderRequest {
   providerType: ProviderType;
-  baseUrl?: string;
   model: string;
   apiKey?: string;
   setActive: boolean;
