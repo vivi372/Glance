@@ -37,6 +37,7 @@ export interface DockSyncPayload {
   dockAutoHide: boolean;
   dockVisible: boolean;
   activeDownload: any;
+  hasUnreadCompletedDownload?: boolean;
   isLoadingPage: boolean;
   translatedByTab?: Record<string, boolean>;
   findResult?: BrowserFindResultPayload | null;
@@ -576,7 +577,7 @@ export function DockWindowApp() {
       onPointerDown={() => {
         void emit('ui:dismiss_ephemeral', { source: 'dock' }).catch(() => {});
       }}
-      className="w-screen h-screen flex items-end justify-center pb-2 bg-transparent text-[var(--text-primary)] overflow-hidden select-none"
+      className="w-screen h-screen flex items-end justify-center pb-3 bg-transparent text-[var(--text-primary)] overflow-hidden select-none"
     >
       <div
         ref={dockMeasureRef}
@@ -594,7 +595,8 @@ export function DockWindowApp() {
             {activeToasts.map((item) => (
               <div
                 key={item.id}
-                className="min-h-9 max-w-[520px] px-4 py-1.5 rounded-2xl bg-[var(--bg-dock)] text-[var(--text-on-dock)] shadow-xl text-[12px] font-medium flex items-center gap-3"
+                data-testid="dock-micro-toast"
+                className="min-h-9 max-w-[520px] px-4 py-1.5 rounded-2xl glance-glass-smoke glance-toast-dock-enter text-[var(--text-on-dock)] text-[12px] font-medium flex items-center gap-3"
               >
                 <span className="break-words min-w-0 leading-snug">{item.message}</span>
                 {item.actionLabel && (
@@ -627,7 +629,11 @@ export function DockWindowApp() {
           addressInputRef={addressInputRef}
           assignActivePaneTab={(id: string) => sendMainCommand('activateTab', id)}
           autocompleteData={autocompleteData}
-          bindings={bindings}
+          bindings={{
+            ...bindings,
+            hasUnreadCompletedDownload: dockState.hasUnreadCompletedDownload,
+            onClearUnreadDownload: () => sendMainCommand('clearUnreadDownload'),
+          }}
           dockExpanded={dockExpanded}
           dockMoreOpen={dockMoreOpen}
           dockVisible={dockBarShown}

@@ -309,6 +309,7 @@ pub async fn browser_set_split_view(
 
 #[tauri::command]
 pub async fn browser_open_preview(
+    app: tauri::AppHandle,
     state: State<'_, AppState>,
     url: String,
 ) -> AppResult<OpenPreviewResponse> {
@@ -317,6 +318,14 @@ pub async fn browser_open_preview(
     let params = format!("url={url}");
     match state.browser.open_preview(&url).await {
         Ok((preview_id, resolved_url)) => {
+            use tauri::Emitter;
+            let _ = app.emit(
+                "browser:preview_changed",
+                serde_json::json!({
+                    "previewId": preview_id,
+                    "url": resolved_url,
+                }),
+            );
             log_ipc_ok(&trace_id, "browser::controller", "browser_open_preview", &params, &format!("previewId={preview_id}"), started.elapsed().as_millis());
             Ok(OpenPreviewResponse {
                 preview_id,
@@ -332,12 +341,20 @@ pub async fn browser_open_preview(
 
 #[tauri::command]
 pub async fn browser_close_preview(
+    app: tauri::AppHandle,
     state: State<'_, AppState>,
 ) -> AppResult<BrowserSuccessResponse> {
     let trace_id = Uuid::new_v4().to_string();
     let started = Instant::now();
     match state.browser.close_preview().await {
         Ok(success) => {
+            if success {
+                use tauri::Emitter;
+                let _ = app.emit(
+                    "browser:preview_changed",
+                    serde_json::json!({ "previewId": null, "url": null }),
+                );
+            }
             log_ipc_ok(&trace_id, "browser::controller", "browser_close_preview", "{}", &format!("success={success}"), started.elapsed().as_millis());
             Ok(BrowserSuccessResponse { success })
         }

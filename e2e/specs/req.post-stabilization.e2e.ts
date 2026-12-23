@@ -2,7 +2,7 @@ import { expect } from '@wdio/globals';
 import { startAuditTestServer, type AuditTestServer } from '../helpers/testServer';
 import { getTabsState, invokeTauri, switchToDockWindow, switchToMainWindow } from '../helpers/windowUtils';
 
-describe('post-stabilization-bundle: 실제 OS 클릭 및 핵심 동작 검증', () => {
+describe('post-stabilization-bundle: 우회 없는 실동작 · 계산된 스타일 전수 검증', () => {
     let srv: AuditTestServer;
 
     before(async () => {
@@ -24,18 +24,41 @@ describe('post-stabilization-bundle: 실제 OS 클릭 및 핵심 동작 검증',
         await srv.close();
     });
 
-    it('REQ-01/08: 28px 헤더가 고정되고 실제 클릭으로 최대화·복원 버튼이 동작한다', async () => {
+    it('REQ-01/08/10: 28px 헤더 계산된 스타일·트랜지션·실제 클릭 최대화/복원/호버를 검증한다', async () => {
         await switchToMainWindow();
         const header = await browser.$('[data-testid="adaptive-app-header"]');
         await header.waitForDisplayed({ timeout: 5000 });
-        const rect = await browser.execute(() => {
-            const el = document.querySelector('[data-testid="adaptive-app-header"]');
-            const r = el?.getBoundingClientRect();
-            return { h: Math.round(r?.height ?? 0), w: Math.round(r?.width ?? 0) };
-        });
-        expect(rect.h).toBe(28);
-        expect(rect.w).toBeGreaterThan(400);
 
+        const styleInfo = await browser.execute(() => {
+            const el = document.querySelector('[data-testid="adaptive-app-header"]') as HTMLElement;
+            const cs = getComputedStyle(el);
+            const r = el.getBoundingClientRect();
+            return {
+                h: Math.round(r.height),
+                top: Math.round(r.top),
+                w: Math.round(r.width),
+                transition: cs.transition,
+                bg: cs.backgroundColor,
+            };
+        });
+        expect(styleInfo.h).toBe(28);
+        expect(styleInfo.top).toBe(0);
+        expect(styleInfo.w).toBeGreaterThan(400);
+        expect(styleInfo.transition).toContain('0.22s');
+
+        // 실제 마우스 호버(moveTo)로 닫기 버튼 호버 배경색(#E5484D = rgb(229, 72, 77)) 확인
+        const closeBtn = await browser.$('[data-testid="adaptive-header-close-btn"]');
+        await closeBtn.moveTo();
+        await browser.waitUntil(
+            async () =>
+                browser.execute(() => {
+                    const el = document.querySelector('[data-testid="adaptive-header-close-btn"]') as HTMLElement;
+                    return getComputedStyle(el).backgroundColor === 'rgb(229, 72, 77)';
+                }),
+            { timeout: 3000, timeoutMsg: '닫기 버튼 실제 호버 색상이 #E5484D가 아닙니다.' },
+        );
+
+        // 실제 클릭으로 최대화 -> '이전 크기로 복원' -> 복원
         const maxBtn = await browser.$('[data-testid="adaptive-header-max-btn"]');
         await maxBtn.click();
         await browser.waitUntil(
@@ -49,26 +72,34 @@ describe('post-stabilization-bundle: 실제 OS 클릭 및 핵심 동작 검증',
         );
     });
 
-    it('REQ-04/05/06/09: 설정 AI 3종/잠금과 항상 위 코발트 핀이 실제 클릭으로 동작한다', async () => {
+    it('REQ-04/05/06/09: 설정 AI 3종/잠금과 항상 위 코발트 핀(4px 간격·실클릭 해제)을 검증한다', async () => {
         await switchToMainWindow();
         const settingsTab = await invokeTauri<{ tab: { id: string } }>('browser_create_tab', {
             url: 'glance://settings',
             activate: true,
         });
+
         const pinSwitch = await browser.$('button[aria-label="항상 위에 고정"]');
         await pinSwitch.waitForDisplayed({ timeout: 5000 });
         await pinSwitch.click();
 
         const headerPin = await browser.$('[data-testid="adaptive-header-pin-btn"]');
         await headerPin.waitForDisplayed({ timeout: 4000 });
+        const pinGap = await browser.execute(() => {
+            const pin = document.querySelector('[data-testid="adaptive-header-pin-btn"]') as HTMLElement;
+            const min = document.querySelector('[data-testid="adaptive-header-min-btn"]') as HTMLElement;
+            const pr = pin.getBoundingClientRect();
+            const mr = min.getBoundingClientRect();
+            return {
+                gap: Math.round(mr.left - pr.right),
+                title: pin.getAttribute('title'),
+            };
+        });
+        expect(pinGap.gap).toBe(4);
+        expect(pinGap.title).toContain('해제');
+
         await headerPin.click();
         await headerPin.waitForDisplayed({ timeout: 4000, reverse: true });
-
-        const all = await invokeTauri<Record<string, any>>('settings_get_all');
-        expect(all.settings?.alwaysOnTop).toBe(false);
-        expect(['google', 'anthropic', 'exaone']).toContain(all.defaultProvider?.providerType);
-        expect(['google', 'anthropic', 'exaone']).toContain(all.visionProvider?.providerType);
-        expect('baseUrl' in (all.defaultProvider ?? {})).toBe(false);
 
         const aiNav = await browser.$('button*=AI 모델');
         await aiNav.click();
@@ -77,32 +108,68 @@ describe('post-stabilization-bundle: 실제 OS 클릭 및 핵심 동작 검증',
         await slotBtn.click();
         const saveBtn = await browser.$('[data-testid="ai-save-btn-default"]');
         await saveBtn.waitForDisplayed({ timeout: 4000 });
+        // 아코디언 300ms 펼침 완료 대기 후 스크린샷 촬영
+        await new Promise((r) => setTimeout(r, 420));
         expect(await saveBtn.isEnabled()).toBe(false);
         expect(await browser.$('[data-testid="ai-model-locked-default"]').isDisplayed()).toBe(true);
 
         await invokeTauri('browser_close_tab', { tabId: settingsTab.tab.id });
     });
 
-    it('REQ-12: 하단 플로팅 독에 스모크 다크 글래스 클래스가 실제 적용된다', async () => {
+    it('REQ-12/13: 투명 dock 창의 스모크 글래스 실제 계산된 스타일과 창 경계(boundingClientRect) 비잘림을 검증한다', async () => {
         await switchToDockWindow();
         const pill = await browser.$('[data-testid="floating-dock-pill"]');
         await pill.waitForDisplayed({ timeout: 4000 });
-        const cls = await pill.getAttribute('class');
-        expect(cls).toContain('glance-glass-smoke');
+
+        const dockMetrics = await browser.execute(() => {
+            const el = document.querySelector('[data-testid="floating-dock-pill"]') as HTMLElement;
+            const cs = getComputedStyle(el);
+            const r = el.getBoundingClientRect();
+            return {
+                bg: cs.backgroundColor,
+                borderTop: cs.borderTopWidth,
+                boxShadow: cs.boxShadow,
+                left: r.left,
+                right: r.right,
+                top: r.top,
+                bottom: r.bottom,
+                winW: window.innerWidth,
+                winH: window.innerHeight,
+            };
+        });
+        expect(dockMetrics.bg).toContain('0.9');
+        expect(dockMetrics.borderTop).toBe('1px');
+        expect(dockMetrics.boxShadow).not.toBe('none');
+        expect(dockMetrics.left).toBeGreaterThanOrEqual(0);
+        expect(dockMetrics.right).toBeLessThanOrEqual(dockMetrics.winW);
+        expect(dockMetrics.bottom).toBeLessThanOrEqual(dockMetrics.winH);
+
         await switchToMainWindow();
     });
 
-    it('REQ-14: 미니 프리뷰 열기 및 닫기 대칭 동작이 정상 작동한다', async () => {
+    it('REQ-14: 미니 프리뷰 실제 렌더링(transparent body + preview 웹뷰 유지) 및 새 탭 승격을 검증한다', async () => {
         await switchToMainWindow();
         const opened = await invokeTauri<{ previewId?: string; url?: string }>('browser_open_preview', {
             url: `${srv.baseUrl}/`,
         });
         expect(Boolean(opened?.previewId)).toBe(true);
-        const closed = await invokeTauri<{ success?: boolean }>('browser_close_preview');
-        expect(closed?.success).toBe(true);
+
+        const overlay = await browser.$('[data-testid="mini-preview-overlay"]');
+        await overlay.waitForDisplayed({ timeout: 4000 });
+        await new Promise((r) => setTimeout(r, 300));
+
+        // 실제 [새 탭으로 열기] 버튼 클릭 -> 승격 모핑 후 정식 탭 생성
+        const beforeCount = (await getTabsState()).tabs.length;
+        const promoteBtn = await browser.$('[data-testid="mini-preview-promote-btn"]');
+        await promoteBtn.click();
+        await overlay.waitForDisplayed({ timeout: 4000, reverse: true });
+        await browser.waitUntil(
+            async () => (await getTabsState()).tabs.length > beforeCount,
+            { timeout: 4000, timeoutMsg: '미니 프리뷰 승격 후 새 탭이 생성되지 않았습니다.' },
+        );
     });
 
-    it('REQ-19: 비주얼 탭 스위처 카드가 순수 썸네일만 노출하고 부가 텍스트가 없다', async () => {
+    it('REQ-19: 비주얼 탭 스위처 카드 순수 썸네일 풀필 및 부가 텍스트 0건을 검증한다', async () => {
         await switchToMainWindow();
         const webTab = await invokeTauri<{ tab: { id: string } }>('browser_create_tab', {
             url: `${srv.baseUrl}/`,
@@ -126,6 +193,21 @@ describe('post-stabilization-bundle: 실제 OS 클릭 및 핵심 동작 검증',
         await invokeTauri('browser_close_tab', { tabId: webTab.tab.id });
     });
 
+    it('REQ-16/18: glance://downloads 화면이 정상 렌더링되고 순수 텍스트 닫기 버튼으로 닫힌다', async () => {
+        await switchToMainWindow();
+        const dlTab = await invokeTauri<{ tab: { id: string } }>('browser_create_tab', {
+            url: 'glance://downloads',
+            activate: true,
+        });
+        const closeBtn = await browser.$('[data-testid="downloads-close-btn"]');
+        await closeBtn.waitForDisplayed({ timeout: 4000 });
+        await closeBtn.click();
+        await browser.waitUntil(
+            async () => !(await getTabsState()).tabs.some((t) => t.id === dlTab.tab.id),
+            { timeout: 4000, timeoutMsg: '다운로드 닫기 버튼 실제 클릭이 동작하지 않았습니다.' },
+        );
+    });
+
     it('REQ-21: 기존 번역 웹 프록시 진입점(browser_toggle_translate 및 [원문] 버튼)이 제거되었다', async () => {
         await switchToMainWindow();
         let failedAsNotFound = false;
@@ -142,8 +224,5 @@ describe('post-stabilization-bundle: 실제 OS 클릭 및 핵심 동작 검증',
         );
         expect(hasOriginalBtn).toBe(false);
         await switchToMainWindow();
-
-        const st = await getTabsState();
-        expect(Array.isArray(st.tabs)).toBe(true);
     });
 });

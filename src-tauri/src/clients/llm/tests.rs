@@ -34,7 +34,15 @@ fn google_및_anthropic_모델_목록_필터링이_정확히_동작한다() {
                 "name": "models/gemini-embedding-exp",
                 "displayName": "Gemini Embedding",
                 "supportedGenerationMethods": ["generateContent"]
-            }
+            },
+            { "name": "models/gemini-2.5-flash-tts", "supportedGenerationMethods": ["generateContent"] },
+            { "name": "models/gemini-2.5-flash-image", "supportedGenerationMethods": ["generateContent"] },
+            { "name": "models/nano-banana-pro", "supportedGenerationMethods": ["generateContent"] },
+            { "name": "models/lyria-realtime", "supportedGenerationMethods": ["generateContent"] },
+            { "name": "models/gemini-transcribe-1", "supportedGenerationMethods": ["generateContent"] },
+            { "name": "models/gemini-robotics-er", "supportedGenerationMethods": ["generateContent"] },
+            { "name": "models/gemini-computer-use-preview", "supportedGenerationMethods": ["generateContent"] },
+            { "name": "models/antigravity-internal", "supportedGenerationMethods": ["generateContent"] }
         ]
     }"#;
     let g_models = parse_google_models(google_body);

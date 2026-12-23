@@ -310,8 +310,21 @@ pub fn parse_google_models(body: &str) -> Vec<ModelOptionDto> {
                 return None;
             }
             let lower = id.to_ascii_lowercase();
-            // 임베딩·AQA·음성 전용 등 비채팅 모델 제외
-            if lower.contains("embedding") || lower.contains("aqa") || lower.contains("tts") {
+            // 비채팅/전용 모델 제외 (임베딩·AQA·TTS·이미지·음악·전사·로보틱스·컴퓨터유즈·내부 도구)
+            const EXCLUDED_KEYWORDS: &[&str] = &[
+                "embedding",
+                "aqa",
+                "-tts",
+                "tts",
+                "-image",
+                "nano-banana",
+                "lyria",
+                "transcribe",
+                "robotics",
+                "computer-use",
+                "antigravity",
+            ];
+            if EXCLUDED_KEYWORDS.iter().any(|kw| lower.contains(kw)) {
                 return None;
             }
             let display_name = item

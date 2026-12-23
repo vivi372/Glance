@@ -43,7 +43,8 @@ export const MiniPopupPreviewOverlay = ({ preview, onClose, onPromoteToTab }: an
 
       <div
         ref={cardRef}
-        className={`w-[78%] h-[82%] max-w-[920px] rounded-2xl bg-[var(--bg-surface)] ring-1 ring-inset ring-[var(--ring-subtle)] shadow-2xl overflow-hidden flex flex-col glance-preview-pop ${
+        data-testid="mini-preview-card"
+        className={`w-[78%] h-[82%] max-w-[920px] rounded-2xl bg-transparent ring-1 ring-inset ring-[var(--ring-subtle)] shadow-2xl overflow-hidden flex flex-col glance-preview-pop ${
           morphRect ? 'opacity-0 pointer-events-none' : ''
         }`}
       >
@@ -77,18 +78,7 @@ export const MiniPopupPreviewOverlay = ({ preview, onClose, onPromoteToTab }: an
           </div>
         </header>
 
-        <div className="flex-1 overflow-y-auto p-8 md:p-10 select-text">
-          <div className="max-w-xl mx-auto space-y-5">
-            <div className="text-[11px] font-mono text-[var(--text-muted)]">{preview.url}</div>
-            <h2 className="text-[22px] font-semibold tracking-[-0.025em] leading-[1.3]">
-              {preview.title}
-            </h2>
-            <p className="text-[13.5px] leading-[1.75] text-[var(--text-primary)]/90">
-              미니 팝업 프리뷰는 메인 탭 목록을 어지럽히지 않고 참조 링크를 빠르게 확인하기 위한 임시 오버레이입니다.
-              계속 열어두고 작업해야 한다면 우측 상단의 [새 탭으로 열기]를 눌러 정식 탭으로 승격할 수 있습니다.
-            </p>
-          </div>
-        </div>
+        <div className="flex-1 bg-transparent pointer-events-none" />
       </div>
     </div>
   );

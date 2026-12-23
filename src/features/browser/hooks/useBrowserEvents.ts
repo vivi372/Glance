@@ -236,6 +236,19 @@ export function useBrowserEvents(): void {
           }
         },
       );
+      const u8 = await listenEvent<{ previewId?: string | null; url?: string | null }>(
+        'browser:preview_changed',
+        (payload) => {
+          if (payload?.previewId && payload?.url) {
+            useBrowserStore.getState().setMiniPreview({
+              previewId: payload.previewId,
+              url: payload.url,
+            });
+          } else {
+            useBrowserStore.getState().setMiniPreview(null);
+          }
+        },
+      );
 
       if (disposed) {
         u1();
@@ -245,9 +258,10 @@ export function useBrowserEvents(): void {
         u5();
         u6();
         u7();
+        u8();
         return;
       }
-      unlisteners.push(u1, u2, u3, u4, u5, u6, u7);
+      unlisteners.push(u1, u2, u3, u4, u5, u6, u7, u8);
     };
 
     void register();

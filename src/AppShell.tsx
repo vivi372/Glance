@@ -374,6 +374,7 @@ export function AppShell({ bindings }: { bindings?: Unit6PublishingBindings } = 
       dockAutoHide: st.dockAutoHide,
       dockVisible,
       activeDownload: st.activeDownload ?? null,
+      hasUnreadCompletedDownload: Boolean(bindings?.hasUnreadCompletedDownload),
       isLoadingPage: st.isLoadingPage,
       translatedByTab: bindings?.translatedByTab,
       findResult: bindings?.findResult,
@@ -471,6 +472,8 @@ export function AppShell({ bindings }: { bindings?: Unit6PublishingBindings } = 
             } else {
               state.setToast(null);
             }
+          } else if (type === 'clearUnreadDownload') {
+            bd?.onClearUnreadDownload?.();
           }
         },
       );
@@ -498,6 +501,7 @@ export function AppShell({ bindings }: { bindings?: Unit6PublishingBindings } = 
           dockAutoHide: state.dockAutoHide,
           dockVisible: dv,
           activeDownload: state.activeDownload ?? null,
+          hasUnreadCompletedDownload: Boolean(bd?.hasUnreadCompletedDownload),
           isLoadingPage: state.isLoadingPage,
           translatedByTab: bd?.translatedByTab,
           findResult: bd?.findResult,

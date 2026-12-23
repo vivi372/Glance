@@ -478,18 +478,41 @@
     true,
   );
 
-  // <meta name="theme-color"> 초기 조회 및 SPA MutationObserver 추적 -> 28px 앱 헤더 동기화
+  // <meta name="theme-color"> (media 다크/라이트 대응) 초기 조회 및 SPA MutationObserver 추적 -> 28px 앱 헤더 동기화
   let lastThemeColor = null;
+  function pickActiveThemeColor() {
+    const metas = Array.from(document.querySelectorAll('meta[name="theme-color"]'));
+    if (metas.length === 0) return '';
+    for (const meta of metas) {
+      const media = meta.getAttribute('media');
+      if (media && typeof window.matchMedia === 'function') {
+        try {
+          if (window.matchMedia(media).matches) {
+            return (meta.getAttribute('content') || '').trim();
+          }
+        } catch {
+          // 잘못된 media 쿼리는 건너뜀
+        }
+      }
+    }
+    const fallback = metas.find((m) => !m.getAttribute('media')) || metas[0];
+    return fallback ? (fallback.getAttribute('content') || '').trim() : '';
+  }
   function reportThemeColor() {
     try {
-      const meta = document.querySelector('meta[name="theme-color"]');
-      const raw = meta ? (meta.getAttribute('content') || '').trim() : '';
+      const raw = pickActiveThemeColor();
       if (raw === lastThemeColor) return;
       lastThemeColor = raw;
       const img = new Image();
       img.src = `https://glance-theme.invalid/?token=${encodeURIComponent(CTX_TOKEN)}&color=${encodeURIComponent(raw)}&t=${Date.now()}`;
     } catch {
       // 테마 메타 읽기 실패 시 기본 헤더 톤 유지
+    }
+  }
+  if (typeof window.matchMedia === 'function') {
+    const mq = window.matchMedia('(prefers-color-scheme: dark)');
+    if (typeof mq.addEventListener === 'function') {
+      mq.addEventListener('change', () => reportThemeColor());
     }
   }
   if (document.readyState === 'loading') {

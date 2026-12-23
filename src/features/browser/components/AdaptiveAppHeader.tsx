@@ -88,7 +88,7 @@ export function AdaptiveAppHeader({
         height: 28,
         backgroundColor,
         color: foregroundColor,
-        transition: 'background-color 180ms cubic-bezier(0.22, 1, 0.36, 1), color 180ms ease-out',
+        transition: 'background-color 220ms cubic-bezier(0.22, 1, 0.36, 1), color 220ms cubic-bezier(0.22, 1, 0.36, 1)',
       }}
       className="fixed top-0 left-0 right-0 z-50 flex items-center justify-between select-none shrink-0"
     >
@@ -102,7 +102,7 @@ export function AdaptiveAppHeader({
 
       {/* 우측 비드래그 창 제어 클러스터 (Fitts's Law: 우측 상단 끝까지 여백 없이 밀착) */}
       <div
-        className="flex items-center h-full shrink-0"
+        className="flex items-center h-full shrink-0 hover:!opacity-100"
         style={{ opacity: controlOpacity, transition: 'opacity 150ms ease-out' }}
       >
         {alwaysOnTop && (
@@ -112,8 +112,8 @@ export function AdaptiveAppHeader({
             aria-label="항상 위에 고정 해제"
             title="항상 위에 고정 해제"
             onClick={onUnpinAlwaysOnTop}
-            style={{ width: 32, height: 28, color: pinColor }}
-            className="flex items-center justify-center hover:bg-black/10 dark:hover:bg-white/10 transition-colors cursor-pointer"
+            style={{ width: 32, height: 28, color: pinColor, marginRight: 4 }}
+            className="flex items-center justify-center hover:bg-black/10 dark:hover:bg-white/10 active:scale-[0.92] transition-all duration-150 cursor-pointer"
           >
             <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round">
               <path d="M12 17v5" />
@@ -129,7 +129,7 @@ export function AdaptiveAppHeader({
           title="최소화"
           onClick={handleMinimize}
           style={{ width: 40, height: 28 }}
-          className="flex items-center justify-center hover:bg-black/10 dark:hover:bg-white/10 transition-colors cursor-pointer"
+          className="flex items-center justify-center hover:bg-black/10 dark:hover:bg-white/10 active:scale-[0.92] transition-all duration-150 cursor-pointer"
         >
           <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.5">
             <line x1="1" y1="5" x2="9" y2="5" />
@@ -143,7 +143,7 @@ export function AdaptiveAppHeader({
           title={isMaximized ? '이전 크기로 복원' : '최대화'}
           onClick={handleToggleMaximize}
           style={{ width: 40, height: 28 }}
-          className="flex items-center justify-center hover:bg-black/10 dark:hover:bg-white/10 transition-colors cursor-pointer"
+          className="flex items-center justify-center hover:bg-black/10 dark:hover:bg-white/10 active:scale-[0.92] transition-all duration-150 cursor-pointer"
         >
           {isMaximized ? (
             <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.5">
@@ -164,7 +164,7 @@ export function AdaptiveAppHeader({
           title="닫기"
           onClick={handleClose}
           style={{ width: 40, height: 28 }}
-          className="flex items-center justify-center hover:bg-[#E5484D] hover:text-white transition-colors cursor-pointer"
+          className="flex items-center justify-center hover:bg-[#E5484D] hover:text-white active:scale-[0.92] transition-all duration-150 cursor-pointer"
         >
           <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round">
             <line x1="1.5" y1="1.5" x2="8.5" y2="8.5" />
