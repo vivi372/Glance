@@ -793,8 +793,13 @@ describe('post-stabilization-bundle: 우회 없는 실동작 전수 검증 (REQ-
         });
 
         it('REQ-15: 리더 모드 진입 시 페이퍼 커튼·3줄 스켈레톤·본문 부상·세피아 배경색 변경 및 Esc 해제를 검증한다', async () => {
+            await switchToMainWindow();
+            await browser.waitUntil(
+                async () => !(await (await browser.$('[data-testid="mini-preview-overlay"]')).isExisting()),
+                { timeout: 3000 },
+            );
             await switchToDockWindow();
-            await (await browser.$('[data-testid="floating-dock-pill"]')).waitForDisplayed({ timeout: 4000 });
+            await (await browser.$('[data-testid="floating-dock-pill"]')).waitForDisplayed({ timeout: 5000 });
             const moreBtn = await browser.$('button[title="더보기"]');
             await moreBtn.waitForClickable({ timeout: 4000 });
             await moreBtn.click();
