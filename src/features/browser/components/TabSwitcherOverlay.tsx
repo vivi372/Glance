@@ -401,8 +401,8 @@ const TabSwitcherOverlay = ({
             ? Download
             : Plus;
       return (
-        <div className="pt-2">
-          <div className="h-24 w-full rounded-lg bg-[var(--bg-subtle)] ring-1 ring-inset ring-[var(--ring-subtle)] flex flex-col items-center justify-center gap-1.5 text-[var(--text-muted)]">
+        <div className="flex-1 min-h-0 h-full">
+          <div className="h-full w-full rounded-lg bg-[var(--bg-subtle)] ring-1 ring-inset ring-[var(--ring-subtle)] flex flex-col items-center justify-center gap-1.5 text-[var(--text-muted)]">
             <NativeIcon className="w-8 h-8 opacity-80" strokeWidth={1.5} />
             <span className="text-[11px] font-medium text-[var(--text-primary)]">
               {nativeMeta.label}
@@ -413,13 +413,13 @@ const TabSwitcherOverlay = ({
     }
     if (thumbSrc) {
       return (
-        <div className="pt-2">
+        <div className="flex-1 min-h-0 h-full">
           <img
             src={thumbSrc}
             alt={tab.title}
             draggable={false}
             onDragStart={(e) => e.preventDefault()}
-            className="h-24 w-full select-none rounded-lg object-cover ring-1 ring-inset ring-[var(--ring-subtle)]"
+            className="h-full w-full select-none rounded-lg object-cover ring-1 ring-inset ring-[var(--ring-subtle)]"
           />
         </div>
       );
@@ -428,10 +428,10 @@ const TabSwitcherOverlay = ({
     const isSleeping = Boolean(tab.isSleeping ?? tab.is_sleeping);
     if (!isSleeping && thumbStatus !== 'failed' && (loadingByTab?.[tab.id] || thumbStatus === 'capturing')) {
       return (
-        <div className="pt-2">
+        <div className="flex-1 min-h-0 h-full">
           <div
             data-testid="switcher-card-loading"
-            className="h-24 w-full rounded-lg bg-[var(--bg-subtle)] ring-1 ring-inset ring-[var(--ring-subtle)] flex flex-col items-center justify-center gap-2 animate-pulse"
+            className="h-full w-full rounded-lg bg-[var(--bg-subtle)] ring-1 ring-inset ring-[var(--ring-subtle)] flex flex-col items-center justify-center gap-2 animate-pulse"
           >
             <span className="w-5 h-5 rounded-full border-2 border-[var(--text-muted)]/30 border-t-[var(--accent-signal)] animate-spin" />
             <span className="text-[10.5px] text-[var(--text-muted)]">미리보기 불러오는 중</span>
@@ -440,11 +440,10 @@ const TabSwitcherOverlay = ({
       );
     }
     return (
-      <div className="pt-2 space-y-2">
+      <div className="flex-1 min-h-0 h-full rounded-lg bg-[var(--bg-subtle)] p-3 flex flex-col justify-center gap-2">
         <div className="h-3 w-3/4 rounded bg-[var(--text-primary)]/15" />
-        <div className="h-2 w-full rounded bg-[var(--bg-subtle)]" />
-        <div className="h-2 w-5/6 rounded bg-[var(--bg-subtle)]" />
-        <div className="h-10 w-full rounded-lg bg-[var(--bg-subtle)] mt-2" />
+        <div className="h-2 w-full rounded bg-[var(--text-primary)]/8" />
+        <div className="h-2 w-5/6 rounded bg-[var(--text-primary)]/8" />
       </div>
     );
   };

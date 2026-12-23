@@ -109,8 +109,6 @@ export function FxOverlayWindowApp() {
     }
   }, [overlayMode]);
 
-  const curtainBg = darkMode ? '#141413' : '#F4F4F2';
-
   return (
     <div className="pointer-events-none relative h-screen w-screen overflow-hidden bg-transparent select-none">
       {/* 2분할 경계선 드래그 블러·가이드선 */}
@@ -128,18 +126,18 @@ export function FxOverlayWindowApp() {
         </div>
       )}
 
-      {/* 새 탭 커튼 전환 애니메이션 */}
+      {/* 새 탭 리얼 글래스 커튼 전환 애니메이션 (1.5px 코발트 선단 엣지) */}
       {curtainPhase !== 'idle' && (
         <div
           data-testid="fx-curtain-overlay"
           style={{
-            backgroundColor: curtainBg,
+            backgroundColor: darkMode ? 'rgba(20, 20, 19, 0.86)' : 'rgba(244, 244, 242, 0.86)',
             transform: 'translateX(0)',
             opacity: curtainPhase === 'fading' ? 0 : 1,
             transition:
               curtainPhase === 'fading' ? 'opacity 180ms ease-out' : 'none',
           }}
-          className={`pointer-events-none fixed inset-0 ${
+          className={`pointer-events-none fixed inset-0 top-[28px] glance-curtain-glass border-r-[1.5px] border-[#2563EB] ${
             curtainPhase === 'entering'
               ? 'animate-[curtainIn_240ms_cubic-bezier(0.22,1,0.36,1)_forwards]'
               : ''

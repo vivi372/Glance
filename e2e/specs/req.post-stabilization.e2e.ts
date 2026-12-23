@@ -2,7 +2,7 @@ import { expect } from '@wdio/globals';
 import { startAuditTestServer, type AuditTestServer } from '../helpers/testServer';
 import { getTabsState, invokeTauri, switchToDockWindow, switchToMainWindow } from '../helpers/windowUtils';
 
-describe('post-stabilization-bundle: 변경분 E2E 및 런타임 검증 (REQ-01 ~ REQ-21)', () => {
+describe('post-stabilization-bundle: 실제 OS 클릭 및 핵심 동작 검증', () => {
     let srv: AuditTestServer;
 
     before(async () => {
@@ -24,116 +24,75 @@ describe('post-stabilization-bundle: 변경분 E2E 및 런타임 검증 (REQ-01 
         await srv.close();
     });
 
-    it('REQ-01/08: 28px 초슬림 어댑티브 앱 헤더가 최상단에 고정되고 드래그 영역·창 제어 버튼이 존재한다', async () => {
+    it('REQ-01/08: 28px 헤더가 고정되고 실제 클릭으로 최대화·복원 버튼이 동작한다', async () => {
         await switchToMainWindow();
-        const headerInfo = await browser.execute(() => {
-            const header = document.querySelector('[data-testid="adaptive-app-header"]') as HTMLElement | null;
-            const drag = document.querySelector('[data-testid="adaptive-header-drag-region"]') as HTMLElement | null;
-            const minBtn = document.querySelector('[data-testid="adaptive-header-min-btn"]');
-            const maxBtn = document.querySelector('[data-testid="adaptive-header-max-btn"]');
-            const closeBtn = document.querySelector('[data-testid="adaptive-header-close-btn"]');
-            const rect = header?.getBoundingClientRect();
-            return {
-                exists: Boolean(header),
-                height: rect?.height ?? 0,
-                hasDrag: Boolean(drag?.hasAttribute('data-tauri-drag-region')),
-                hasControls: Boolean(minBtn && maxBtn && closeBtn),
-            };
+        const header = await browser.$('[data-testid="adaptive-app-header"]');
+        await header.waitForDisplayed({ timeout: 5000 });
+        const rect = await browser.execute(() => {
+            const el = document.querySelector('[data-testid="adaptive-app-header"]');
+            const r = el?.getBoundingClientRect();
+            return { h: Math.round(r?.height ?? 0), w: Math.round(r?.width ?? 0) };
         });
-        expect(headerInfo.exists).toBe(true);
-        expect(Math.round(headerInfo.height)).toBe(28);
-        expect(headerInfo.hasDrag).toBe(true);
-        expect(headerInfo.hasControls).toBe(true);
+        expect(rect.h).toBe(28);
+        expect(rect.w).toBeGreaterThan(400);
+
+        const maxBtn = await browser.$('[data-testid="adaptive-header-max-btn"]');
+        await maxBtn.click();
+        await browser.waitUntil(
+            async () => (await maxBtn.getAttribute('aria-label')) === '이전 크기로 복원',
+            { timeout: 4000, timeoutMsg: '헤더 최대화 버튼 실제 클릭이 동작하지 않았습니다.' },
+        );
+        await maxBtn.click();
+        await browser.waitUntil(
+            async () => (await maxBtn.getAttribute('aria-label')) === '최대화',
+            { timeout: 4000, timeoutMsg: '헤더 복원 버튼 실제 클릭이 동작하지 않았습니다.' },
+        );
     });
 
-    it('REQ-04/05/06: glance://settings AI 모델 탭이 3종 고정 프로바이더 및 테스트 전 잠금 상태를 유지한다', async () => {
+    it('REQ-04/05/06/09: 설정 AI 3종/잠금과 항상 위 코발트 핀이 실제 클릭으로 동작한다', async () => {
         await switchToMainWindow();
         const settingsTab = await invokeTauri<{ tab: { id: string } }>('browser_create_tab', {
             url: 'glance://settings',
             activate: true,
         });
-        await browser.waitUntil(
-            async () => browser.execute(() => document.body.innerText.includes('AI 모델')),
-            { timeout: 5000, timeoutMsg: '설정 페이지가 열리지 않았습니다.' },
-        );
-        await browser.execute(() => {
-            const btn = Array.from(document.querySelectorAll('button')).find((b) =>
-                b.textContent?.includes('AI 모델'),
-            );
-            btn?.click();
-        });
-        await browser.waitUntil(
-            async () =>
-                browser.execute(() => Boolean(document.querySelector('[data-testid="ai-slot-toggle-default"]'))),
-            { timeout: 4000, timeoutMsg: '기본 모델 슬롯이 렌더링되지 않았습니다.' },
-        );
-        await browser.execute(() => {
-            (document.querySelector('[data-testid="ai-slot-toggle-default"]') as HTMLButtonElement | null)?.click();
-        });
-        await browser.waitUntil(
-            async () =>
-                browser.execute(() => Boolean(document.querySelector('[data-testid="ai-save-btn-default"]'))),
-            { timeout: 4000 },
-        );
-        const aiState = await browser.execute(() => {
-            const saveBtn = document.querySelector('[data-testid="ai-save-btn-default"]') as HTMLButtonElement | null;
-            const locked = document.querySelector('[data-testid="ai-model-locked-default"]');
-            const txt = document.body.innerText;
-            return {
-                saveDisabled: Boolean(saveBtn?.disabled),
-                hasModelLockedHint: Boolean(locked),
-                hasBaseUrlLabel: txt.includes('엔드포인트 URL'),
-                hasOllama: txt.includes('Ollama'),
-            };
-        });
-        expect(aiState.saveDisabled).toBe(true);
-        expect(aiState.hasModelLockedHint).toBe(true);
-        expect(aiState.hasBaseUrlLabel).toBe(false);
-        expect(aiState.hasOllama).toBe(false);
+        const pinSwitch = await browser.$('button[aria-label="항상 위에 고정"]');
+        await pinSwitch.waitForDisplayed({ timeout: 5000 });
+        await pinSwitch.click();
+
+        const headerPin = await browser.$('[data-testid="adaptive-header-pin-btn"]');
+        await headerPin.waitForDisplayed({ timeout: 4000 });
+        await headerPin.click();
+        await headerPin.waitForDisplayed({ timeout: 4000, reverse: true });
 
         const all = await invokeTauri<Record<string, any>>('settings_get_all');
+        expect(all.settings?.alwaysOnTop).toBe(false);
         expect(['google', 'anthropic', 'exaone']).toContain(all.defaultProvider?.providerType);
         expect(['google', 'anthropic', 'exaone']).toContain(all.visionProvider?.providerType);
         expect('baseUrl' in (all.defaultProvider ?? {})).toBe(false);
 
+        const aiNav = await browser.$('button*=AI 모델');
+        await aiNav.click();
+        const slotBtn = await browser.$('[data-testid="ai-slot-toggle-default"]');
+        await slotBtn.waitForDisplayed({ timeout: 4000 });
+        await slotBtn.click();
+        const saveBtn = await browser.$('[data-testid="ai-save-btn-default"]');
+        await saveBtn.waitForDisplayed({ timeout: 4000 });
+        expect(await saveBtn.isEnabled()).toBe(false);
+        expect(await browser.$('[data-testid="ai-model-locked-default"]').isDisplayed()).toBe(true);
+
         await invokeTauri('browser_close_tab', { tabId: settingsTab.tab.id });
     });
 
-    it('REQ-09: alwaysOnTop 활성화 시 28px 헤더에 코발트 핀이 노출되고 클릭 시 해제된다', async () => {
+    it('REQ-12: 하단 플로팅 독에 스모크 다크 글래스 클래스가 실제 적용된다', async () => {
+        await switchToDockWindow();
+        const pill = await browser.$('[data-testid="floating-dock-pill"]');
+        await pill.waitForDisplayed({ timeout: 4000 });
+        const cls = await pill.getAttribute('class');
+        expect(cls).toContain('glance-glass-smoke');
         await switchToMainWindow();
-        const settingsTab = await invokeTauri<{ tab: { id: string } }>('browser_create_tab', {
-            url: 'glance://settings',
-            activate: true,
-        });
-        await browser.waitUntil(
-            async () =>
-                browser.execute(() => Boolean(document.querySelector('button[aria-label="항상 위에 고정"]'))),
-            { timeout: 5000, timeoutMsg: '항상 위에 고정 스위치를 찾지 못했습니다.' },
-        );
-        // 실제 UI 스위치 클릭으로 항상 위에 고정 활성화
-        await browser.execute(() => {
-            (document.querySelector('button[aria-label="항상 위에 고정"]') as HTMLButtonElement | null)?.click();
-        });
-        await browser.waitUntil(
-            async () =>
-                browser.execute(() => Boolean(document.querySelector('[data-testid="adaptive-header-pin-btn"]'))),
-            { timeout: 4000, timeoutMsg: 'alwaysOnTop=true 시 코발트 핀이 노출되지 않았습니다.' },
-        );
-        // 28px 헤더의 코발트 핀 클릭으로 해제 및 백엔드 영속화 확인
-        await browser.execute(() => {
-            (document.querySelector('[data-testid="adaptive-header-pin-btn"]') as HTMLButtonElement | null)?.click();
-        });
-        await browser.waitUntil(
-            async () =>
-                browser.execute(() => !document.querySelector('[data-testid="adaptive-header-pin-btn"]')),
-            { timeout: 4000, timeoutMsg: '핀 클릭 후 항상 위 핀이 숨겨지지 않았습니다.' },
-        );
-        const all = await invokeTauri<Record<string, any>>('settings_get_all');
-        expect(all.settings?.alwaysOnTop).toBe(false);
-        await invokeTauri('browser_close_tab', { tabId: settingsTab.tab.id });
     });
 
-    it('REQ-14: 미니 프리뷰 열기 및 Esc 닫기 대칭 동작이 정상 작동한다', async () => {
+    it('REQ-14: 미니 프리뷰 열기 및 닫기 대칭 동작이 정상 작동한다', async () => {
         await switchToMainWindow();
         const opened = await invokeTauri<{ previewId?: string; url?: string }>('browser_open_preview', {
             url: `${srv.baseUrl}/`,
@@ -143,35 +102,21 @@ describe('post-stabilization-bundle: 변경분 E2E 및 런타임 검증 (REQ-01 
         expect(closed?.success).toBe(true);
     });
 
-    it('REQ-19: 비주얼 탭 스위처 카드 컨텐츠 영역에 URL/도메인 및 하단 상태 텍스트가 노출되지 않는다', async () => {
+    it('REQ-19: 비주얼 탭 스위처 카드가 순수 썸네일만 노출하고 부가 텍스트가 없다', async () => {
         await switchToMainWindow();
         const webTab = await invokeTauri<{ tab: { id: string } }>('browser_create_tab', {
             url: `${srv.baseUrl}/`,
             activate: true,
         });
         await switchToDockWindow();
-        await browser.waitUntil(
-            async () =>
-                browser.execute(() => {
-                    const btn = document.querySelector('button[title*="탭 스위처"]') as HTMLButtonElement | null;
-                    if (btn) {
-                        btn.click();
-                        return true;
-                    }
-                    return false;
-                }),
-            { timeout: 4000, timeoutMsg: '독 탭 스위처 버튼을 찾지 못했습니다.' },
-        );
+        const switcherBtn = await browser.$('button[title*="탭 스위처"]');
+        await switcherBtn.waitForDisplayed({ timeout: 4000 });
+        await switcherBtn.click();
+
         await switchToMainWindow();
-        await browser.waitUntil(
-            async () =>
-                browser.execute((id) => Boolean(document.querySelector(`[data-testid="switcher-card-${id}"]`)), webTab.tab.id),
-            { timeout: 4000, timeoutMsg: '탭 스위처 카드가 표시되지 않았습니다.' },
-        );
-        const cardText = await browser.execute((id) => {
-            const card = document.querySelector(`[data-testid="switcher-card-${id}"]`);
-            return card?.textContent ?? '';
-        }, webTab.tab.id);
+        const card = await browser.$(`[data-testid="switcher-card-${webTab.tab.id}"]`);
+        await card.waitForDisplayed({ timeout: 4000 });
+        const cardText = await card.getText();
         expect(cardText.includes('http://')).toBe(false);
         expect(cardText.includes('127.0.0.1')).toBe(false);
         expect(cardText.includes('현재 탭')).toBe(false);

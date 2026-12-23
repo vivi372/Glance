@@ -318,10 +318,11 @@ export function FloatingDock({
             </div>
           )}
 
-          {/* 반전 고대비 알약형 독 */}
+          {/* 반전 고대비 알약형 독 (고밀도 스모크 다크 글래스) */}
           <div
+            data-testid="floating-dock-pill"
             onClick={(e) => e.stopPropagation()}
-            className="h-10 px-2 rounded-full bg-[var(--bg-dock)] text-[var(--text-on-dock)] shadow-xl flex items-center gap-1"
+            className="h-10 px-2 rounded-full glance-glass-smoke text-[var(--text-on-dock)] flex items-center gap-1 transition-transform duration-200 hover:-translate-y-0.5"
           >
             <button
               onClick={() => {

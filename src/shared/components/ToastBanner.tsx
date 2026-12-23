@@ -11,7 +11,7 @@ interface ToastBannerProps {
 }
 
 /**
- * 상단 중앙 비차단 토스트 알림 배너를 렌더링한다.
+ * 하단 독 연동 마이크로 토스트 배너를 렌더링한다 (고밀도 스모크 다크 글래스 + 탄성 솟아오름).
  */
 export function ToastBanner({ toast, onDismiss }: ToastBannerProps) {
   if (!toast) return null;
@@ -22,12 +22,17 @@ export function ToastBanner({ toast, onDismiss }: ToastBannerProps) {
   };
 
   return (
-    <div className="fixed top-5 left-1/2 -translate-x-1/2 z-50 h-9 px-4 rounded-full bg-[var(--bg-dock)] text-[var(--text-on-dock)] shadow-xl text-[12px] font-medium flex items-center gap-3">
+    <div
+      key={toast.id}
+      data-testid="dock-micro-toast"
+      className="fixed bottom-16 left-1/2 -translate-x-1/2 z-50 h-9 px-4 rounded-full glance-glass-smoke glance-toast-dock-enter text-[var(--text-on-dock)] text-[12px] font-medium flex items-center gap-3"
+    >
       <span>{toast.message}</span>
       {toast.actionLabel && (
         <button
+          type="button"
           onClick={handleActionClick}
-          className="underline opacity-85 hover:opacity-100"
+          className="underline opacity-85 hover:opacity-100 cursor-pointer"
         >
           {toast.actionLabel}
         </button>
