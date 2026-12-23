@@ -329,6 +329,19 @@ export function AppShell({ bindings }: { bindings?: Unit6PublishingBindings } = 
   );
 
   const isTauriEnv = Boolean(bindings?.isTauri) && isTauriRuntime();
+  const prevDockAutoHideRef = useRef<boolean | null>(null);
+  useEffect(() => {
+    if (prevDockAutoHideRef.current === null) {
+      prevDockAutoHideRef.current = st.dockAutoHide;
+      return;
+    }
+    if (prevDockAutoHideRef.current !== st.dockAutoHide) {
+      prevDockAutoHideRef.current = st.dockAutoHide;
+      st.showToast(
+        st.dockAutoHide ? '하단 독 자동 숨김을 켰습니다.' : '하단 독 자동 숨김을 껐습니다.',
+      );
+    }
+  }, [st.dockAutoHide, st.showToast]);
   const thumbnailStatusByTab = useBrowserStore((s) => s.thumbnailStatusByTab);
   const thumbnailDataByTab = useBrowserStore((s) => s.thumbnailDataByTab);
   const feedbackToasts = useFeedbackStore((s) => s.toasts);
@@ -374,6 +387,7 @@ export function AppShell({ bindings }: { bindings?: Unit6PublishingBindings } = 
       dockAutoHide: st.dockAutoHide,
       dockVisible,
       activeDownload: st.activeDownload ?? null,
+      dockDownloadProgress: bindings?.dockDownloadProgress ?? null,
       hasUnreadCompletedDownload: Boolean(bindings?.hasUnreadCompletedDownload),
       isLoadingPage: st.isLoadingPage,
       translatedByTab: bindings?.translatedByTab,
@@ -404,6 +418,8 @@ export function AppShell({ bindings }: { bindings?: Unit6PublishingBindings } = 
     bindings?.translatedByTab,
     bindings?.findResult,
     bindings?.aiOverlay?.overlayState,
+    bindings?.dockDownloadProgress,
+    bindings?.hasUnreadCompletedDownload,
   ]);
 
   const dockReadyRef = useRef(false);
@@ -447,6 +463,15 @@ export function AppShell({ bindings }: { bindings?: Unit6PublishingBindings } = 
           else if (type === 'refresh') ba.handleRefresh();
           else if (type === 'reopenClosedTab') ba.handleReopenClosedTab();
           else if (type === 'toggleSplit') ba.handleToggleSplitMode();
+          else if (type === 'toggleReader') {
+            if (state.readerTabId === state.activeTabId) {
+              void bd?.onCloseReader?.();
+              state.setReaderTabId(null);
+            } else {
+              void bd?.onOpenReader?.(state.activeTabId);
+              state.setReaderTabId(state.activeTabId);
+            }
+          }
           else if (type === 'toggleTranslate') ba.handleToggleTranslate(state.activeTabId);
           else if (type === 'openInternalTab') ba.openInternalTab(payload);
           else if (type === 'openSwitcher') {
@@ -501,6 +526,7 @@ export function AppShell({ bindings }: { bindings?: Unit6PublishingBindings } = 
           dockAutoHide: state.dockAutoHide,
           dockVisible: dv,
           activeDownload: state.activeDownload ?? null,
+          dockDownloadProgress: bd?.dockDownloadProgress ?? null,
           hasUnreadCompletedDownload: Boolean(bd?.hasUnreadCompletedDownload),
           isLoadingPage: state.isLoadingPage,
           translatedByTab: bd?.translatedByTab,
@@ -736,7 +762,12 @@ export function AppShell({ bindings }: { bindings?: Unit6PublishingBindings } = 
         )}
 
         {st.dockAutoHide && !st.tabSwitcherOpen && (
-          <div onMouseEnter={st.revealDockNow} className="absolute bottom-0 left-0 right-0 h-4 z-30" />
+          <div
+            data-testid="dock-reveal-hotspot"
+            onMouseEnter={st.revealDockNow}
+            onMouseMove={st.revealDockNow}
+            className="fixed bottom-0 left-0 right-0 h-5 z-50"
+          />
         )}
 
         {!isTauriEnv && (

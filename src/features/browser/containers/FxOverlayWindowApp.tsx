@@ -132,6 +132,8 @@ export function FxOverlayWindowApp() {
           data-testid="fx-curtain-overlay"
           style={{
             backgroundColor: darkMode ? 'rgba(20, 20, 19, 0.86)' : 'rgba(244, 244, 242, 0.86)',
+            backdropFilter: 'blur(28px) saturate(185%)',
+            WebkitBackdropFilter: 'blur(28px) saturate(185%)',
             transform: 'translateX(0)',
             opacity: curtainPhase === 'fading' ? 0 : 1,
             transition:

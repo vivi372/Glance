@@ -172,6 +172,7 @@ pub trait WebviewRuntimeHooks: Send + Sync {
     }
     fn on_hitl_aborted_by_user(&self, _tab_id: &str, _task_id: &str, _trigger: &str) {}
     fn on_capture_thumbnail_requested(&self, _tab_id: &str) {}
+    fn on_download_requested(&self, _tab_id: &str, _url: &str) {}
 }
 
 #[async_trait]

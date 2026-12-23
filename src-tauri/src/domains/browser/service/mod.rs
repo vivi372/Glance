@@ -1591,6 +1591,10 @@ impl BrowserService {
 
 
 impl WebviewRuntimeHooks for BrowserService {
+    fn on_download_requested(&self, tab_id: &str, url: &str) {
+        self.start_url_download_detached(tab_id, url);
+    }
+
     fn on_user_gesture(&self, tab_id: &str) {
         if let Ok(mut hist) = self.nav_history.lock() {
             hist.entry(tab_id.to_string())

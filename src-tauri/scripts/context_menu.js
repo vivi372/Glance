@@ -307,7 +307,11 @@
     if (action === 'ask_ai' && selectedText) {
       params.set('selectedText', selectedText.slice(0, 500));
     }
-    window.location.href = `glance-cmd://context-menu?${params.toString()}`;
+    sendGlanceCmd('context-menu', params);
+  }
+
+  function sendGlanceCmd(host, params) {
+    window.location.href = `glance-cmd://${host}?${params.toString()}`;
   }
 
   function runQuickAction(kind, linkUrl) {
@@ -480,6 +484,7 @@
 
   // <meta name="theme-color"> (media 다크/라이트 대응) 초기 조회 및 SPA MutationObserver 추적 -> 28px 앱 헤더 동기화
   let lastThemeColor = null;
+  let lastThemeSentAt = 0;
   function pickActiveThemeColor() {
     const metas = Array.from(document.querySelectorAll('meta[name="theme-color"]'));
     if (metas.length === 0) return '';
@@ -498,17 +503,21 @@
     const fallback = metas.find((m) => !m.getAttribute('media')) || metas[0];
     return fallback ? (fallback.getAttribute('content') || '').trim() : '';
   }
-  function reportThemeColor() {
+  function reportThemeColor(force) {
     try {
       const raw = pickActiveThemeColor();
-      if (raw === lastThemeColor) return;
+      const now = Date.now();
+      if (!force && raw === lastThemeColor) return;
+      if (force && raw === lastThemeColor && now - lastThemeSentAt < 800) return;
       lastThemeColor = raw;
-      const img = new Image();
-      img.src = `https://glance-theme.invalid/?token=${encodeURIComponent(CTX_TOKEN)}&color=${encodeURIComponent(raw)}&t=${Date.now()}`;
+      lastThemeSentAt = now;
+      const params = new URLSearchParams({ token: CTX_TOKEN, color: raw, t: String(now) });
+      sendGlanceCmd('theme-color', params);
     } catch {
       // 테마 메타 읽기 실패 시 기본 헤더 톤 유지
     }
   }
+  window.__GLANCE_REPORT_THEME_COLOR__ = reportThemeColor;
   if (typeof window.matchMedia === 'function') {
     const mq = window.matchMedia('(prefers-color-scheme: dark)');
     if (typeof mq.addEventListener === 'function') {

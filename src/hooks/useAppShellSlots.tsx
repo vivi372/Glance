@@ -269,8 +269,8 @@ export function useAppShellSlots(
       captureRect={st.captureRect}
       capturedClip={st.capturedClip}
       contextMenu={st.contextMenu}
-      settingsSlot={renderSettingsSlot(tab.id)}
-      downloadsSlot={renderDownloadsSlot(tab.id)}
+      settingsSlot={tab.type === 'settings' ? renderSettingsSlot(tab.id) : undefined}
+      downloadsSlot={tab.type === 'downloads' ? renderDownloadsSlot(tab.id) : undefined}
       onFocusPane={handleFocusPane}
       onPaneContextMenu={paneInteractions.handlePaneContextMenu}
       onPaneMouseUp={paneInteractions.handlePaneMouseUp}

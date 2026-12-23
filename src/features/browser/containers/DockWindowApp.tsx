@@ -37,6 +37,7 @@ export interface DockSyncPayload {
   dockAutoHide: boolean;
   dockVisible: boolean;
   activeDownload: any;
+  dockDownloadProgress?: number | null;
   hasUnreadCompletedDownload?: boolean;
   isLoadingPage: boolean;
   translatedByTab?: Record<string, boolean>;
@@ -151,8 +152,10 @@ export function DockWindowApp() {
         setDockExpanded(true);
         void getCurrentWindow().setFocus().catch(() => {});
         const applyFocus = () => {
-          addressInputRef.current?.focus();
-          addressInputRef.current?.select();
+          if (document.activeElement !== addressInputRef.current) {
+            addressInputRef.current?.focus();
+            addressInputRef.current?.select();
+          }
         };
         requestAnimationFrame(applyFocus);
         setTimeout(applyFocus, 40);
@@ -568,7 +571,6 @@ export function DockWindowApp() {
   const themeVars = getThemeVars(dockState.darkMode);
   const activeToasts = dockState.toasts ?? [];
   const dockBarShown = dockState.dockVisible || dockExpanded || dockMoreOpen || findBarOpen;
-  const isShown = dockBarShown || activeToasts.length > 0;
 
   return (
     <div
@@ -582,21 +584,19 @@ export function DockWindowApp() {
       <div
         ref={dockMeasureRef}
         data-dock-ready={dockReady ? 'true' : 'false'}
-        className={`w-fit max-w-[536px] flex flex-col items-center gap-2 transition-opacity duration-150 ${
-          isShown ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'
-        }`}
+        className="w-fit max-w-[536px] flex flex-col items-center gap-2 pointer-events-none"
       >
         {activeToasts.length > 0 && (
           <div
             role="status"
             aria-live="polite"
-            className="flex flex-col items-center gap-1.5 max-w-[520px]"
+            className="pointer-events-auto flex flex-col items-center gap-1.5 max-w-[520px]"
           >
             {activeToasts.map((item) => (
               <div
                 key={item.id}
                 data-testid="dock-micro-toast"
-                className="min-h-9 max-w-[520px] px-4 py-1.5 rounded-2xl glance-glass-smoke glance-toast-dock-enter text-[var(--text-on-dock)] text-[12px] font-medium flex items-center gap-3"
+                className="min-h-9 max-w-[520px] px-4 py-1.5 rounded-2xl glance-glass-smoke glance-toast-dock-enter text-[#F4F4F2] text-[12px] font-medium flex items-center gap-3"
               >
                 <span className="break-words min-w-0 leading-snug">{item.message}</span>
                 {item.actionLabel && (
@@ -631,6 +631,7 @@ export function DockWindowApp() {
           autocompleteData={autocompleteData}
           bindings={{
             ...bindings,
+            dockDownloadProgress: dockState.dockDownloadProgress,
             hasUnreadCompletedDownload: dockState.hasUnreadCompletedDownload,
             onClearUnreadDownload: () => sendMainCommand('clearUnreadDownload'),
           }}
@@ -647,6 +648,10 @@ export function DockWindowApp() {
           handleToggleTranslate={() => sendMainCommand('toggleTranslate')}
           isLoadingPage={dockState.isLoadingPage}
           navigateToUrl={handleNavigateToUrl}
+          onToggleReaderMode={() => {
+            setDockMoreOpen(false);
+            sendMainCommand('toggleReader');
+          }}
           openInternalTab={handleOpenInternalTab}
           pinned={dockState.pinned}
           revealDockNow={() => sendMainCommand('revealDock')}

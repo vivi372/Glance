@@ -107,10 +107,19 @@ pub trait LlmClient: Send + Sync {
     ) -> AppResult<StreamFinishReason>;
 }
 
+/// 테스트 전용 프로바이더별 Mock 엔드포인트 오버라이드.
+#[derive(Debug, Clone, Default)]
+struct MockEndpoints {
+    google: Option<String>,
+    anthropic: Option<String>,
+    exaone: Option<String>,
+}
+
 /// 실제 HTTP 프로바이더 연결 테스트(5초) 및 SSE 스트리밍(30초) 클라이언트.
 pub struct HttpLlmClient {
     test_http: reqwest::Client,
     stream_http: reqwest::Client,
+    mock_endpoints: std::sync::RwLock<Option<MockEndpoints>>,
 }
 
 impl HttpLlmClient {
@@ -128,7 +137,44 @@ impl HttpLlmClient {
         Ok(Self {
             test_http,
             stream_http,
+            mock_endpoints: std::sync::RwLock::new(None),
         })
+    }
+
+    /// E2E 테스트 전용으로 프로바이더별 엔드포인트 Base URL을 재지정한다.
+    pub fn set_mock_endpoints(
+        &self,
+        google: Option<String>,
+        anthropic: Option<String>,
+        exaone: Option<String>,
+    ) {
+        if let Ok(mut guard) = self.mock_endpoints.write() {
+            if google.is_none() && anthropic.is_none() && exaone.is_none() {
+                *guard = None;
+            } else {
+                *guard = Some(MockEndpoints {
+                    google,
+                    anthropic,
+                    exaone,
+                });
+            }
+        }
+    }
+
+    fn endpoint_for(&self, provider: ProviderType) -> String {
+        if let Ok(guard) = self.mock_endpoints.read() {
+            if let Some(ref mock) = *guard {
+                let overridden = match provider {
+                    ProviderType::Google => mock.google.as_deref(),
+                    ProviderType::Anthropic => mock.anthropic.as_deref(),
+                    ProviderType::Exaone => mock.exaone.as_deref(),
+                };
+                if let Some(url) = overridden.map(str::trim).filter(|u| !u.is_empty()) {
+                    return url.trim_end_matches('/').to_string();
+                }
+            }
+        }
+        provider.fixed_endpoint().to_string()
     }
 }
 
@@ -143,17 +189,18 @@ impl LlmClient for HttpLlmClient {
             .ok_or_else(|| AppError::connection_failed("API 키를 입력해 주세요."))?;
 
         let started = Instant::now();
+        let base_url = self.endpoint_for(input.provider_type);
         let response = match input.provider_type {
             ProviderType::Google => {
                 self.test_http
-                    .get(format!("{GOOGLE_ENDPOINT}/v1beta/models"))
+                    .get(format!("{base_url}/v1beta/models"))
                     .header("x-goog-api-key", key)
                     .send()
                     .await
             }
             ProviderType::Anthropic => {
                 self.test_http
-                    .get(format!("{ANTHROPIC_ENDPOINT}/v1/models"))
+                    .get(format!("{base_url}/v1/models"))
                     .header("x-api-key", key)
                     .header("anthropic-version", ANTHROPIC_VERSION)
                     .send()
@@ -161,7 +208,7 @@ impl LlmClient for HttpLlmClient {
             }
             ProviderType::Exaone => {
                 self.test_http
-                    .get(format!("{EXAONE_ENDPOINT}/models"))
+                    .get(format!("{base_url}/models"))
                     .bearer_auth(key)
                     .send()
                     .await
@@ -215,7 +262,8 @@ impl LlmClient for HttpLlmClient {
             return Ok(StreamFinishReason::Aborted);
         }
 
-        let resp_future = send_stream_request(&self.stream_http, input);
+        let base_url = self.endpoint_for(input.provider_type);
+        let resp_future = send_stream_request(&self.stream_http, &base_url, input);
         let mut response = tokio::select! {
             _ = wait_for_cancel(&mut cancel_rx) => {
                 return Ok(StreamFinishReason::Aborted);
@@ -402,6 +450,7 @@ pub(super) async fn wait_for_cancel(cancel_rx: &mut watch::Receiver<bool>) {
 
 async fn send_stream_request(
     client: &reqwest::Client,
+    base_url: &str,
     input: &StreamChatInput,
 ) -> AppResult<reqwest::Response> {
     let key = input
@@ -441,7 +490,7 @@ async fn send_stream_request(
             }
 
             client
-                .post(format!("{EXAONE_ENDPOINT}/chat/completions"))
+                .post(format!("{base_url}/chat/completions"))
                 .bearer_auth(key)
                 .json(&build_exaone_payload(msgs))
         }
@@ -468,7 +517,7 @@ async fn send_stream_request(
 
             client
                 .post(format!(
-                    "{GOOGLE_ENDPOINT}/v1beta/models/{}:streamGenerateContent?alt=sse",
+                    "{base_url}/v1beta/models/{}:streamGenerateContent?alt=sse",
                     input.model
                 ))
                 .header("x-goog-api-key", key)
@@ -509,7 +558,7 @@ async fn send_stream_request(
             }
 
             client
-                .post(format!("{ANTHROPIC_ENDPOINT}/v1/messages"))
+                .post(format!("{base_url}/v1/messages"))
                 .header("x-api-key", key)
                 .header("anthropic-version", ANTHROPIC_VERSION)
                 .json(&serde_json::json!({

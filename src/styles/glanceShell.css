@@ -173,6 +173,7 @@
 /* 독립 Overlay Window: 하단 컨트롤 독 & 연동 토스트 (고밀도 스모크 다크 글래스, DWM 블러 미사용) */
 .glance-glass-smoke {
   background: rgba(20, 20, 19, 0.90);
+  color: #F4F4F2;
   border-top: 1px solid rgba(255, 255, 255, 0.14);
   box-shadow: 0 18px 44px rgba(0, 0, 0, 0.36), inset 0 1px 0 rgba(255, 255, 255, 0.08);
 }
@@ -248,4 +249,50 @@
     transition-duration: 120ms !important;
     scroll-behavior: auto !important;
   }
+}
+
+.adaptive-hdr-btn:hover {
+  background-color: var(--hdr-hover);
+  opacity: 1 !important;
+}
+
+.adaptive-hdr-close-btn:hover {
+  background-color: #E5484D !important;
+  color: #FFFFFF !important;
+  opacity: 1 !important;
+}
+
+[data-testid="ai-result-overlay"][data-dimmed="true"] {
+  opacity: 0.1;
+  box-shadow: none !important;
+}
+
+[data-testid="reader-paper-curtain"] {
+  animation: glancePaperCurtain 280ms var(--ease-liquid) forwards;
+}
+
+@keyframes glancePaperCurtain {
+  0% {
+    opacity: 0;
+    transform: translateY(-100%);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes glanceReaderRise {
+  0% {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.glance-reader-rise {
+  animation: glanceReaderRise 260ms var(--ease-liquid) forwards;
 }

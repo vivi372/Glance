@@ -80,6 +80,10 @@ export function AdaptiveAppHeader({
   };
 
   const controlOpacity = windowFocused ? 1 : 0.36;
+  const headerHoverBg =
+    foregroundColor === '#F6F6F4'
+      ? 'rgba(255, 255, 255, 0.14)'
+      : 'rgba(0, 0, 0, 0.08)';
 
   return (
     <header
@@ -88,14 +92,41 @@ export function AdaptiveAppHeader({
         height: 28,
         backgroundColor,
         color: foregroundColor,
+        '--hdr-hover': headerHoverBg,
         transition: 'background-color 220ms cubic-bezier(0.22, 1, 0.36, 1), color 220ms cubic-bezier(0.22, 1, 0.36, 1)',
-      }}
+      } as React.CSSProperties}
       className="fixed top-0 left-0 right-0 z-50 flex items-center justify-between select-none shrink-0"
     >
-      {/* 좌·중앙 전체 창 이동 드래그 영역 (더블클릭 최대화/복원 토글) */}
+      {/* 좌·중앙 전체 창 이동 드래그 영역 (4px 드래그 임계값 + 더블클릭 최대화/복원 토글) */}
       <div
         data-tauri-drag-region
         data-testid="adaptive-header-drag-region"
+        onMouseDown={(e) => {
+          // Tauri document 레벨 data-tauri-drag-region mousedown 가로채기 방지 (더블클릭 유지)
+          e.stopPropagation();
+        }}
+        onPointerDown={(e) => {
+          if (e.button !== 0 || e.detail >= 2 || !isTauriRuntime()) return;
+          const startX = e.clientX;
+          const startY = e.clientY;
+          let started = false;
+          const onMove = (mv: PointerEvent) => {
+            if (started) return;
+            if (Math.hypot(mv.clientX - startX, mv.clientY - startY) >= 4) {
+              started = true;
+              cleanup();
+              void getCurrentWindow().startDragging().catch(() => {});
+            }
+          };
+          const cleanup = () => {
+            window.removeEventListener('pointermove', onMove);
+            window.removeEventListener('pointerup', cleanup);
+            window.removeEventListener('pointercancel', cleanup);
+          };
+          window.addEventListener('pointermove', onMove);
+          window.addEventListener('pointerup', cleanup, { once: true });
+          window.addEventListener('pointercancel', cleanup, { once: true });
+        }}
         onDoubleClick={handleToggleMaximize}
         className="flex-1 h-full"
       />
@@ -113,7 +144,7 @@ export function AdaptiveAppHeader({
             title="항상 위에 고정 해제"
             onClick={onUnpinAlwaysOnTop}
             style={{ width: 32, height: 28, color: pinColor, marginRight: 4 }}
-            className="flex items-center justify-center hover:bg-black/10 dark:hover:bg-white/10 active:scale-[0.92] transition-all duration-150 cursor-pointer"
+            className="adaptive-hdr-btn flex items-center justify-center active:scale-[0.92] transition-all duration-150 cursor-pointer"
           >
             <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round">
               <path d="M12 17v5" />
@@ -129,7 +160,7 @@ export function AdaptiveAppHeader({
           title="최소화"
           onClick={handleMinimize}
           style={{ width: 40, height: 28 }}
-          className="flex items-center justify-center hover:bg-black/10 dark:hover:bg-white/10 active:scale-[0.92] transition-all duration-150 cursor-pointer"
+          className="adaptive-hdr-btn flex items-center justify-center active:scale-[0.92] transition-all duration-150 cursor-pointer"
         >
           <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.5">
             <line x1="1" y1="5" x2="9" y2="5" />
@@ -143,7 +174,7 @@ export function AdaptiveAppHeader({
           title={isMaximized ? '이전 크기로 복원' : '최대화'}
           onClick={handleToggleMaximize}
           style={{ width: 40, height: 28 }}
-          className="flex items-center justify-center hover:bg-black/10 dark:hover:bg-white/10 active:scale-[0.92] transition-all duration-150 cursor-pointer"
+          className="adaptive-hdr-btn flex items-center justify-center active:scale-[0.92] transition-all duration-150 cursor-pointer"
         >
           {isMaximized ? (
             <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.5">
@@ -164,7 +195,7 @@ export function AdaptiveAppHeader({
           title="닫기"
           onClick={handleClose}
           style={{ width: 40, height: 28 }}
-          className="flex items-center justify-center hover:bg-[#E5484D] hover:text-white active:scale-[0.92] transition-all duration-150 cursor-pointer"
+          className="adaptive-hdr-close-btn flex items-center justify-center active:scale-[0.92] transition-all duration-150 cursor-pointer"
         >
           <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round">
             <line x1="1.5" y1="1.5" x2="8.5" y2="8.5" />

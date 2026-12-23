@@ -361,3 +361,15 @@ pub async fn settings_upsert_site_permission(
         }
     }
 }
+
+/// E2E 테스트 전용: 프로바이더별 Mock 엔드포인트 URL을 런타임에 주입/해제한다.
+#[tauri::command]
+pub async fn settings_set_mock_endpoints_for_test(
+    state: State<'_, AppState>,
+    google: Option<String>,
+    anthropic: Option<String>,
+    exaone: Option<String>,
+) -> AppResult<()> {
+    state.llm_client.set_mock_endpoints(google, anthropic, exaone);
+    Ok(())
+}

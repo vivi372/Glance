@@ -43,6 +43,7 @@ pub struct AppState {
     pub ai_agent: Arc<AiAgentService>,
     pub webview_controller: Arc<TauriWebviewController>,
     pub path_guard: PathGuard,
+    pub llm_client: Arc<HttpLlmClient>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -393,6 +394,7 @@ pub fn run() {
                 ai_agent: ai_agent_service,
                 webview_controller,
                 path_guard,
+                llm_client,
             });
 
             #[cfg(windows)]
@@ -474,6 +476,7 @@ pub fn run() {
             domains::settings::controller::settings_open_default_browser_settings,
             domains::settings::controller::settings_list_site_permissions,
             domains::settings::controller::settings_upsert_site_permission,
+            domains::settings::controller::settings_set_mock_endpoints_for_test,
             domains::security::controller::security_list_blocked_domains,
             domains::security::controller::security_upsert_blocked_domain,
             domains::security::controller::security_delete_blocked_domain,

@@ -274,6 +274,7 @@ export function SettingsAiSection({
               <div className="flex items-center justify-between gap-4">
                 <span className="text-[12.5px] text-[var(--text-muted)]">프로바이더</span>
                 <GlanceDropdown
+                  testId={`ai-provider-dropdown-${role}`}
                   value={providerType}
                   onChange={(next) => handleChangeProvider(role, next)}
                   options={PROVIDER_OPTIONS}
@@ -309,6 +310,7 @@ export function SettingsAiSection({
                   <span className="text-[12.5px] text-[var(--text-muted)]">모델</span>
                   {verified && modelOptions.length > 0 ? (
                     <GlanceDropdown
+                      testId={`ai-model-dropdown-${role}`}
                       value={model}
                       onChange={setModel}
                       options={modelOptions}
@@ -327,6 +329,7 @@ export function SettingsAiSection({
 
               <div className="pt-1 flex items-center justify-end gap-2">
                 <MorphingTestButton
+                  testId={`ai-test-btn-${role}`}
                   status={testStatus}
                   latencyMs={latency}
                   onTest={() => void handleTest(role)}

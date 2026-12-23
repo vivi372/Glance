@@ -717,6 +717,7 @@ const TabSwitcherOverlay = ({
                             zIndex: isVFocused ? 40 : 30 - Math.abs(vOffset),
                             transition:
                               'transform 260ms cubic-bezier(0.22, 1, 0.36, 1), opacity 200ms ease-out',
+                            transitionDelay: `${mIdx * 35}ms`,
                           }}
                           className={`absolute w-[284px] h-[168px] rounded-xl bg-[var(--bg-surface)] overflow-hidden flex flex-col cursor-pointer ${
                             isVFocused
@@ -821,27 +822,25 @@ const TabSwitcherOverlay = ({
                 </div>
 
                 <div className="flex items-center gap-0.5 shrink-0">
-                  {tab.audioPlaying && (
-                    <button
-                      onMouseDown={(e) => e.stopPropagation()}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onToggleMuteTab(tab.id);
-                      }}
-                      title={tab.muted ? '음소거 해제' : '음소거'}
-                      className={`p-1 rounded-md transition-colors ${
-                        tab.muted
-                          ? 'text-[var(--status-danger)] bg-[var(--bg-subtle)]'
-                          : 'text-[var(--text-primary)] hover:bg-[var(--bg-subtle)]'
-                      }`}
-                    >
-                      {tab.muted ? (
-                        <VolumeX className="w-3.5 h-3.5" strokeWidth={1.5} />
-                      ) : (
-                        <Volume2 className="w-3.5 h-3.5" strokeWidth={1.5} />
-                      )}
-                    </button>
-                  )}
+                  <button
+                    onMouseDown={(e) => e.stopPropagation()}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onToggleMuteTab(tab.id);
+                    }}
+                    title={tab.muted ? '음소거 해제' : '음소거'}
+                    className={`p-1 rounded-md transition-all active:scale-[0.9] ${
+                      tab.muted
+                        ? 'text-[var(--status-danger)] bg-[var(--bg-subtle)]'
+                        : 'text-[var(--text-muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]'
+                    }`}
+                  >
+                    {tab.muted ? (
+                      <VolumeX className="w-3.5 h-3.5" strokeWidth={1.5} />
+                    ) : (
+                      <Volume2 className="w-3.5 h-3.5" strokeWidth={1.5} />
+                    )}
+                  </button>
 
                   {!tab.pinned && (
                     <div className="relative">
@@ -922,19 +921,23 @@ const TabSwitcherOverlay = ({
                     </button>
                   )}
 
-                  {tab.pinned ? (
-                    <button
-                      onMouseDown={(e) => e.stopPropagation()}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onTogglePinTab(tab.id);
-                      }}
-                      title="고정 해제"
-                      className="p-1 rounded-md text-[var(--text-primary)] hover:bg-[var(--bg-subtle)]"
-                    >
-                      <Pin className="w-3.5 h-3.5" strokeWidth={1.75} />
-                    </button>
-                  ) : (
+                  <button
+                    onMouseDown={(e) => e.stopPropagation()}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onTogglePinTab(tab.id);
+                    }}
+                    title={tab.pinned ? '고정 해제' : '탭 고정'}
+                    className={`p-1 rounded-md transition-all active:scale-[0.9] ${
+                      tab.pinned
+                        ? 'text-[var(--accent-signal)] bg-[var(--bg-subtle)]'
+                        : 'text-[var(--text-muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]'
+                    }`}
+                  >
+                    <Pin className="w-3.5 h-3.5" strokeWidth={tab.pinned ? 1.75 : 1.5} />
+                  </button>
+
+                  {!tab.pinned && (
                     <button
                       onMouseDown={(e) => e.stopPropagation()}
                       onClick={(e) => {
@@ -942,7 +945,7 @@ const TabSwitcherOverlay = ({
                         onCloseTab(tab.id);
                       }}
                       title="탭 닫기"
-                      className="p-1 rounded-md text-[var(--text-muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
+                      className="p-1 rounded-md text-[var(--text-muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)] transition-all active:scale-[0.9]"
                     >
                       <X className="w-3.5 h-3.5" strokeWidth={1.5} />
                     </button>
