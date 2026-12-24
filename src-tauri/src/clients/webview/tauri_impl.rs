@@ -60,32 +60,41 @@ pub(crate) fn init_ai_overlay_attach_state(
     }
 }
 
-/// Tauri 창과 내부 WebView2 컨트롤에 Win32 실제 키보드 포커스(`SetForegroundWindow` + `MoveFocus(PROGRAMMATIC)`)를 전달한다.
+/// Tauri 창과 내부 WebView2 컨트롤에 Win32 실제 키보드 포커스(`SetForegroundWindow` + `MoveFocus(PROGRAMMATIC)`)를 순차 전달한다.
 fn focus_webview_window_programmatic(app_handle: &AppHandle, label: &str) {
     let Some(win) = app_handle.get_webview_window(label) else {
         return;
     };
     #[cfg(windows)]
     {
+        let app_clone = app_handle.clone();
+        let label_owned = label.to_string();
         let raw_opt = win.hwnd().ok().map(|h| h.0 as isize);
-        if let Some(raw) = raw_opt {
-            let _ = app_handle.run_on_main_thread(move || unsafe {
-                let _ = windows_sys::Win32::UI::WindowsAndMessaging::SetForegroundWindow(raw as _);
-            });
-        }
-        let _ = win.set_focus();
-        let _ = win.with_webview(|platform_wv| unsafe {
-            use webview2_com::Microsoft::Web::WebView2::Win32::COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC;
-            let _ = platform_wv
-                .controller()
-                .MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
+        let _ = app_handle.run_on_main_thread(move || {
+            if let Some(raw) = raw_opt {
+                unsafe {
+                    let _ = windows_sys::Win32::UI::WindowsAndMessaging::SetForegroundWindow(
+                        raw as _,
+                    );
+                }
+            }
+            if let Some(target_win) = app_clone.get_webview_window(&label_owned) {
+                let _ = target_win.set_focus();
+                let _ = target_win.with_webview(|platform_wv| unsafe {
+                    use webview2_com::Microsoft::Web::WebView2::Win32::COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC;
+                    let _ = platform_wv
+                        .controller()
+                        .MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
+                });
+                let _ = target_win.eval("window.focus();");
+            }
         });
     }
     #[cfg(not(windows))]
     {
         let _ = win.set_focus();
+        let _ = win.eval("window.focus();");
     }
-    let _ = win.eval("window.focus();");
 }
 
 /// 현재 `scale_factor` 물리 픽셀 기준으로 `dock` 창의 `SetWindowRgn`을 재계산·적용한다.
@@ -1276,11 +1285,15 @@ impl WebviewController for TauriWebviewController {
 
     async fn focus_main_window(&self) {
         focus_webview_window_programmatic(&self.app_handle, "main");
-        // dock 버튼 클릭 직후 mouseup 경합으로 포커스가 되돌아가는 것을 방지하기 위해 60ms 후 1회 보강
+        // dock/우클릭 메뉴 닫힘 및 본문 추출 완료 타이밍 이후에도 main WebView2 포커스가 유지되도록 보강
         let app_clone = self.app_handle.clone();
         tauri::async_runtime::spawn(async move {
-            tokio::time::sleep(std::time::Duration::from_millis(60)).await;
-            focus_webview_window_programmatic(&app_clone, "main");
+            for ms in [60u64, 160] {
+                tokio::time::sleep(std::time::Duration::from_millis(ms)).await;
+                if !is_overlay_active() {
+                    focus_webview_window_programmatic(&app_clone, "main");
+                }
+            }
         });
     }
 

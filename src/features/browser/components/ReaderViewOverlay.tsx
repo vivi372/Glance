@@ -1,6 +1,4 @@
 import { useEffect, useRef, useState } from 'react';
-import { getCurrentWindow } from '@tauri-apps/api/window';
-import { isTauriRuntime } from '../../../shared/utils/runtime';
 import { useBrowserStore } from '../store/browserStore';
 
 export const ReaderViewOverlay = ({ tab, remoteContent, onExit }: any) => {
@@ -15,11 +13,8 @@ export const ReaderViewOverlay = ({ tab, remoteContent, onExit }: any) => {
   const displayByline = remoteContent?.byline || '';
 
   useEffect(() => {
-    // 리더 모드 진입 즉시 Shell/오버레이로 포커스를 이동해 클릭 없이 Esc 닫기가 동작하도록 보장
+    // Rust MoveFocus(PROGRAMMATIC)로 전달된 WebView2 포커스를 뺏지 않도록 Tauri setFocus() 호출 없이 DOM 포커스만 부여
     const focusReader = () => {
-      if (isTauriRuntime()) {
-        void getCurrentWindow().setFocus().catch(() => {});
-      }
       window.focus();
       containerRef.current?.focus({ preventScroll: true });
     };
