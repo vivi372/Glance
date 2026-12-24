@@ -320,4 +320,46 @@ describe('browser feature: browserApi, browserStore & runtime fallback', () => {
     expect(computeShouldShowWebview({ ...base, hasTabError: true })).toBe(false);
     expect(computeShouldShowWebview({ ...base, isOverlayOpen: true })).toBe(false);
   });
+
+  it('iframe 빈 공간 우클릭 new_tab 시 linkUrl이 없으면 최상위 활성 탭 URL로 새 탭을 연다', async () => {
+    useBrowserStore.getState().hydrateTabs(
+      [
+        {
+          id: 'tab-top',
+          url: 'https://www.naver.com/',
+          title: 'NAVER',
+          orderIndex: 0,
+          isActive: true,
+          isSleeping: false,
+          isPinned: false,
+          isMuted: false,
+          lastActiveAt: '2026-12-24T00:00:00Z',
+          createdAt: '2026-12-24T00:00:00Z',
+          updatedAt: '2026-12-24T00:00:00Z',
+        },
+      ],
+      [],
+      { enabled: false, focusedPane: 'left', splitRatio: 0.5 },
+    );
+    const createTabSpy = vi.spyOn(browserApi, 'createTab').mockResolvedValue({
+      tab: {
+        id: 'tab-new',
+        url: 'https://www.naver.com/',
+        title: 'NAVER',
+        orderIndex: 1,
+        isActive: true,
+        isSleeping: false,
+        isPinned: false,
+        isMuted: false,
+        lastActiveAt: '2026-12-24T00:00:01Z',
+        createdAt: '2026-12-24T00:00:01Z',
+        updatedAt: '2026-12-24T00:00:01Z',
+      },
+    });
+
+    await dispatchContextMenuAction({ tabId: 'tab-top', action: 'new_tab' });
+    expect(createTabSpy).toHaveBeenCalledWith(
+      expect.objectContaining({ url: 'https://www.naver.com/', openerTabId: 'tab-top' }),
+    );
+  });
 });

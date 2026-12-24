@@ -63,8 +63,10 @@ export async function dispatchContextMenuAction(
           }
         }
 
+        const fallbackTopUrl =
+          store.tabs.find((t) => t.id === (payload.tabId || store.activeTabId))?.url || undefined;
         const res = await browserApi.createTab({
-          url: payload.linkUrl,
+          url: payload.linkUrl || fallbackTopUrl,
           activate: true,
           openerTabId: payload.tabId,
           deferReveal: Boolean(curtainSeq),

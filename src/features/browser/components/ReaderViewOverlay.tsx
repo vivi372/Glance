@@ -53,19 +53,6 @@ export const ReaderViewOverlay = ({ tab, remoteContent, onExit }: any) => {
     return () => window.clearTimeout(timer);
   }, [remoteContent]);
 
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        onExit?.();
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => {
-      window.removeEventListener('keydown', onKeyDown);
-    };
-  }, [onExit]);
-
   return (
     <div
       ref={containerRef}

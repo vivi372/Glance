@@ -421,14 +421,12 @@ export function DockWindowApp() {
     dockState.toasts?.length,
   ]);
 
-  // dock 창에 포커스가 있을 때 전역 단축키를 main 창 또는 로컬 상태로 라우팅
+  // dock 창에 포커스가 있을 때 전역 단축키를 main 창 또는 로컬 상태로 라우팅 (7단계 Esc 우선순위 준수)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        if (findBarOpen) {
-          setFindBarOpen(false);
-          return;
-        }
+        e.preventDefault();
+        // 1. 독 팝오버 (더보기/주소창)
         if (dockMoreOpen) {
           setDockMoreOpen(false);
           return;
@@ -437,6 +435,21 @@ export function DockWindowApp() {
           setDockExpanded(false);
           return;
         }
+        // 2. AI 커맨드바(ai_overlay)가 열려 있으면 찾기 바보다 먼저 닫기
+        if (dockState.overlayState && dockState.overlayState !== 'Idle') {
+          void invokeCommand(
+            'ai_set_overlay_window',
+            { mode: 'hidden', opacity: 0 },
+            { suppressAutoFeedback: true },
+          ).catch(() => {});
+          return;
+        }
+        // 3. 찾기 바
+        if (findBarOpen) {
+          setFindBarOpen(false);
+          return;
+        }
+        // 4~6. 탭 스위처 · 미니 프리뷰 · 리더 모드는 main 창 라우터로 전달
         void emitTo('main', 'browser:shortcut_forwarded', {
           key: 'Escape',
           ctrlKey: false,
@@ -470,11 +483,11 @@ export function DockWindowApp() {
         }
       }
     };
-    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keydown', onKeyDown, true);
     return () => {
-      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keydown', onKeyDown, true);
     };
-  }, [dockExpanded, dockMoreOpen, findBarOpen]);
+  }, [dockExpanded, dockMoreOpen, dockState.overlayState, findBarOpen]);
 
   const sendMainCommand = useCallback((type: string, payload?: unknown) => {
     void emitTo('main', 'browser:dock_command', { type, payload }).catch(() => {});

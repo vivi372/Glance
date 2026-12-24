@@ -154,6 +154,7 @@ export function AiOverlayWindowApp() {
       const isCtrlK = (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k';
       if (e.key === 'Escape' || isCtrlK) {
         e.preventDefault();
+        e.stopPropagation();
         setAiStage('closed');
         aiOverlayState.setOverlayState('Idle');
         void aiOverlayApi
@@ -161,8 +162,8 @@ export function AiOverlayWindowApp() {
           .catch(() => {});
       }
     };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
   }, [aiOverlayState]);
 
   const handleDragAiStart = useCallback((e: React.MouseEvent) => {

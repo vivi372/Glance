@@ -311,8 +311,22 @@
 
     const params = new URLSearchParams({ token: CTX_TOKEN, action });
     if (action === 'new_tab') {
-      // 링크 위면 해당 링크로 새 탭, 빈 공간이면 현재 URL 탭 복제(A4)
-      params.set('linkUrl', linkUrl || window.location.href);
+      // 링크 위면 해당 링크로 새 탭, 빈 공간이면 최상위 탭 URL 기준(서브 iframe URL 단독 열기 차단)
+      let targetUrl = linkUrl;
+      if (!targetUrl) {
+        if (window === window.top) {
+          targetUrl = window.location.href;
+        } else {
+          try {
+            targetUrl = window.top.location.href;
+          } catch {
+            targetUrl = undefined;
+          }
+        }
+      }
+      if (targetUrl) {
+        params.set('linkUrl', targetUrl);
+      }
     } else if (linkUrl) {
       params.set('linkUrl', linkUrl);
     }

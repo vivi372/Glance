@@ -153,8 +153,8 @@ export function useGlobalShellShortcuts(opts: UseGlobalShellShortcutsOptions): v
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        // Esc 6단계 우선순위 (소비 시 상위/타 창 전파 금지)
-        // 1. 일회성 팝업
+        // Esc 7단계 단일 우선순위 스택 (최상위 1개만 닫고 즉시 반환)
+        // 1. 우클릭 메뉴 · 독 팝오버 · 멘션 메뉴
         if (contextMenu) {
           setContextMenu(null);
           return;
@@ -167,39 +167,15 @@ export function useGlobalShellShortcuts(opts: UseGlobalShellShortcutsOptions): v
           setDockExpanded(false);
           return;
         }
-        if (findBarOpen) {
-          setFindBarOpen(false);
-          return;
-        }
         if (mentionMenuOpen) {
           setMentionMenuOpen(false);
           return;
         }
-        // 2. 비주얼 탭 스위처 (TabSwitcherOverlay가 스택 접기 -> 스위처 닫기 처리)
-        if (tabSwitcherOpen) {
-          return;
-        }
-        // 3. 미니 팝업 프리뷰 · 영역 캡처 선택기
-        if (miniPreview) {
-          void bindings?.onClosePreview?.();
-          setMiniPreview(null);
-          return;
-        }
-        if (bindings?.isTauri && !capturePane) {
-          // React 상태와 무관하게 직접 IPC로 열린 백엔드 프리뷰 세션도 Escape로 확실히 파기
-          void bindings.onClosePreview?.();
-        }
-        if (capturePane) {
-          setCapturePane(null);
-          setCaptureRect(null);
-          return;
-        }
-        // 4. AI 실행 · 인라인 HITL 승인 중단
+        // 2. AI 커맨드바(ai_overlay) · 실행/인라인 HITL 중단
         if (inlineApproval || aiStage === 'status') {
           handleAbortAi('AI 작업을 중단했습니다.');
           return;
         }
-        // 5. Ctrl+K 커맨드 바 · 컴팩트 마크다운 결과 오버레이 닫기
         if (bindings?.isTauri && bindings?.aiOverlay && useAiOverlayStore.getState().overlayState !== 'Idle') {
           bindings.aiOverlay.onSetOverlayState('Idle');
           return;
@@ -209,6 +185,26 @@ export function useGlobalShellShortcuts(opts: UseGlobalShellShortcutsOptions): v
           if (bindings?.isTauri && bindings?.aiOverlay) {
             bindings.aiOverlay.onSetOverlayState('Idle');
           }
+          return;
+        }
+        // 3. 찾기 바
+        if (findBarOpen) {
+          setFindBarOpen(false);
+          return;
+        }
+        // 4. 비주얼 탭 스위처 (TabSwitcherOverlay가 스택 접기 -> 스위처 닫기 처리)
+        if (tabSwitcherOpen) {
+          return;
+        }
+        // 5. 미니 프리뷰 · 영역 캡처 선택기
+        if (miniPreview) {
+          void bindings?.onClosePreview?.();
+          setMiniPreview(null);
+          return;
+        }
+        if (capturePane) {
+          setCapturePane(null);
+          setCaptureRect(null);
           return;
         }
         // 6. 리더 모드 닫기 (A1: glance://settings·downloads는 Esc로 닫지 않음)

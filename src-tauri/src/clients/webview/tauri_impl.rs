@@ -1218,6 +1218,9 @@ impl WebviewController for TauriWebviewController {
                     "opacity": 0.0
                 }),
             );
+            if let Some(main_win) = self.app_handle.get_webview_window("main") {
+                let _ = main_win.set_focus();
+            }
             return Ok(());
         }
 
