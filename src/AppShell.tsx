@@ -1164,6 +1164,7 @@ export function AppShell({ bindings }: { bindings?: Unit6PublishingBindings } = 
             navigateToUrl={browserActions.navigateToUrl}
             openInternalTab={browserActions.openInternalTab}
             pinned={pinned}
+            readerActive={Boolean(readerTabId && readerTabId === activeTabId)}
             revealDockNow={revealDockNow}
             scheduleDockHide={scheduleDockHide}
             setAddressDraft={setAddressDraft}

@@ -361,8 +361,8 @@ const TabSwitcherOverlay = ({
         else if (dragOffsetX > 60) moveHorizontal(-1);
       }
     } else {
-      if (start.index === focusedIndex) {
-        if (start.item.kind === 'stack') {
+      if (start.item.kind === 'stack') {
+        if (start.index === focusedIndex) {
           // 중앙에 위치한 세로 스택 클릭 -> 제자리에서 세로 캐러셀 펼침
           if (expandedStackId === start.item.group.id) {
             setExpandedStackId(null);
@@ -371,12 +371,13 @@ const TabSwitcherOverlay = ({
             setVerticalIdx(0);
           }
         } else {
-          onSelectTab(start.item.tab.id);
+          setExpandedStackId(null);
+          setVerticalIdx(0);
+          setFocusedIndex(start.index);
         }
       } else {
-        setExpandedStackId(null);
-        setVerticalIdx(0);
-        setFocusedIndex(start.index);
+        // 일반/고정 탭 카드는 중앙 여부와 무관하게 1회 클릭으로 즉시 전환 및 스위처 닫힘 완결
+        onSelectTab(start.item.tab.id);
       }
     }
     pointerStartRef.current = null;

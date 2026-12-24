@@ -9,6 +9,7 @@ import * as runtimeUtils from '../../../shared/utils/runtime';
 import { AppShell } from '../../../AppShell';
 import { useDownloadsStore } from '../../downloads/store/downloadsStore';
 import { browserApi } from '../api/browserApi';
+import { FloatingDock } from '../components/FloatingDock';
 import { useBrowserEvents } from '../hooks/useBrowserEvents';
 import { useViewportSync } from '../hooks/useViewportSync';
 import { useBrowserStore } from '../store/browserStore';
@@ -643,5 +644,133 @@ describe('browser lifecycle & AppShell DOM integration', () => {
       );
     });
     expect(onCloseTab).toHaveBeenCalledWith('tab-web-1');
+  });
+
+  it('TabSwitcherOverlay에서 비포커스 탭 카드를 1회 클릭하면 즉시 onSelectTab이 호출된다', async () => {
+    const { TabSwitcherOverlay } = await import('../components/TabSwitcherOverlay');
+    const onSelectTab = vi.fn();
+
+    const tabs = [
+      {
+        id: 'tab-1',
+        title: '첫 번째 탭',
+        domain: 'first.example.com',
+        url: 'https://first.example.com',
+        type: 'article',
+        pinned: false,
+        groupId: null,
+        previewAccent: '#141413',
+      },
+      {
+        id: 'tab-2',
+        title: '두 번째 탭',
+        domain: 'second.example.com',
+        url: 'https://second.example.com',
+        type: 'article',
+        pinned: false,
+        groupId: null,
+        previewAccent: '#141413',
+      },
+    ];
+
+    await act(async () => {
+      root.render(
+        <TabSwitcherOverlay
+          tabs={tabs}
+          groups={[]}
+          closedTabs={[]}
+          activeTabId="tab-2"
+          thumbnails={{}}
+          thumbnailStatusByTab={{}}
+          loadingByTab={{}}
+          openedViaCtrlTab={false}
+          onSelectTab={onSelectTab}
+          onOpenInSplit={vi.fn()}
+          onCloseTab={vi.fn()}
+          onTogglePinTab={vi.fn()}
+          onToggleMuteTab={vi.fn()}
+          onAssignTabGroup={vi.fn()}
+          onCreateGroup={vi.fn()}
+          onUpdateGroup={vi.fn()}
+          onDeleteGroup={vi.fn()}
+          onToggleGroupCollapse={vi.fn()}
+          onNewTab={vi.fn()}
+          onDismiss={vi.fn()}
+        />,
+      );
+    });
+
+    const inactiveCard = container.querySelector('[data-testid="switcher-card-tab-1"]');
+    expect(inactiveCard).not.toBeNull();
+
+    await act(async () => {
+      inactiveCard?.dispatchEvent(
+        new MouseEvent('mousedown', { button: 0, clientX: 100, clientY: 100, bubbles: true }),
+      );
+      inactiveCard?.dispatchEvent(
+        new MouseEvent('mouseup', { button: 0, clientX: 100, clientY: 100, bubbles: true }),
+      );
+    });
+    expect(onSelectTab).toHaveBeenCalledTimes(1);
+    expect(onSelectTab).toHaveBeenCalledWith('tab-1');
+  });
+
+  it('FloatingDock은 리더 모드 활성 여부에 따라 메뉴 라벨을 리더 모드 끄기로 구분한다', async () => {
+    const baseProps = {
+      activeDownload: null,
+      activeTab: { id: 'tab-1', title: '테스트', url: 'https://example.com', domain: 'example.com', type: 'web' },
+      activeTabId: 'tab-1',
+      addressDraft: '',
+      addressInputRef: { current: null },
+      assignActivePaneTab: vi.fn(),
+      autocompleteData: { list: [], ghostSuffix: '' },
+      bindings: {},
+      dockExpanded: false,
+      dockMoreOpen: true,
+      dockVisible: true,
+      domainHovered: false,
+      findBarOpen: false,
+      findQuery: '',
+      handleNewTab: vi.fn(),
+      handleRefresh: vi.fn(),
+      handleReopenClosedTab: vi.fn(),
+      handleToggleSplitMode: vi.fn(),
+      handleToggleTranslate: vi.fn(),
+      isLoadingPage: false,
+      navigateToUrl: vi.fn(),
+      onToggleReaderMode: vi.fn(),
+      openInternalTab: vi.fn(),
+      pinned: false,
+      revealDockNow: vi.fn(),
+      scheduleDockHide: vi.fn(),
+      setAddressDraft: vi.fn(),
+      setAiStage: vi.fn(),
+      setCmdAiMode: vi.fn(),
+      setDockExpanded: vi.fn(),
+      setDockMoreOpen: vi.fn(),
+      setDomainHovered: vi.fn(),
+      setFindBarOpen: vi.fn(),
+      setFindQuery: vi.fn(),
+      setIsLoadingPage: vi.fn(),
+      setPinned: vi.fn(),
+      setSuggestionIdx: vi.fn(),
+      setSwitcherViaCtrlTab: vi.fn(),
+      setTabSwitcherOpen: vi.fn(),
+      showToast: vi.fn(),
+      splitTabId: null,
+      suggestionIdx: -1,
+      tabs: [{ id: 'tab-1' }],
+    };
+
+    await act(async () => {
+      root.render(<FloatingDock {...baseProps} readerActive={false} />);
+    });
+    expect(container.textContent).toContain('리더 모드');
+    expect(container.textContent).not.toContain('리더 모드 끄기');
+
+    await act(async () => {
+      root.render(<FloatingDock {...baseProps} readerActive={true} />);
+    });
+    expect(container.textContent).toContain('리더 모드 끄기');
   });
 });

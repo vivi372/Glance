@@ -103,7 +103,7 @@
     1. **단일 진실 원천(SSOT) & 네이티브 제어권**: 탭·분할·리더(`reader_tab_id`)·프리뷰 상태와 모든 WebView2 생성·파기·`show/hide`·좌표 적용은 **Rust Core만 단독 소유**한다. 프론트가 명령형 가시성 제어를 호출하는 것을 금지한다.
     2. **프론트 투영(Projection) 원칙**: React는 Rust 이벤트를 Zustand 스토어에 투영해 렌더링하고, 의도(Intent)와 DOM 사실(뷰포트 사각형, DOM 전용 모달 열림 여부)만 Rust에 보고한다. Rust 소유 상태를 별도 `useState`에 복제하거나 `useEffect` 동기화 브리지로 맞추는 것을 금지한다.
     3. **창 간 중계 허브 금지**: `AppShell(main)`이 Rust 소유 상태를 받아 `dock` 등 다른 창으로 `emitTo` 재전달하지 않는다. Rust가 상태 변경 시 관련 창들에 직접 브로드캐스트한다.
-    4. **퍼블리싱 UI 비침습 경계**: 보존 대상은 JSX 시각 구조·Tailwind 클래스·CSS 애니메이션·디자인 토큰에 한정하며, 내부 상태 바인딩과 props 드릴링은 단일 스토어 원칙에 맞춰 교체·삭제한다.
+    4. **퍼블리싱 UI 비침습 경계**: 상단 `퍼블리싱 UI 비침습 원칙`과 동일하게 외형(JSX 구조·Tailwind·CSS·토큰)만 보존하고 내부 상태 바인딩은 단일 스토어로 대체한다.
     5. **순수 UI 상태 유지**: 토스트 애니메이션·호버·로컬 팝오버 열림/닫힘 같은 일회성 UI 상태는 Rust로 올리지 않고 프론트에 둔다.
   - **Feature 내부 분할 원칙**: Feature 내부는 `api/`, `store/`, `hooks/`, `containers/`, `types/`, `helpers/` 역할별로 책임을 분리하고, 특히 기능이 밀집된 도메인(`browser`, `ai_overlay`, `settings`)은 단일 파일에 여러 독립 기능이나 화면 모드가 몰리지 않도록 **세부 기능·화면 단위로 훅(`use*`)과 컨테이너(`*Container`) 파일을 분리**한다.
   - **에러 분기**: 백엔드 에러(`{ code, message }`)의 `MODAL`/`TOAST` 자동 분기는 `shared/api/` 공통 호출 래퍼에서 일괄 처리한다.

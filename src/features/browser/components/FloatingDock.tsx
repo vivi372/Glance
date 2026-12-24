@@ -46,6 +46,7 @@ export function FloatingDock({
   onToggleReaderMode,
   openInternalTab,
   pinned,
+  readerActive = false,
   revealDockNow,
   scheduleDockHide,
   setAddressDraft,
@@ -210,7 +211,7 @@ export function FloatingDock({
               >
                 <span className="inline-flex items-center gap-2">
                   <BookOpen className="w-3.5 h-3.5 text-[var(--text-muted)]" strokeWidth={1.5} />
-                  리더 모드
+                  {readerActive ? '리더 모드 끄기' : '리더 모드'}
                 </span>
               </button>
               {/* 화면 분할(2-Pane) 임시 비활성화 */}

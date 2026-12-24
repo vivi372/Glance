@@ -817,9 +817,13 @@ impl BrowserService {
                 .lock()
                 .map_err(|_| AppError::internal_toast("브라우저 상태를 갱신할 수 없습니다."))?;
             guard.translated_originals.remove(tab_id);
+            if guard.reader_tab_id.as_deref() == Some(tab_id) {
+                guard.reader_tab_id = None;
+            }
             if guard.active_tab_id.is_none() {
                 guard.active_tab_id = Some(tab_id.to_string());
             }
+            guard.webview_visible = guard.effective_webview_visible();
             let can_split = guard.split_enabled && guard.viewport_bounds.width >= MIN_PANE_WIDTH * 2.0;
             let is_left_active = guard.active_tab_id.as_deref() == Some(tab_id);
             let is_right_split = can_split && guard.split_tab_id.as_deref() == Some(tab_id);
@@ -847,6 +851,9 @@ impl BrowserService {
             }
             self.schedule_navigation_timeout(tab_id, &resolved_url, NAVIGATION_TIMEOUT_SECS);
         }
+
+        // 내부 페이지(glance://*) <-> 외부 URL 전환 포함 모든 이동 직후 단일 가시성 제어기로 bounds·show/hide 원자 동기화
+        let _ = self.sync_active_webview_visibility().await;
 
         self.emitter.emit_navigation_updated(NavigationUpdatedEvent {
             tab_id: tab_id.to_string(),

@@ -1079,3 +1079,34 @@ async fn 썸네일_디스크_캐시_영속화_재로드_복원_및_닫기_초기
     assert!(!dir.join(format!("{}.jpg", bad_tab.id)).exists());
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[tokio::test]
+async fn 내부_페이지에서_외부_url_이동_시_웹뷰가_즉시_다시_표시된다() {
+    let Some((service, _repo, webview, _emitter)) = create_test_browser().await else {
+        panic!("테스트 브라우저 초기화 실패");
+    };
+    let Ok(tab) = service
+        .create_tab(Some("glance://settings".to_string()), None, Some(true))
+        .await
+    else {
+        panic!("내부 탭 생성 실패");
+    };
+
+    // 리더 모드가 켜져 있던 상태에서도 외부 URL 이동 시 해제되고 웹뷰가 표시되어야 함
+    let _ = service.set_reader_open(Some(tab.id.clone())).await;
+    let Ok(navigated) = service.navigate(&tab.id, "https://example.com").await else {
+        panic!("외부 URL 이동 실패");
+    };
+    assert_eq!(navigated, "https://example.com/");
+
+    let guard = match service.state.lock() {
+        Ok(g) => g,
+        Err(_) => panic!("상태 락 실패"),
+    };
+    assert!(guard.reader_tab_id.is_none());
+    assert!(guard.webview_visible);
+    drop(guard);
+
+    let entry = webview.get_entry(&tab.id);
+    assert_eq!(entry.map(|e| e.visible), Some(true));
+}

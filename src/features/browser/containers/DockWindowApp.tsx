@@ -34,6 +34,7 @@ export interface DockSyncPayload {
   tabCount?: number;
   activeTabId?: string;
   activeTab?: DockActiveTabSummary;
+  readerTabId?: string | null;
   splitTabId?: string | null;
   pinned: boolean;
   darkMode: boolean;
@@ -177,6 +178,7 @@ export function DockWindowApp() {
             ...prev,
             tabCount: snap.tabs.length,
             activeTabId: active?.id ?? '',
+            readerTabId: snap.readerTabId ?? null,
             splitTabId: snap.splitState?.enabled ? snap.splitState.splitTabId ?? null : null,
             activeTab: active
               ? {
@@ -777,6 +779,7 @@ export function DockWindowApp() {
           }}
           openInternalTab={handleOpenInternalTab}
           pinned={dockState.pinned}
+          readerActive={Boolean(dockState.readerTabId && dockState.readerTabId === dockState.activeTabId)}
           revealDockNow={() => sendMainCommand('revealDock')}
           scheduleDockHide={() => sendMainCommand('scheduleDockHide')}
           setAddressDraft={setAddressDraft}
