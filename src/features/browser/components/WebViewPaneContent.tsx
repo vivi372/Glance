@@ -1,4 +1,5 @@
 import { X, Pin, MessageSquare, GripVertical, ArrowLeftRight } from 'lucide-react';
+import { useBrowserStore } from '../store/browserStore';
 import type { Unit6PublishingBindings } from '../../../shared/types/publishingBindings';
 import { ReaderViewOverlay } from './ReaderViewOverlay';
 import { PaneContextMenu } from './PaneContextMenu';
@@ -135,6 +136,8 @@ export function WebViewPaneContent({
       'bg-[var(--bg-frame)] text-[var(--text-primary)] border-b border-[var(--accent-signal)]';
   }
 
+  const tabError = useBrowserStore((s) => s.errorByTab[tab.id]);
+
   return (
     <section
       key={pane}
@@ -208,12 +211,12 @@ export function WebViewPaneContent({
         </button>
       )}
 
-      {bindings?.errorByTab?.[tab.id] && (
+      {tabError && (
         <div
           data-testid="tab-error-fallback"
           className="mx-4 mt-3 flex items-center justify-between gap-3 rounded-xl border border-red-200 bg-red-50 px-4 py-2.5 text-xs text-red-800 dark:border-red-900/50 dark:bg-red-950/40 dark:text-red-200"
         >
-          <span>{bindings.errorByTab[tab.id]}</span>
+          <span>{tabError}</span>
           <button
             type="button"
             onClick={onRefresh}

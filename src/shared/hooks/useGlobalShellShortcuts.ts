@@ -1,6 +1,8 @@
 import { useEffect, useRef } from 'react';
 import { emitTo } from '@tauri-apps/api/event';
 import { browserApi } from '../../features/browser/api/browserApi';
+import { useBrowserStore } from '../../features/browser/store/browserStore';
+import { useAiOverlayStore } from '../../features/ai_overlay/store/aiOverlayStore';
 import { listenEvent } from '../api/tauriClient';
 import type { Unit6PublishingBindings } from '../types/publishingBindings';
 import { isTauriRuntime } from '../utils/runtime';
@@ -197,7 +199,7 @@ export function useGlobalShellShortcuts(opts: UseGlobalShellShortcutsOptions): v
           return;
         }
         // 5. Ctrl+K 커맨드 바 · 컴팩트 마크다운 결과 오버레이 닫기
-        if (bindings?.isTauri && bindings?.aiOverlay && bindings.aiOverlay.overlayState !== 'Idle') {
+        if (bindings?.isTauri && bindings?.aiOverlay && useAiOverlayStore.getState().overlayState !== 'Idle') {
           bindings.aiOverlay.onSetOverlayState('Idle');
           return;
         }
@@ -222,7 +224,7 @@ export function useGlobalShellShortcuts(opts: UseGlobalShellShortcutsOptions): v
           e.preventDefault();
           if (bindings?.isTauri && bindings?.aiOverlay) {
             const nextState =
-              bindings.aiOverlay.overlayState === 'Idle' ? 'Launcher' : 'Idle';
+              useAiOverlayStore.getState().overlayState === 'Idle' ? 'Launcher' : 'Idle';
             bindings.aiOverlay.onSetOverlayState(nextState);
             return;
           }
@@ -286,11 +288,11 @@ export function useGlobalShellShortcuts(opts: UseGlobalShellShortcutsOptions): v
           handleToggleSplitMode();
         } else if (e.key === '=' || e.key === '+') {
           e.preventDefault();
-          const currentZoom = bindings?.zoomByTab?.[activeTabId] ?? 1.0;
+          const currentZoom = useBrowserStore.getState().zoomByTab[activeTabId] ?? 1.0;
           void bindings?.onSetZoom?.(activeTabId, Math.min(3, currentZoom + 0.1));
         } else if (e.key === '-') {
           e.preventDefault();
-          const currentZoom = bindings?.zoomByTab?.[activeTabId] ?? 1.0;
+          const currentZoom = useBrowserStore.getState().zoomByTab[activeTabId] ?? 1.0;
           void bindings?.onSetZoom?.(activeTabId, Math.max(0.25, currentZoom - 0.1));
         } else if (key === '0') {
           e.preventDefault();

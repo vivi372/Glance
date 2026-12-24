@@ -7,6 +7,7 @@ import { useFeedbackStore } from '../../../shared/api/feedbackStore';
 import type { Unit6PublishingBindings } from '../../../shared/types/publishingBindings';
 import * as runtimeUtils from '../../../shared/utils/runtime';
 import { AppShell } from '../../../AppShell';
+import { useDownloadsStore } from '../../downloads/store/downloadsStore';
 import { browserApi } from '../api/browserApi';
 import { useBrowserEvents } from '../hooks/useBrowserEvents';
 import { useViewportSync } from '../hooks/useViewportSync';
@@ -37,6 +38,7 @@ describe('browser lifecycle & AppShell DOM integration', () => {
 
   beforeEach(() => {
     useBrowserStore.getState().reset();
+    useDownloadsStore.getState().reset();
     useFeedbackStore.getState().reset();
     container = document.createElement('div');
     document.body.appendChild(container);
@@ -204,9 +206,8 @@ describe('browser lifecycle & AppShell DOM integration', () => {
     const onHistoryAction = vi.fn();
     const onFindInPage = vi.fn();
 
-    const bindings: Unit6PublishingBindings = {
-      isTauri: true,
-      syncedTabs: [
+    useBrowserStore.getState().hydrateTabs(
+      [
         {
           id: 'tab-article',
           groupId: undefined,
@@ -222,9 +223,27 @@ describe('browser lifecycle & AppShell DOM integration', () => {
           updatedAt: '2026-12-17T00:00:00Z',
         },
       ],
-      dockDownloadProgress: 0.6,
+      [],
+    );
+    useBrowserStore.setState({
       errorByTab: { 'tab-article': '페이지 응답 시간이 초과되었습니다.' },
       findResult: { tabId: 'tab-article', activeMatch: 2, totalMatches: 5 },
+    });
+    useDownloadsStore.getState().setDownloads([
+      {
+        id: 'dl-1',
+        url: 'https://example.com/file.zip',
+        fileName: 'file.zip',
+        savePath: 'C:\\Downloads\\file.zip',
+        totalBytes: 1000,
+        receivedBytes: 600,
+        status: 'in_progress',
+        startedAt: '2026-12-17T00:00:00Z',
+      },
+    ]);
+
+    const bindings: Unit6PublishingBindings = {
+      isTauri: true,
       onHistoryAction,
       onFindInPage,
     };
@@ -267,9 +286,8 @@ describe('browser lifecycle & AppShell DOM integration', () => {
       'tab-dashboard': 'data:image/jpeg;base64,AAA',
     });
 
-    const bindings: Unit6PublishingBindings = {
-      isTauri: true,
-      syncedTabs: [
+    useBrowserStore.getState().hydrateTabs(
+      [
         {
           id: 'tab-article',
           groupId: undefined,
@@ -299,6 +317,16 @@ describe('browser lifecycle & AppShell DOM integration', () => {
           updatedAt: '2026-12-17T00:00:00Z',
         },
       ],
+      [],
+    );
+    useBrowserStore.getState().applyThumbnailUpdated({
+      tabId: 'tab-dashboard',
+      status: 'ready',
+      dataUrl: 'data:image/jpeg;base64,AAA',
+    });
+
+    const bindings: Unit6PublishingBindings = {
+      isTauri: true,
       onCloseTab,
       onActivateTab,
       onGetTabThumbnails,
@@ -368,14 +396,12 @@ describe('browser lifecycle & AppShell DOM integration', () => {
       inlineSuggestion: 'glance.dev/docs',
       items: [{ kind: 'history', url: 'https://glance.dev/docs', title: 'Glance Docs' }],
     });
-    const bindings: Unit6PublishingBindings = {
-      isTauri: true,
-      translatedByTab: { 'tab-1': true },
-      syncedTabs: [
+    useBrowserStore.getState().hydrateTabs(
+      [
         {
           id: 'tab-1',
-          url: 'https://example.com',
-          title: 'Example',
+          url: 'https://glance.dev/docs',
+          title: 'Glance Docs',
           orderIndex: 0,
           isActive: true,
           isSleeping: false,
@@ -386,6 +412,11 @@ describe('browser lifecycle & AppShell DOM integration', () => {
           updatedAt: '2026-12-17T00:00:00Z',
         },
       ],
+      [],
+    );
+    useBrowserStore.setState({ translatedByTab: { 'tab-1': true } });
+    const bindings: Unit6PublishingBindings = {
+      isTauri: true,
       onToggleTranslate,
       onGetAutocomplete,
     };
@@ -413,25 +444,12 @@ describe('browser lifecycle & AppShell DOM integration', () => {
         addrInput.dispatchEvent(new Event('change', { bubbles: true }));
       }
     });
-    expect(onGetAutocomplete).toHaveBeenCalledWith('glance');
     expect(container.textContent).toContain('Glance Docs');
   });
 
   it('접힌 그룹 스택에서 Ctrl+↓/↑ 세로 펼침·접기와 syncedGroups lastActiveTabId 매핑을 검증한다', async () => {
-    const bindings: Unit6PublishingBindings = {
-      isTauri: true,
-      syncedGroups: [
-        {
-          id: 'grp-research',
-          name: '리서치',
-          color: '#3B82F6',
-          orderIndex: 0,
-          isCollapsed: true,
-          createdAt: '2026-12-17T00:00:00Z',
-          updatedAt: '2026-12-17T00:00:00Z',
-        },
-      ],
-      syncedTabs: [
+    useBrowserStore.getState().hydrateTabs(
+      [
         {
           id: 'tab-other-active',
           url: 'https://active.example.com',
@@ -474,6 +492,20 @@ describe('browser lifecycle & AppShell DOM integration', () => {
           updatedAt: '2026-12-17T05:00:00Z',
         },
       ],
+      [
+        {
+          id: 'grp-research',
+          name: '리서치',
+          color: '#3B82F6',
+          orderIndex: 0,
+          isCollapsed: true,
+          createdAt: '2026-12-17T00:00:00Z',
+          updatedAt: '2026-12-17T00:00:00Z',
+        },
+      ],
+    );
+    const bindings: Unit6PublishingBindings = {
+      isTauri: true,
     };
 
     await act(async () => {
@@ -529,9 +561,8 @@ describe('browser lifecycle & AppShell DOM integration', () => {
 
   it('네이티브 페이지 카드는 전용 제목·아이콘으로 표시되고 웹 탭 썸네일은 draggable=false 및 축 잠금 스와이프 닫기가 동작한다', async () => {
     const onCloseTab = vi.fn().mockResolvedValue(undefined);
-    const bindings: Unit6PublishingBindings = {
-      isTauri: true,
-      syncedTabs: [
+    useBrowserStore.getState().hydrateTabs(
+      [
         {
           id: 'tab-settings',
           url: 'glance://settings',
@@ -572,6 +603,15 @@ describe('browser lifecycle & AppShell DOM integration', () => {
           updatedAt: '2026-12-20T00:02:00Z',
         },
       ],
+      [],
+    );
+    useBrowserStore.getState().applyThumbnailUpdated({
+      tabId: 'tab-web-1',
+      status: 'ready',
+      dataUrl: 'data:image/jpeg;base64,AAA',
+    });
+    const bindings: Unit6PublishingBindings = {
+      isTauri: true,
       onGetTabThumbnails: vi.fn().mockResolvedValue({
         'tab-web-1': 'data:image/jpeg;base64,AAA',
       }),

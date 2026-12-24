@@ -9,26 +9,18 @@ import type {
   AiToolStepPayload,
   AppSettingsDto,
   AutocompleteItemDto,
-  BlockedDomainDto,
   BrowserFindResultPayload,
-  DownloadDto,
   FocusedPane,
   HistoryActionType,
   HitlApprovalRequestedPayload,
   OverlayState,
-  ProviderConfigDto,
   ProviderRole,
   ProviderType,
   ReaderContentDto,
-  ResolvedTheme,
   SiteBoostDto,
   SettingsTestConnectionResponse,
   SitePermissionDecision,
-  SitePermissionDto,
   SitePermissionType,
-  SplitStateDto,
-  TabDto,
-  TabGroupDto,
   WebviewActingState,
 } from './ipc';
 
@@ -182,24 +174,6 @@ export interface Unit6PublishingBindings {
   onOpenDownloadFolder?: (downloadId: string) => Promise<void> | void;
   onRemoveDownload?: (downloadId: string) => Promise<void> | void;
   onClearDownloadHistory?: () => Promise<void> | void;
-  dockDownloadProgress?: number | null;
-  hasUnreadCompletedDownload?: boolean;
-  onClearUnreadDownload?: () => void;
-  resolvedTheme?: ResolvedTheme;
-  errorByTab?: Record<string, string | undefined>;
-  loadingByTab?: Record<string, boolean>;
-  translatedByTab?: Record<string, boolean>;
-  audibleByTab?: Record<string, boolean>;
-  zoomByTab?: Record<string, number>;
-  syncedTabs?: TabDto[];
-  syncedGroups?: TabGroupDto[];
-  syncedSplitState?: SplitStateDto;
-  syncedDefaultProvider?: ProviderConfigDto;
-  syncedVisionProvider?: ProviderConfigDto;
-  syncedBlockedDomains?: BlockedDomainDto[];
-  syncedSitePermissions?: SitePermissionDto[];
-  syncedDownloads?: DownloadDto[];
-  syncedSettings?: AppSettingsDto;
   aiOverlay?: AiOverlayBindings;
   hitl?: HitlBindings;
 }
