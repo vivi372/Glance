@@ -290,6 +290,17 @@ export interface BrowserSetReaderOpenRequest {
   tabId: string | null;
 }
 
+export interface BrowserStateSnapshotPayload {
+  tabs: TabDto[];
+  groups: TabGroupDto[];
+  activeTabId: string | null;
+  splitState: SplitStateDto;
+  readerTabId: string | null;
+  preview: { previewId: string; url: string } | null;
+  canGoBackByTab: Record<string, boolean>;
+  canGoForwardByTab: Record<string, boolean>;
+}
+
 export interface BrowserToggleAlwaysOnTopRequest {
   pinned: boolean;
 }

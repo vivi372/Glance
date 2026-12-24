@@ -690,10 +690,6 @@ export function AppShell({ bindings }: { bindings?: Unit6PublishingBindings } = 
   useEffect(() => {
     if (!isTauriEnv) return;
     void emitTo('dock', 'browser:dock_state', {
-      tabCount: tabs.length,
-      activeTabId,
-      activeTab: activeDockSummary,
-      splitTabId,
       pinned,
       darkMode,
       dockAutoHide,
@@ -709,16 +705,6 @@ export function AppShell({ bindings }: { bindings?: Unit6PublishingBindings } = 
     }).catch(() => {});
   }, [
     isTauriEnv,
-    tabs.length,
-    activeTabId,
-    activeTab?.title,
-    activeTab?.url,
-    activeTab?.domain,
-    activeTab?.type,
-    activeTab?.translated,
-    activeTab?.canGoBack,
-    activeTab?.canGoForward,
-    splitTabId,
     pinned,
     darkMode,
     dockAutoHide,
@@ -860,10 +846,6 @@ export function AppShell({ bindings }: { bindings?: Unit6PublishingBindings } = 
         }
         const cur = dockSyncRef.current;
         void emitTo('dock', 'browser:dock_state', {
-          tabCount: cur.tabsLen,
-          activeTabId: cur.activeTabId,
-          activeTab: cur.activeDockSummary,
-          splitTabId: cur.splitTabId,
           pinned: cur.pinned,
           darkMode: cur.darkMode,
           dockAutoHide: cur.dockAutoHide,

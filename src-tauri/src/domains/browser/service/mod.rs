@@ -9,7 +9,7 @@ use uuid::Uuid;
 use crate::clients::download::{DownloadClient, MockDownloadClient};
 use crate::clients::webview::{HistoryAction, ViewportBounds, WebviewController, WebviewRuntimeHooks};
 use crate::domains::browser::adblock::AdblockConfigStore;
-use crate::domains::browser::repository::{BrowserRepository, DownloadDto, TabDto};
+use crate::domains::browser::repository::{BrowserRepository, DownloadDto, TabDto, TabGroupDto};
 use crate::domains::context::service::ContextReaderService;
 use crate::shared::error::{AppError, AppResult};
 
@@ -135,6 +135,26 @@ pub struct ThumbnailUpdatedEvent {
     pub data_url: Option<String>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct PreviewSnapshotDto {
+    pub preview_id: String,
+    pub url: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BrowserStateSnapshotEvent {
+    pub tabs: Vec<TabDto>,
+    pub groups: Vec<TabGroupDto>,
+    pub active_tab_id: Option<String>,
+    pub split_state: SplitStateDto,
+    pub reader_tab_id: Option<String>,
+    pub preview: Option<PreviewSnapshotDto>,
+    pub can_go_back_by_tab: HashMap<String, bool>,
+    pub can_go_forward_by_tab: HashMap<String, bool>,
+}
+
 pub trait BrowserEventEmitter: Send + Sync {
     fn emit_navigation_updated(&self, payload: NavigationUpdatedEvent);
     fn emit_tab_state_changed(&self, payload: TabStateChangedEvent);
@@ -146,6 +166,7 @@ pub trait BrowserEventEmitter: Send + Sync {
     fn emit_region_captured(&self, payload: RegionCapturedEvent);
     fn emit_thumbnail_updated(&self, _payload: ThumbnailUpdatedEvent) {}
     fn emit_tab_ready_to_reveal(&self, _tab_id: &str) {}
+    fn emit_state_snapshot(&self, _payload: BrowserStateSnapshotEvent) {}
 }
 
 #[derive(Default)]
@@ -553,6 +574,7 @@ impl BrowserService {
                     let _ = self.webview.hide_all_webviews_except(&[]).await;
                 }
                 let _ = self.refresh_split_bars_position().await;
+                self.broadcast_state_snapshot().await;
                 Ok(created)
             } else {
                 self.activate_tab(&created.id).await
@@ -567,6 +589,7 @@ impl BrowserService {
                 is_audible: false,
                 focused_pane: None,
             });
+            self.broadcast_state_snapshot().await;
             Ok(created)
         }
     }
@@ -762,6 +785,7 @@ impl BrowserService {
             is_audible: false,
             focused_pane: Some(focused_pane),
         });
+        self.broadcast_state_snapshot().await;
 
         Ok(tab)
     }
@@ -834,6 +858,7 @@ impl BrowserService {
             is_translated: Some(false),
             error_message: None,
         });
+        self.broadcast_state_snapshot().await;
 
         Ok(resolved_url)
     }
@@ -1156,6 +1181,17 @@ impl BrowserService {
         Ok(mode != crate::clients::webview::FxOverlayMode::Hidden)
     }
 
+    /// 백엔드 단일 진실(tabs/groups/activeTab/splitState/readerTabId/preview/history) 스냅샷을 `main`·`dock`에 직접 브로드캐스트한다.
+    pub async fn broadcast_state_snapshot(&self) {
+        emit_state_snapshot_from_parts(
+            &self.repo,
+            &self.state,
+            &self.nav_history,
+            self.emitter.as_ref(),
+        )
+        .await;
+    }
+
     /// 프론트 전용 모달 오버레이(탭 스위처·컨텍스트 메뉴 등) 점유 상태를 갱신하고 가시성을 동기화한다.
     pub async fn set_modal_overlay_open(&self, open: bool) -> AppResult<bool> {
         {
@@ -1179,7 +1215,9 @@ impl BrowserService {
             guard.reader_tab_id = tab_id;
             guard.webview_visible = guard.effective_webview_visible();
         }
-        self.sync_active_webview_visibility().await
+        let res = self.sync_active_webview_visibility().await;
+        self.broadcast_state_snapshot().await;
+        res
     }
 
     /// `reader_tab_id`, `preview`, `modal_overlay_open`, 내부 페이지(`glance://*`) 상태를 종합해 WebView2 `show/hide`를 원자적으로 동기화한다.
@@ -1347,6 +1385,7 @@ impl BrowserService {
             .ensure_tab_webview(&preview_id, &resolved, preview_bounds, true)
             .await?;
         let _ = self.sync_active_webview_visibility().await;
+        self.broadcast_state_snapshot().await;
 
         Ok((preview_id, resolved))
     }
@@ -1395,6 +1434,7 @@ impl BrowserService {
         if let Some(session) = existing {
             self.webview.destroy_webview(&session.preview_id).await?;
             let _ = self.sync_active_webview_visibility().await;
+            self.broadcast_state_snapshot().await;
             Ok(true)
         } else {
             Ok(false)
@@ -1812,8 +1852,18 @@ impl WebviewRuntimeHooks for BrowserService {
         let repo = self.repo.clone();
         let tid = tab_id.to_string();
         let url_owned = url.to_string();
+        let state_snap = Arc::clone(&self.state);
+        let nav_snap = snapshot_nav_maps(&self.nav_history);
+        let emitter_snap = Arc::clone(&self.emitter);
         tauri::async_runtime::spawn(async move {
             let _ = repo.update_tab_url_and_title(&tid, &url_owned, None).await;
+            emit_state_snapshot_from_parts_with_nav(
+                &repo,
+                &state_snap,
+                nav_snap,
+                emitter_snap.as_ref(),
+            )
+            .await;
         });
         if !is_internal_glance_url(url) && url != "about:blank" {
             if let Ok(mut statuses) = self.thumbnail_statuses.lock() {
@@ -1919,6 +1969,9 @@ impl WebviewRuntimeHooks for BrowserService {
         let tid = tab_id.to_string();
         let url_owned = url.to_string();
         let title_owned = trimmed_title.to_string();
+        let state_snap = Arc::clone(&self.state);
+        let nav_snap = snapshot_nav_maps(&self.nav_history);
+        let emitter_snap = Arc::clone(&self.emitter);
         tauri::async_runtime::spawn(async move {
             if url_owned.is_empty() {
                 let _ = repo.update_tab_title(&tid, &title_owned).await;
@@ -1927,6 +1980,13 @@ impl WebviewRuntimeHooks for BrowserService {
                     .update_tab_url_and_title(&tid, &url_owned, Some(&title_owned))
                     .await;
             }
+            emit_state_snapshot_from_parts_with_nav(
+                &repo,
+                &state_snap,
+                nav_snap,
+                emitter_snap.as_ref(),
+            )
+            .await;
         });
         self.emitter.emit_navigation_updated(NavigationUpdatedEvent {
             tab_id: tab_id.to_string(),
@@ -2153,6 +2213,72 @@ fn load_thumbnail_from_disk(dir: &std::path::Path, tab_id: &str) -> Option<Strin
     }
     use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
     Some(format!("data:image/jpeg;base64,{}", BASE64.encode(bytes)))
+}
+
+fn snapshot_nav_maps(
+    nav_history: &Mutex<HashMap<String, NavHistoryState>>,
+) -> (HashMap<String, bool>, HashMap<String, bool>) {
+    let mut back_map = HashMap::new();
+    let mut fwd_map = HashMap::new();
+    if let Ok(hist) = nav_history.lock() {
+        for (id, entry) in hist.iter() {
+            back_map.insert(id.clone(), entry.can_go_back());
+            fwd_map.insert(id.clone(), entry.can_go_forward());
+        }
+    }
+    (back_map, fwd_map)
+}
+
+async fn emit_state_snapshot_from_parts(
+    repo: &BrowserRepository,
+    state: &Mutex<BrowserRuntimeState>,
+    nav_history: &Mutex<HashMap<String, NavHistoryState>>,
+    emitter: &dyn BrowserEventEmitter,
+) {
+    let nav_snap = snapshot_nav_maps(nav_history);
+    emit_state_snapshot_from_parts_with_nav(repo, state, nav_snap, emitter).await;
+}
+
+async fn emit_state_snapshot_from_parts_with_nav(
+    repo: &BrowserRepository,
+    state: &Mutex<BrowserRuntimeState>,
+    (can_go_back_by_tab, can_go_forward_by_tab): (HashMap<String, bool>, HashMap<String, bool>),
+    emitter: &dyn BrowserEventEmitter,
+) {
+    let Ok(tabs) = repo.list_tabs().await else {
+        return;
+    };
+    let groups = repo.list_tab_groups().await.unwrap_or_default();
+    let (active_tab_id, split_state, reader_tab_id, preview) = {
+        let Ok(guard) = state.lock() else {
+            return;
+        };
+        (
+            guard.active_tab_id.clone(),
+            SplitStateDto {
+                enabled: guard.split_enabled,
+                active_tab_id: guard.active_tab_id.clone(),
+                split_tab_id: guard.split_tab_id.clone(),
+                focused_pane: guard.focused_pane,
+                split_ratio: guard.split_ratio,
+            },
+            guard.reader_tab_id.clone(),
+            guard.preview.as_ref().map(|p| PreviewSnapshotDto {
+                preview_id: p.preview_id.clone(),
+                url: p.url.clone(),
+            }),
+        )
+    };
+    emitter.emit_state_snapshot(BrowserStateSnapshotEvent {
+        tabs,
+        groups,
+        active_tab_id,
+        split_state,
+        reader_tab_id,
+        preview,
+        can_go_back_by_tab,
+        can_go_forward_by_tab,
+    });
 }
 
 mod features;

@@ -123,9 +123,11 @@ impl BrowserService {
                 let _ = self.activate_tab(nid).await;
             } else {
                 let _ = self.sync_active_webview_visibility().await;
+                self.broadcast_state_snapshot().await;
             }
         } else {
             let _ = self.sync_active_webview_visibility().await;
+            self.broadcast_state_snapshot().await;
         }
 
         Ok(next_id)
@@ -172,6 +174,7 @@ impl BrowserService {
             is_audible: false,
             focused_pane: None,
         });
+        self.broadcast_state_snapshot().await;
         Ok(tab)
     }
 
@@ -187,6 +190,7 @@ impl BrowserService {
             is_audible: false,
             focused_pane: None,
         });
+        self.broadcast_state_snapshot().await;
         Ok(tab)
     }
 
@@ -213,13 +217,18 @@ impl BrowserService {
                 "탭 그룹 색상을 선택해 주세요.",
             ));
         }
-        self.repo
+        let group = self
+            .repo
             .upsert_tab_group(id, trimmed_name, trimmed_color, is_collapsed)
-            .await
+            .await?;
+        self.broadcast_state_snapshot().await;
+        Ok(group)
     }
 
     pub async fn delete_tab_group(&self, group_id: &str) -> AppResult<bool> {
-        self.repo.delete_tab_group(group_id).await
+        let ok = self.repo.delete_tab_group(group_id).await?;
+        self.broadcast_state_snapshot().await;
+        Ok(ok)
     }
 
     pub async fn assign_tab_group(
@@ -227,7 +236,9 @@ impl BrowserService {
         tab_id: &str,
         group_id: Option<&str>,
     ) -> AppResult<TabDto> {
-        self.repo.assign_tab_group(tab_id, group_id).await
+        let tab = self.repo.assign_tab_group(tab_id, group_id).await?;
+        self.broadcast_state_snapshot().await;
+        Ok(tab)
     }
 
     pub async fn get_autocomplete(

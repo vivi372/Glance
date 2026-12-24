@@ -4,7 +4,10 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
 import { getThemeVars } from '../../../shared/constants/designTokens';
 import { logFrontend } from '../../../shared/utils/frontendLogger';
 import { invokeCommand, listenEvent } from '../../../shared/api/tauriClient';
-import type { BrowserFindResultPayload } from '../../../shared/types/ipc';
+import type {
+  BrowserFindResultPayload,
+  BrowserStateSnapshotPayload,
+} from '../../../shared/types/ipc';
 import type { Unit6PublishingBindings } from '../../../shared/types/publishingBindings';
 import { browserApi } from '../api/browserApi';
 import { FloatingDock } from '../components/FloatingDock';
@@ -28,10 +31,10 @@ export interface DockActiveTabSummary {
 }
 
 export interface DockSyncPayload {
-  tabCount: number;
-  activeTabId: string;
-  activeTab: DockActiveTabSummary;
-  splitTabId: string | null;
+  tabCount?: number;
+  activeTabId?: string;
+  activeTab?: DockActiveTabSummary;
+  splitTabId?: string | null;
   pinned: boolean;
   darkMode: boolean;
   dockAutoHide: boolean;
@@ -119,7 +122,7 @@ export function DockWindowApp() {
 
   const activeTab = dockState.activeTab ?? EMPTY_ACTIVE_TAB;
   const tabCountProxy = useMemo(
-    () => Array.from({ length: Math.max(0, dockState.tabCount) }),
+    () => Array.from({ length: Math.max(0, dockState.tabCount ?? 0) }),
     [dockState.tabCount],
   );
 
@@ -139,11 +142,57 @@ export function DockWindowApp() {
     const unlisteners: Array<() => void> = [];
 
     const setup = async () => {
-      const u1 = await listen<DockSyncPayload>('browser:dock_state', (event) => {
+      const u1 = await listen<Partial<DockSyncPayload>>('browser:dock_state', (event) => {
         if (!cancelled && event.payload) {
-          setDockState(event.payload);
+          setDockState((prev) => ({
+            ...prev,
+            ...event.payload,
+          }));
         }
       });
+      const uSnap = await listenEvent<BrowserStateSnapshotPayload>(
+        'browser:state_snapshot',
+        (snap) => {
+          if (cancelled || !snap) return;
+          const active =
+            snap.tabs.find((t) => t.id === snap.activeTabId) ??
+            snap.tabs.find((t) => t.isActive) ??
+            snap.tabs[0];
+          const url = active?.url ?? 'about:blank';
+          let domain = '';
+          try {
+            domain = url.startsWith('http') ? new URL(url).hostname.replace(/^www\./, '') : '';
+          } catch {
+            domain = '';
+          }
+          const tabType =
+            url === 'glance://settings'
+              ? 'settings'
+              : url === 'glance://downloads'
+                ? 'downloads'
+                : !url || url === 'about:blank'
+                  ? 'newtab'
+                  : 'web';
+          setDockState((prev) => ({
+            ...prev,
+            tabCount: snap.tabs.length,
+            activeTabId: active?.id ?? '',
+            splitTabId: snap.splitState?.enabled ? snap.splitState.splitTabId ?? null : null,
+            activeTab: active
+              ? {
+                  id: active.id,
+                  title: active.title || '새 탭',
+                  url,
+                  domain,
+                  type: tabType,
+                  translated: Boolean(prev.translatedByTab?.[active.id]),
+                  canGoBack: Boolean(snap.canGoBackByTab?.[active.id]),
+                  canGoForward: Boolean(snap.canGoForwardByTab?.[active.id]),
+                }
+              : EMPTY_ACTIVE_TAB,
+          }));
+        },
+      );
       const u2 = await listen('browser:dock_focus_address', () => {
         if (cancelled) return;
         logFrontend('INFO', 'lifecycle::dock', 'event=browser:dock_focus_address');
@@ -203,6 +252,7 @@ export function DockWindowApp() {
       );
       if (cancelled) {
         u1();
+        uSnap();
         u2();
         u3();
         u4();
@@ -212,7 +262,7 @@ export function DockWindowApp() {
         u8();
         return;
       }
-      unlisteners.push(u1, u2, u3, u4, u5, u6, u7, u8);
+      unlisteners.push(u1, uSnap, u2, u3, u4, u5, u6, u7, u8);
       setDockReady(true);
       void emitTo('main', 'browser:dock_ready', {}).catch(() => {});
 
@@ -221,7 +271,7 @@ export function DockWindowApp() {
         if (!cancelled && initialTabs && Array.isArray(initialTabs.tabs) && initialTabs.tabs.length > 0) {
           const active = initialTabs.tabs.find((t: any) => t.isActive) ?? initialTabs.tabs[0];
           setDockState((prev) => {
-            if (prev.tabCount > 0) return prev;
+            if ((prev.tabCount ?? 0) > 0) return prev;
             const url = active?.url ?? 'about:blank';
             let domain = '';
             try {

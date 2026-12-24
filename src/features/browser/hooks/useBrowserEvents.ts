@@ -7,6 +7,7 @@ import type {
   BrowserContextMenuActionPayload,
   BrowserFindResultPayload,
   BrowserNavigationUpdatedPayload,
+  BrowserStateSnapshotPayload,
   BrowserTabStateChangedPayload,
   BrowserWebviewCrashedPayload,
 } from '../../../shared/types/ipc';
@@ -69,8 +70,6 @@ export async function dispatchContextMenuAction(
           deferReveal: Boolean(curtainSeq),
         });
         targetTabId = res.tab.id;
-        const tabsRes = await browserApi.getTabs({ suppressAutoFeedback: true });
-        store.hydrateTabs(tabsRes.tabs, tabsRes.groups, tabsRes.splitState);
 
         if (curtainSeq && isTauriRuntime() && !unlistenReveal) {
           sendReveal();
@@ -180,8 +179,6 @@ export async function dispatchContextMenuAction(
     }
     case 'close_tab': {
       await browserApi.closeTab(payload.tabId);
-      const tabsRes = await browserApi.getTabs({ suppressAutoFeedback: true });
-      store.hydrateTabs(tabsRes.tabs, tabsRes.groups, tabsRes.splitState);
       return;
     }
     case 'print': {
@@ -206,8 +203,6 @@ export async function dispatchContextMenuAction(
     case 'open_settings': {
       // 어느 표면에서든 설정은 현재 탭을 덮어쓰지 않고 항상 새 탭(glance://settings)으로 오픈
       await browserApi.createTab({ url: 'glance://settings', activate: true });
-      const tabsRes = await browserApi.getTabs({ suppressAutoFeedback: true });
-      store.hydrateTabs(tabsRes.tabs, tabsRes.groups, tabsRes.splitState);
       return;
     }
     case 'copy_link': {
@@ -237,17 +232,7 @@ export function useBrowserEvents(): void {
       const u1 = await listenEvent<BrowserTabStateChangedPayload>(
         'browser:tab_state_changed',
         (payload) => {
-          const exists = useBrowserStore.getState().tabs.some((t) => t.id === payload.tabId);
           applyTabStateChanged(payload);
-          // 직접 IPC 호출(browser_create_tab 등)로 생성된 신규 탭이 아직 스토어에 없으면 즉시 전체 동기화
-          if (!exists) {
-            void browserApi
-              .getTabs({ suppressAutoFeedback: true })
-              .then((res) => {
-                useBrowserStore.getState().hydrateTabs(res.tabs, res.groups, res.splitState);
-              })
-              .catch(() => {});
-          }
         },
       );
       const u2 = await listenEvent<BrowserNavigationUpdatedPayload>(
@@ -300,6 +285,13 @@ export function useBrowserEvents(): void {
         },
       );
 
+      const u9 = await listenEvent<BrowserStateSnapshotPayload>(
+        'browser:state_snapshot',
+        (payload) => {
+          useBrowserStore.getState().applyStateSnapshot(payload);
+        },
+      );
+
       if (disposed) {
         u1();
         u2();
@@ -309,9 +301,10 @@ export function useBrowserEvents(): void {
         u6();
         u7();
         u8();
+        u9();
         return;
       }
-      unlisteners.push(u1, u2, u3, u4, u5, u6, u7, u8);
+      unlisteners.push(u1, u2, u3, u4, u5, u6, u7, u8, u9);
     };
 
     void register();

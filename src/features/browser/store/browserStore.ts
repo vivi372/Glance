@@ -5,6 +5,7 @@ import type {
   BrowserFindResultPayload,
   BrowserNavigationUpdatedPayload,
   BrowserSetViewportBoundsRequest,
+  BrowserStateSnapshotPayload,
   BrowserTabStateChangedPayload,
   HistoryDto,
   ReaderContentDto,
@@ -70,6 +71,7 @@ export interface BrowserState {
   isLoadingPage: boolean;
 
   hydrateTabs: (tabs: TabDto[], groups: TabGroupDto[], splitState?: SplitStateDto) => void;
+  applyStateSnapshot: (snapshot: BrowserStateSnapshotPayload) => void;
   setTabs: (updater: TabDto[] | ((prev: any[]) => any[])) => void;
   setGroups: (updater: TabGroupDto[] | ((prev: any[]) => any[])) => void;
   setActiveTabId: (tabId: string | null) => void;
@@ -162,6 +164,24 @@ export const useBrowserStore = create<BrowserState>((set) => ({
         splitState: splitState ?? state.splitState,
       };
     }),
+
+  applyStateSnapshot: (snapshot) =>
+    set((state) => ({
+      tabs: snapshot.tabs,
+      groups: snapshot.groups,
+      activeTabId:
+        snapshot.activeTabId ??
+        (snapshot.tabs.find((t) => t.isActive) ?? snapshot.tabs[0])?.id ??
+        null,
+      splitState: snapshot.splitState,
+      readerTabId: snapshot.readerTabId,
+      readerContent: snapshot.readerTabId ? state.readerContent : null,
+      miniPreview: snapshot.preview
+        ? { previewId: snapshot.preview.previewId, url: snapshot.preview.url }
+        : null,
+      canGoBackByTab: snapshot.canGoBackByTab,
+      canGoForwardByTab: snapshot.canGoForwardByTab,
+    })),
 
   setTabs: (updater) =>
     set((state) => ({

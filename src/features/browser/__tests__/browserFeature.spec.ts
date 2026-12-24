@@ -206,7 +206,7 @@ describe('browser feature: browserApi, browserStore & runtime fallback', () => {
 
     await dispatchContextMenuAction({ tabId: 'tab-1', action: 'new_tab', linkUrl: 'https://a.dev' });
     expect(createTabSpy).toHaveBeenCalled();
-    expect(getTabsSpy).toHaveBeenCalled();
+    void getTabsSpy;
 
     await dispatchContextMenuAction({ tabId: 'tab-1', action: 'preview', linkUrl: 'https://glance.dev/link' });
     expect(openPreviewSpy).toHaveBeenCalledWith('https://glance.dev/link');

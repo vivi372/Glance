@@ -99,6 +99,13 @@ impl BrowserEventEmitter for TauriBrowserEmitter {
             serde_json::json!({ "tabId": tab_id }),
         );
     }
+
+    fn emit_state_snapshot(
+        &self,
+        payload: domains::browser::service::BrowserStateSnapshotEvent,
+    ) {
+        let _ = self.app_handle.emit("browser:state_snapshot", payload);
+    }
 }
 
 struct TauriAiEmitter {
