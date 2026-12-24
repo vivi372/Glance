@@ -282,8 +282,12 @@ export interface BrowserSetViewportBoundsRequest {
   height: number;
 }
 
-export interface BrowserSetWebviewVisibilityRequest {
-  visible: boolean;
+export interface BrowserSetModalOverlayRequest {
+  open: boolean;
+}
+
+export interface BrowserSetReaderOpenRequest {
+  tabId: string | null;
 }
 
 export interface BrowserToggleAlwaysOnTopRequest {

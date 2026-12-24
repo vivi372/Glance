@@ -189,12 +189,12 @@ export const browserApi = {
     );
   },
 
-  setWebviewVisibility(visible: boolean, options?: InvokeOptions<BrowserSuccessResponse>) {
-    return invokeCommand<BrowserSuccessResponse>(
-      'browser_set_webview_visibility',
-      { visible },
-      options,
-    );
+  setModalOverlay(open: boolean, options?: InvokeOptions<BrowserSuccessResponse>) {
+    return invokeCommand<BrowserSuccessResponse>('browser_set_modal_overlay', { open }, options);
+  },
+
+  setReaderOpen(tabId: string | null, options?: InvokeOptions<BrowserSuccessResponse>) {
+    return invokeCommand<BrowserSuccessResponse>('browser_set_reader_open', { tabId }, options);
   },
 
   toggleAlwaysOnTop(pinned: boolean, options?: InvokeOptions<BrowserToggleAlwaysOnTopResponse>) {

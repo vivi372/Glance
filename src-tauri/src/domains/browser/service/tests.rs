@@ -246,10 +246,21 @@ async fn 육백사십픽셀_미만_이분할_가드_및_가시성_프리뷰닫�
         .unwrap_or(false);
     assert!(right_targeted);
 
-    // 웹뷰 가시성 전환/복원 및 close_preview 파기 검증
-    assert!(service.set_webview_visibility(false).await.is_ok());
+    // 모달 오버레이·리더 모드 가시성 전환/복원 및 close_tab 시 리더 상태 원자적 해제 검증
+    assert!(service.set_modal_overlay_open(true).await.is_ok());
     assert!(webview.get_entry(&tab1.id).is_some_and(|e| !e.visible));
-    assert!(service.set_webview_visibility(true).await.is_ok());
+    assert!(service.set_modal_overlay_open(false).await.is_ok());
+    assert!(webview.get_entry(&tab1.id).is_some_and(|e| e.visible));
+
+    assert!(service.set_reader_open(Some(tab1.id.clone())).await.is_ok());
+    assert!(webview.get_entry(&tab1.id).is_some_and(|e| !e.visible));
+    // 다른 탭 활성화 시 리더 상태 자동 해제 및 새 탭 노출
+    assert!(service.activate_tab(&tab2.id).await.is_ok());
+    assert!(webview.get_entry(&tab2.id).is_some_and(|e| e.visible));
+    // 리더 모드 탭 닫기 시 리더 상태 자동 해제 및 다음 활성 탭 노출
+    assert!(service.set_reader_open(Some(tab2.id.clone())).await.is_ok());
+    assert!(webview.get_entry(&tab2.id).is_some_and(|e| !e.visible));
+    assert!(service.close_tab(&tab2.id).await.is_ok());
     assert!(webview.get_entry(&tab1.id).is_some_and(|e| e.visible));
 
     let Ok((preview_id, _)) = service.open_preview("https://mini.example.com").await else {
@@ -327,12 +338,12 @@ async fn 타임아웃_취소_비활성탭_가시성_및_동적_광고차단_직�
     assert!(service.navigate(&tab3.id, "https://bg2.example.com").await.is_ok());
     assert!(webview.get_entry(&tab3.id).is_some_and(|e| !e.visible));
 
-    // 3) glance://* 재탐색 시 숨김 유지 + set_webview_visibility(true) 호출에도 숨김 유지
+    // 3) glance://* 재탐색 시 숨김 유지 + set_modal_overlay_open(false) 호출에도 숨김 유지
     assert!(service.navigate(&tab1.id, "glance://settings").await.is_ok());
-    assert!(service.set_webview_visibility(true).await.is_ok());
+    assert!(service.set_modal_overlay_open(false).await.is_ok());
     assert!(webview.get_entry(&tab1.id).is_some_and(|e| !e.visible));
 
-    // 4) 2분할 상태에서 640px 미만 축소 후 set_webview_visibility(true) 호출해도 우측 탭 미노출
+    // 4) 2분할 상태에서 640px 미만 축소 후 set_modal_overlay_open(false) 호출해도 우측 탭 미노출
     assert!(service.navigate(&tab1.id, "https://left.example.com").await.is_ok());
     assert!(service
         .set_split_view(true, Some(tab2.id.clone()), Some(FocusedPane::Right), Some(0.5))
@@ -347,7 +358,7 @@ async fn 타임아웃_취소_비활성탭_가시성_및_동적_광고차단_직�
         })
         .await
         .is_ok());
-    assert!(service.set_webview_visibility(true).await.is_ok());
+    assert!(service.set_modal_overlay_open(false).await.is_ok());
     assert!(webview.get_entry(&tab2.id).is_some_and(|e| !e.visible));
 
     // 5) activate_tab(tab2) 시 split_tab_id 충돌 해제

@@ -156,6 +156,7 @@ export function App() {
       },
       onCloseReader: () => {
         useBrowserStore.getState().setReaderView(null, null);
+        void guardTauri(() => browserApi.setReaderOpen(null, { suppressAutoFeedback: true }));
       },
       onOpenExternal: (url) => guardTauri(() => browserApi.openExternal(url)),
       onGetTabThumbnails: async () => {

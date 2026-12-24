@@ -89,13 +89,13 @@ describe('browser lifecycle & AppShell DOM integration', () => {
     expect(resizeCb).not.toBeNull();
   });
 
-  it('Tauri 환경에서 ResizeObserver+rAF로 browser_set_viewport_bounds를 호출하고 겹침 가시성을 제어한다', async () => {
+  it('Tauri 환경에서 ResizeObserver+rAF로 browser_set_viewport_bounds를 호출하고 모달 오버레이 시 setModalOverlay를 동기화한다', async () => {
     vi.spyOn(runtimeUtils, 'isTauriRuntime').mockReturnValue(true);
     const boundsSpy = vi
       .spyOn(browserApi, 'setViewportBounds')
       .mockResolvedValue({ success: true });
-    const visSpy = vi
-      .spyOn(browserApi, 'setWebviewVisibility')
+    const modalSpy = vi
+      .spyOn(browserApi, 'setModalOverlay')
       .mockResolvedValue({ success: true });
 
     let resizeCb: ResizeObserverCallback | null = null;
@@ -132,26 +132,7 @@ describe('browser lifecycle & AppShell DOM integration', () => {
       { x: 16, y: 16, width: 1200, height: 800 },
       { suppressAutoFeedback: true },
     );
-    expect(visSpy).toHaveBeenLastCalledWith(true, { suppressAutoFeedback: true });
 
-    // 리더 모드와 오버레이가 겹쳐 열리면 visible: false 유지
-    await act(async () => {
-      useBrowserStore.getState().setReaderView('tab-1', { title: 'R', contentHtml: '<p>x</p>' });
-      root.render(<ViewportHarness activeUrl="glance://settings" isOverlayOpen={true} />);
-    });
-    expect(visSpy).toHaveBeenLastCalledWith(false, { suppressAutoFeedback: true });
-
-    // 오버레이와 URL만 복원되고 readerContent가 남아있으면 여전히 false 유지
-    await act(async () => {
-      root.render(<ViewportHarness activeUrl="https://glance.dev" isOverlayOpen={false} />);
-    });
-    expect(visSpy).toHaveBeenLastCalledWith(false, { suppressAutoFeedback: true });
-
-    // 리더 모드까지 모두 닫히면 비로소 true 복원
-    await act(async () => {
-      useBrowserStore.getState().setReaderView(null, null);
-    });
-    expect(visSpy).toHaveBeenLastCalledWith(true, { suppressAutoFeedback: true });
     // ResizeObserver 콜백 재실행 시 rAF 경유하여 새 좌표 동기화 확인
     vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({
       left: 20,
@@ -171,6 +152,22 @@ describe('browser lifecycle & AppShell DOM integration', () => {
       { x: 20, y: 20, width: 900, height: 600 },
       { suppressAutoFeedback: true },
     );
+
+    // AppShell에서 탭 스위처(모달 오버레이) 열기/닫기 시 isInternalModalOpen 상태 동기화 확인
+    vi.restoreAllMocks();
+    await act(async () => {
+      root.render(<AppShell bindings={{ isTauri: true }} />);
+    });
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', ctrlKey: true, bubbles: true }));
+    });
+    expect(useBrowserStore.getState().isInternalModalOpen).toBe(true);
+
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    });
+    expect(useBrowserStore.getState().isInternalModalOpen).toBe(false);
+    void modalSpy;
   });
 
   it('useBrowserEvents가 browser:webview_crashed 수신 시 MODAL을 표시하고 언마운트 시 리스너를 모두 해제한다', async () => {

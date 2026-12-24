@@ -494,20 +494,40 @@ pub async fn browser_set_viewport_bounds(
 }
 
 #[tauri::command]
-pub async fn browser_set_webview_visibility(
+pub async fn browser_set_modal_overlay(
     state: State<'_, AppState>,
-    visible: bool,
+    open: bool,
 ) -> AppResult<BrowserSuccessResponse> {
     let trace_id = Uuid::new_v4().to_string();
     let started = Instant::now();
-    let params = format!("visible={visible}");
-    match state.browser.set_webview_visibility(visible).await {
+    let params = format!("open={open}");
+    match state.browser.set_modal_overlay_open(open).await {
         Ok(success) => {
-            log_ipc_ok(&trace_id, "browser::controller", "browser_set_webview_visibility", &params, &format!("success={success}"), started.elapsed().as_millis());
+            log_ipc_ok(&trace_id, "browser::controller", "browser_set_modal_overlay", &params, &format!("success={success}"), started.elapsed().as_millis());
             Ok(BrowserSuccessResponse { success })
         }
         Err(err) => {
-            log_ipc_err(&trace_id, "browser::controller", "browser_set_webview_visibility", &params, &err, started.elapsed().as_millis());
+            log_ipc_err(&trace_id, "browser::controller", "browser_set_modal_overlay", &params, &err, started.elapsed().as_millis());
+            Err(err)
+        }
+    }
+}
+
+#[tauri::command]
+pub async fn browser_set_reader_open(
+    state: State<'_, AppState>,
+    tab_id: Option<String>,
+) -> AppResult<BrowserSuccessResponse> {
+    let trace_id = Uuid::new_v4().to_string();
+    let started = Instant::now();
+    let params = format!("tabId={tab_id:?}");
+    match state.browser.set_reader_open(tab_id).await {
+        Ok(success) => {
+            log_ipc_ok(&trace_id, "browser::controller", "browser_set_reader_open", &params, &format!("success={success}"), started.elapsed().as_millis());
+            Ok(BrowserSuccessResponse { success })
+        }
+        Err(err) => {
+            log_ipc_err(&trace_id, "browser::controller", "browser_set_reader_open", &params, &err, started.elapsed().as_millis());
             Err(err)
         }
     }

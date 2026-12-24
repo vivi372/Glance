@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { emitTo } from '@tauri-apps/api/event';
+import { getCurrentWindow } from '@tauri-apps/api/window';
 import { browserApi } from '../../features/browser/api/browserApi';
 import { useBrowserStore } from '../../features/browser/store/browserStore';
 import { useAiOverlayStore } from '../../features/ai_overlay/store/aiOverlayStore';
@@ -360,6 +361,9 @@ export function useGlobalShellShortcuts(opts: UseGlobalShellShortcutsOptions): v
         'browser:shortcut_forwarded',
         (payload) => {
           if (cancelled || !payload?.key) return;
+          if (isTauriRuntime()) {
+            void getCurrentWindow().setFocus().catch(() => {});
+          }
           window.focus();
           window.dispatchEvent(
             new KeyboardEvent('keydown', {

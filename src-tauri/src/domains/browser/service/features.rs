@@ -107,6 +107,10 @@ impl BrowserService {
             if guard.active_tab_id.as_deref() == Some(tab_id) {
                 guard.active_tab_id = next_id.clone();
             }
+            if guard.reader_tab_id.as_deref() == Some(tab_id) {
+                guard.reader_tab_id = None;
+            }
+            guard.webview_visible = guard.effective_webview_visible();
         }
 
         if let Some((lid, full_bounds)) = restore_left_bounds {
@@ -117,7 +121,11 @@ impl BrowserService {
         if let Some(ref nid) = next_id {
             if closed.is_active {
                 let _ = self.activate_tab(nid).await;
+            } else {
+                let _ = self.sync_active_webview_visibility().await;
             }
+        } else {
+            let _ = self.sync_active_webview_visibility().await;
         }
 
         Ok(next_id)
@@ -299,6 +307,7 @@ impl BrowserService {
             ));
         }
 
+        let _ = self.set_reader_open(Some(tab_id.to_string())).await;
         let html = self.webview.get_page_html(tab_id).await?;
         Ok(self
             .context_reader

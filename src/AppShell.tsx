@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { emit, emitTo, listen } from '@tauri-apps/api/event';
+import { getCurrentWindow } from '@tauri-apps/api/window';
 import { useFeedbackStore } from './shared/api/feedbackStore';
 import { isTauriRuntime } from './shared/utils/runtime';
 import type { Unit6PublishingBindings } from './shared/types/publishingBindings';
@@ -323,13 +324,20 @@ export function AppShell({ bindings }: { bindings?: Unit6PublishingBindings } = 
     dockHideTimerRef.current = setTimeout(() => setDockRevealed(false), 400);
   }, [dockAutoHide, dockExpanded, dockMoreOpen, setDockRevealed]);
 
-  // 내부 모달(스위처/컨텍스트 메뉴) 열림 상태를 스토어에 반영
+  // 내부 모달(스위처/컨텍스트 메뉴) 열림 상태를 스토어 및 Rust 단일 가시성 제어기에 반영
   useEffect(() => {
-    setInternalModalOpen(
+    const modalOpen =
       Boolean(tabSwitcherOpen) ||
-        Boolean(contextMenu) ||
-        (!bindings?.isTauri && Boolean(dockMoreOpen)),
-    );
+      Boolean(contextMenu) ||
+      (!bindings?.isTauri && Boolean(dockMoreOpen));
+    setInternalModalOpen(modalOpen);
+    if (bindings?.isTauri && isTauriRuntime()) {
+      void browserApi.setModalOverlay(modalOpen, { suppressAutoFeedback: true }).catch(() => {});
+      if (tabSwitcherOpen) {
+        void getCurrentWindow().setFocus().catch(() => {});
+        window.focus();
+      }
+    }
   }, [bindings?.isTauri, contextMenu, dockMoreOpen, setInternalModalOpen, tabSwitcherOpen]);
 
   const handleClearCapturedClip = () => setCapturedClip((prev: any) => (prev ? null : prev));

@@ -314,9 +314,17 @@ struct BrowserRuntimeState {
     split_ratio: f64,
     viewport_bounds: ViewportBounds,
     webview_visible: bool,
+    reader_tab_id: Option<String>,
+    modal_overlay_open: bool,
     split_bars_suppressed: bool,
     preview: Option<PreviewSession>,
     translated_originals: HashMap<String, String>,
+}
+
+impl BrowserRuntimeState {
+    fn effective_webview_visible(&self) -> bool {
+        self.reader_tab_id.is_none() && self.preview.is_none() && !self.modal_overlay_open
+    }
 }
 
 impl Default for BrowserRuntimeState {
@@ -334,6 +342,8 @@ impl Default for BrowserRuntimeState {
                 height: 720.0,
             },
             webview_visible: true,
+            reader_tab_id: None,
+            modal_overlay_open: false,
             split_bars_suppressed: false,
             preview: None,
             translated_originals: HashMap::new(),
@@ -691,7 +701,11 @@ impl BrowserService {
                 guard.split_tab_id = None;
                 guard.focused_pane = FocusedPane::Left;
             }
+            if guard.reader_tab_id.as_deref() != Some(tab.id.as_str()) {
+                guard.reader_tab_id = None;
+            }
             guard.active_tab_id = Some(tab.id.clone());
+            guard.webview_visible = guard.effective_webview_visible();
             let is_split =
                 guard.split_enabled && guard.viewport_bounds.width >= MIN_PANE_WIDTH * 2.0;
             let (l_bounds, r_bounds) = if is_split {
@@ -1142,20 +1156,48 @@ impl BrowserService {
         Ok(mode != crate::clients::webview::FxOverlayMode::Hidden)
     }
 
-    pub async fn set_webview_visibility(&self, visible: bool) -> AppResult<bool> {
+    /// 프론트 전용 모달 오버레이(탭 스위처·컨텍스트 메뉴 등) 점유 상태를 갱신하고 가시성을 동기화한다.
+    pub async fn set_modal_overlay_open(&self, open: bool) -> AppResult<bool> {
+        {
+            let mut guard = self
+                .state
+                .lock()
+                .map_err(|_| AppError::internal_toast("모달 오버레이 상태를 갱신할 수 없습니다."))?;
+            guard.modal_overlay_open = open;
+            guard.webview_visible = guard.effective_webview_visible();
+        }
+        self.sync_active_webview_visibility().await
+    }
+
+    /// 리더 모드 점유 탭 ID(`Some(tab_id)` / `None`)를 원자적으로 갱신하고 가시성을 동기화한다.
+    pub async fn set_reader_open(&self, tab_id: Option<String>) -> AppResult<bool> {
+        {
+            let mut guard = self
+                .state
+                .lock()
+                .map_err(|_| AppError::internal_toast("리더 모드 상태를 갱신할 수 없습니다."))?;
+            guard.reader_tab_id = tab_id;
+            guard.webview_visible = guard.effective_webview_visible();
+        }
+        self.sync_active_webview_visibility().await
+    }
+
+    /// `reader_tab_id`, `preview`, `modal_overlay_open`, 내부 페이지(`glance://*`) 상태를 종합해 WebView2 `show/hide`를 원자적으로 동기화한다.
+    pub async fn sync_active_webview_visibility(&self) -> AppResult<bool> {
         let my_seq = self
             .visibility_seq
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
             + 1;
+        let (visible, active_preview) = {
+            let mut guard = self
+                .state
+                .lock()
+                .map_err(|_| AppError::internal_toast("웹뷰 표시 상태를 갱신할 수 없습니다."))?;
+            let vis = guard.effective_webview_visible();
+            guard.webview_visible = vis;
+            (vis, guard.preview.as_ref().map(|p| p.preview_id.clone()))
+        };
         if !visible {
-            let active_preview = {
-                let mut guard = self
-                    .state
-                    .lock()
-                    .map_err(|_| AppError::internal_toast("웹뷰 표시 상태를 갱신할 수 없습니다."))?;
-                guard.webview_visible = false;
-                guard.preview.as_ref().map(|p| p.preview_id.clone())
-            };
             if let Some(pid) = active_preview {
                 self.webview.hide_all_webviews_except(&[pid]).await?;
             } else {
@@ -1166,11 +1208,10 @@ impl BrowserService {
         }
 
         let (left_id, right_id, preview_id, left_bounds, right_bounds) = {
-            let mut guard = self
+            let guard = self
                 .state
                 .lock()
-                .map_err(|_| AppError::internal_toast("웹뷰 표시 상태를 갱신할 수 없습니다."))?;
-            guard.webview_visible = true;
+                .map_err(|_| AppError::internal_toast("웹뷰 표시 상태를 읽을 수 없습니다."))?;
             let is_split =
                 guard.split_enabled && guard.viewport_bounds.width >= MIN_PANE_WIDTH * 2.0;
             let (l_bounds, r_bounds) = if is_split {
@@ -1291,6 +1332,7 @@ impl BrowserService {
                 preview_id: preview_id.clone(),
                 url: resolved.clone(),
             });
+            guard.webview_visible = guard.effective_webview_visible();
             (old, pb)
         };
 
@@ -1304,6 +1346,7 @@ impl BrowserService {
         self.webview
             .ensure_tab_webview(&preview_id, &resolved, preview_bounds, true)
             .await?;
+        let _ = self.sync_active_webview_visibility().await;
 
         Ok((preview_id, resolved))
     }
@@ -1344,11 +1387,14 @@ impl BrowserService {
                 .state
                 .lock()
                 .map_err(|_| AppError::internal_toast("프리뷰 상태를 갱신할 수 없습니다."))?;
-            guard.preview.take()
+            let prev = guard.preview.take();
+            guard.webview_visible = guard.effective_webview_visible();
+            prev
         };
 
         if let Some(session) = existing {
             self.webview.destroy_webview(&session.preview_id).await?;
+            let _ = self.sync_active_webview_visibility().await;
             Ok(true)
         } else {
             Ok(false)

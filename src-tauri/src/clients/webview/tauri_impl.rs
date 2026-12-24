@@ -82,7 +82,7 @@ pub fn is_overlay_active() -> bool {
 pub fn set_overlay_active(active: bool) {
     OVERLAY_ACTIVE.store(active, Ordering::Relaxed);
 }
-use tauri::webview::{NewWindowResponse, PageLoadEvent};
+use tauri::webview::PageLoadEvent;
 use tauri::{AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, Url, WebviewBuilder, WebviewUrl};
 use uuid::Uuid;
 
@@ -312,10 +312,7 @@ impl WebviewController for TauriWebviewController {
         let ctx_token_for_load = ctx_token.clone();
         let theme_for_load = Arc::clone(&self.resolved_theme);
 
-        let app_for_popup = self.app_handle.clone();
-        let hooks_for_popup = Arc::clone(&self.hooks);
         let app_for_req = self.app_handle.clone();
-        let tab_for_popup = webview_id.to_string();
 
         let hooks_for_req = Arc::clone(&self.hooks);
         let hosts_for_req = Arc::clone(&self.tab_hosts);
@@ -331,6 +328,7 @@ impl WebviewController for TauriWebviewController {
             tauri::window::Color(244, 244, 242, 255)
         };
 
+        #[allow(unused_mut)]
         let mut builder = WebviewBuilder::new(webview_id, WebviewUrl::External(parsed))
             .background_color(initial_bg);
         #[cfg(not(windows))]
