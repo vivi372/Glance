@@ -55,8 +55,11 @@ export function useViewportSync({
   isOverlayOpen = false,
   dockAutoHide = true,
 }: UseViewportSyncOptions): void {
+  const activeTabId = useBrowserStore((s) => s.activeTabId);
   const isInternalModalOpen = useBrowserStore((s) => s.isInternalModalOpen);
-  const hasReaderOpen = useBrowserStore((s) => Boolean(s.readerContent));
+  const hasReaderOpen = useBrowserStore((s) =>
+    Boolean(s.readerTabId && (!s.activeTabId || s.readerTabId === s.activeTabId)),
+  );
   const hasMiniPreviewOpen = useBrowserStore((s) => Boolean(s.miniPreview));
   const hasTabError = useBrowserStore((s) =>
     Boolean(s.activeTabId && s.errorByTab[s.activeTabId]),
@@ -68,7 +71,7 @@ export function useViewportSync({
   });
   const setViewportBounds = useBrowserStore((s) => s.setViewportBounds);
   const rafIdRef = useRef<number | null>(null);
-  const lastVisibleRef = useRef<boolean | null>(null);
+  const lastVisibleRef = useRef<string | null>(null);
   const lastBoundsRef = useRef<{ x: number; y: number; width: number; height: number } | null>(null);
 
   useEffect(() => {
@@ -171,10 +174,11 @@ export function useViewportSync({
       isOverlayOpen,
     });
 
-    if (lastVisibleRef.current === shouldShowWebview) {
+    const visKey = `${String(shouldShowWebview)}:${activeTabId ?? ''}`;
+    if (lastVisibleRef.current === visKey) {
       return;
     }
-    lastVisibleRef.current = shouldShowWebview;
+    lastVisibleRef.current = visKey;
 
     if (isTauriRuntime()) {
       logFrontend(
@@ -187,6 +191,7 @@ export function useViewportSync({
         .catch(() => {});
     }
   }, [
+    activeTabId,
     activeUrl,
     splitTabUrl,
     hasFeedbackModal,

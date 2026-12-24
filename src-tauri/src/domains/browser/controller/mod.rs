@@ -366,6 +366,22 @@ pub async fn browser_close_preview(
 }
 
 #[tauri::command]
+pub async fn browser_hide_preview(state: State<'_, AppState>) -> AppResult<BrowserSuccessResponse> {
+    let trace_id = Uuid::new_v4().to_string();
+    let started = Instant::now();
+    match state.browser.hide_preview().await {
+        Ok(success) => {
+            log_ipc_ok(&trace_id, "browser::controller", "browser_hide_preview", "{}", &format!("success={success}"), started.elapsed().as_millis());
+            Ok(BrowserSuccessResponse { success })
+        }
+        Err(err) => {
+            log_ipc_err(&trace_id, "browser::controller", "browser_hide_preview", "{}", &err, started.elapsed().as_millis());
+            Err(err)
+        }
+    }
+}
+
+#[tauri::command]
 pub async fn browser_promote_preview(
     state: State<'_, AppState>,
 ) -> AppResult<ActivateTabResponse> {
@@ -378,6 +394,24 @@ pub async fn browser_promote_preview(
         }
         Err(err) => {
             log_ipc_err(&trace_id, "browser::controller", "browser_promote_preview", "{}", &err, started.elapsed().as_millis());
+            Err(err)
+        }
+    }
+}
+
+#[tauri::command]
+pub async fn browser_preview_back(
+    state: State<'_, AppState>,
+) -> AppResult<BrowserSuccessResponse> {
+    let trace_id = Uuid::new_v4().to_string();
+    let started = Instant::now();
+    match state.browser.preview_history_back().await {
+        Ok(success) => {
+            log_ipc_ok(&trace_id, "browser::controller", "browser_preview_back", "{}", &format!("success={success}"), started.elapsed().as_millis());
+            Ok(BrowserSuccessResponse { success })
+        }
+        Err(err) => {
+            log_ipc_err(&trace_id, "browser::controller", "browser_preview_back", "{}", &err, started.elapsed().as_millis());
             Err(err)
         }
     }

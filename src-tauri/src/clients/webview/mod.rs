@@ -149,6 +149,9 @@ pub trait WebviewRuntimeHooks: Send + Sync {
     fn on_navigation_started(&self, _tab_id: &str, _url: &str) {}
     fn on_navigation_finished(&self, tab_id: &str, url: &str);
     fn on_user_gesture(&self, _tab_id: &str) {}
+    fn is_recent_user_gesture(&self, _tab_id: &str) -> bool {
+        false
+    }
     fn on_page_title_updated(&self, _tab_id: &str, _url: &str, _title: &str) {}
     fn on_context_menu_action(
         &self,
@@ -157,6 +160,17 @@ pub trait WebviewRuntimeHooks: Send + Sync {
         link_url: Option<String>,
         image_url: Option<String>,
     );
+    fn on_context_menu_action_with_origin(
+        &self,
+        tab_id: &str,
+        action: &str,
+        link_url: Option<String>,
+        image_url: Option<String>,
+        _origin_x: Option<f64>,
+        _origin_y: Option<f64>,
+    ) {
+        self.on_context_menu_action(tab_id, action, link_url, image_url);
+    }
     fn on_webview_crash(&self, tab_id: &str, reason: &str);
     fn should_block_request(&self, request_url: &str, page_host: &str) -> bool;
     fn on_selection_asked(&self, tab_id: &str, selected_text: &str);
@@ -255,6 +269,9 @@ pub trait WebviewController: Send + Sync {
 mod mock;
 mod tauri_impl;
 pub use tauri_impl::is_overlay_active;
+#[cfg(windows)]
+pub(crate) use tauri_impl::apply_dock_rgn_for_scale;
+pub(crate) use tauri_impl::{reset_ai_overlay_attach_state, AI_OVERLAY_ATTACH_STATE};
 
 pub use mock::{MockWebviewController, MockWebviewEntry};
 pub use tauri_impl::{crop_region_to_base64, TauriWebviewController};

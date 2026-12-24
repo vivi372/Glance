@@ -205,6 +205,8 @@ export function useBrowserShellSync({
         title: domain,
         domain,
         url: bindings.miniPreview.url,
+        originX: bindings.miniPreview.originX,
+        originY: bindings.miniPreview.originY,
       });
     } else {
       setMiniPreview(null);
@@ -213,12 +215,18 @@ export function useBrowserShellSync({
 
   useEffect(() => {
     if (!bindings?.isTauri) return;
-    if (!bindings.readerContent) {
+    if (!bindings.readerTabId && !bindings.readerContent) {
+      setReaderTabId(null);
+    } else if (bindings.readerTabId && bindings.readerTabId === activeTabId) {
+      setReaderTabId(bindings.readerTabId);
+    } else if (bindings.readerTabId && bindings.readerTabId !== activeTabId) {
       setReaderTabId(null);
     } else if (!readerTabId) {
       setReaderTabId(activeTabId);
+    } else if (readerTabId !== activeTabId) {
+      setReaderTabId(null);
     }
-  }, [bindings?.isTauri, bindings?.readerContent, activeTabId, readerTabId, setReaderTabId]);
+  }, [bindings?.isTauri, bindings?.readerTabId, bindings?.readerContent, activeTabId, readerTabId, setReaderTabId]);
 
   useEffect(() => {
     if (!bindings?.isTauri || !bindings?.syncedDefaultProvider) return;

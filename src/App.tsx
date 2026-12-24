@@ -54,6 +54,7 @@ export function App() {
   const splitState = useBrowserStore((s) => s.splitState);
   const boosts = useBrowserStore((s) => s.boosts);
   const readerContent = useBrowserStore((s) => s.readerContent);
+  const readerTabId = useBrowserStore((s) => s.readerTabId);
   const miniPreview = useBrowserStore((s) => s.miniPreview);
   const errorByTab = useBrowserStore((s) => s.errorByTab);
   const loadingByTab = useBrowserStore((s) => s.loadingByTab);
@@ -124,12 +125,24 @@ export function App() {
       onNavigate: (tabId, rawInput) => guardTauri(() => dockNav.navigate(rawInput, tabId)),
       onActivateTab: (tabId) => guardTauri(() => tabSwitcher.activateTab(tabId)),
       onCreateTab: (url, groupId) => guardTauri(() => tabSwitcher.createTab(url, groupId)),
-      onCloseTab: (tabId) => guardTauri(() => tabSwitcher.closeTab(tabId)),
+      onCloseTab: (tabId) =>
+        guardTauri(async () => {
+          await tabSwitcher.closeTab(tabId);
+          if (useBrowserStore.getState().readerTabId === tabId) {
+            useBrowserStore.getState().setReaderView(null, null);
+          }
+        }),
       onReopenClosedTab: () => guardTauri(() => tabSwitcher.reopenClosedTab()),
       onTogglePinTab: (tabId) => guardTauri(() => tabSwitcher.togglePinTab(tabId)),
       onToggleMuteTab: (tabId) => guardTauri(() => tabSwitcher.toggleMuteTab(tabId)),
       onToggleTranslate: (tabId) => guardTauri(() => dockNav.toggleTranslate(tabId)),
-      onHistoryAction: (tabId, action) => guardTauri(() => dockNav.runHistoryAction(action, tabId)),
+      onHistoryAction: (tabId, action) => {
+        if (action === 'back' && useBrowserStore.getState().readerTabId) {
+          useBrowserStore.getState().setReaderView(null, null);
+          return Promise.resolve();
+        }
+        return guardTauri(() => dockNav.runHistoryAction(action, tabId));
+      },
       onToggleSplitView: (enabled, splitTabId, splitRatio, focusedPane) =>
         guardTauri(() => dockNav.toggleSplitView(enabled, splitTabId, focusedPane, splitRatio)),
       onToggleAlwaysOnTop: (pinned) =>
@@ -159,11 +172,13 @@ export function App() {
           await tabSwitcher.refreshTabs();
         });
       },
-      onOpenReader: (tabId) =>
-        guardTauri(async () => {
+      onOpenReader: (tabId) => {
+        useBrowserStore.getState().setReaderPending(tabId);
+        return guardTauri(async () => {
           const content = await browserApi.getReaderContent(tabId);
           useBrowserStore.getState().setReaderView(tabId, content);
-        }),
+        });
+      },
       onCloseReader: () => {
         useBrowserStore.getState().setReaderView(null, null);
       },
@@ -229,6 +244,7 @@ export function App() {
       zoomByTab,
       findResult,
       readerContent,
+      readerTabId,
       miniPreview,
       syncedTabs: tabs,
       syncedGroups: groups,

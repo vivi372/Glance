@@ -429,6 +429,8 @@ async fn 타임아웃_취소_비활성탭_가시성_및_동적_광고차단_직�
         action: "new_tab".to_string(),
         link_url: Some("https://example.com".to_string()),
         image_url: None,
+        origin_x: None,
+        origin_y: None,
     })
     .unwrap_or_default();
     assert!(ctx_evt_json.contains("\"linkUrl\":"));

@@ -149,7 +149,8 @@ export interface Unit6PublishingBindings {
   onDeleteBoost?: (id: string) => Promise<void> | void;
   findResult?: BrowserFindResultPayload | null;
   readerContent?: ReaderContentDto | null;
-  miniPreview?: { previewId?: string; url: string } | null;
+  readerTabId?: string | null;
+  miniPreview?: { previewId?: string; url: string; originX?: number; originY?: number } | null;
   syncedBoosts?: SiteBoostDto[];
   onGetAutocomplete?: (
     query: string,

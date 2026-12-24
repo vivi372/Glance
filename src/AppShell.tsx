@@ -7,6 +7,7 @@ import { ToastBanner } from './shared/components/ToastBanner';
 import { useGlobalShellShortcuts } from './shared/hooks/useGlobalShellShortcuts';
 import { TabSwitcherOverlay } from './features/browser/components/TabSwitcherOverlay';
 import { MiniPopupPreviewOverlay } from './features/browser/components/MiniPopupPreviewOverlay';
+import { browserApi } from './features/browser/api/browserApi';
 import { FloatingDock } from './features/browser/components/FloatingDock';
 import { AdaptiveAppHeader } from './features/browser/components/AdaptiveAppHeader';
 import { useBrowserShellSync } from './features/browser/hooks/useBrowserShellSync';
@@ -344,6 +345,22 @@ export function AppShell({ bindings }: { bindings?: Unit6PublishingBindings } = 
   }, [st.dockAutoHide, st.showToast]);
   const thumbnailStatusByTab = useBrowserStore((s) => s.thumbnailStatusByTab);
   const thumbnailDataByTab = useBrowserStore((s) => s.thumbnailDataByTab);
+
+  useEffect(() => {
+    if ((!st.miniPreview && !st.readerTabId) || !bindings?.onGetTabThumbnails) return;
+    if (st.tabThumbnails?.[st.activeTabId] || thumbnailDataByTab?.[st.activeTabId]) return;
+    let cancelled = false;
+    void Promise.resolve(bindings.onGetTabThumbnails())
+      .then((map) => {
+        if (!cancelled && map && Object.keys(map).length > 0) {
+          st.setTabThumbnails((prev: Record<string, string>) => ({ ...prev, ...map }));
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [st.miniPreview, st.readerTabId, st.activeTabId, bindings, st.tabThumbnails, thumbnailDataByTab, st.setTabThumbnails]);
   const feedbackToasts = useFeedbackStore((s) => s.toasts);
   const dismissFeedbackToast = useFeedbackStore((s) => s.dismissToast);
   const mergedDockToasts = [
@@ -447,6 +464,9 @@ export function AppShell({ bindings }: { bindings?: Unit6PublishingBindings } = 
     let unlistenCmd: (() => void) | undefined;
     let unlistenReady: (() => void) | undefined;
     let unlistenDismiss: (() => void) | undefined;
+    let unlistenPopupBlocked: (() => void) | undefined;
+    let blockedCount = 0;
+    let blockedResetTimer: ReturnType<typeof setTimeout> | undefined;
 
     const setup = async () => {
       unlistenCmd = await listen<{ type: string; payload?: any }>(
@@ -542,6 +562,30 @@ export function AppShell({ bindings }: { bindings?: Unit6PublishingBindings } = 
         state.setDockMoreOpen(false);
         state.setDockExpanded(false);
       });
+      unlistenPopupBlocked = await listen<{ tabId?: string; url?: string }>(
+        'browser:popup_blocked',
+        (event) => {
+          if (cancelled || !event.payload?.url) return;
+          const { st: state } = dockSyncRef.current;
+          const targetUrl = event.payload.url;
+          const openerId = event.payload.tabId || state.activeTabId;
+          blockedCount += 1;
+          if (blockedResetTimer) clearTimeout(blockedResetTimer);
+          blockedResetTimer = setTimeout(() => {
+            blockedCount = 0;
+          }, 8000);
+          const msg =
+            blockedCount > 1
+              ? `팝업이 ${blockedCount}건 차단되었습니다`
+              : '팝업이 차단되었습니다';
+          state.showToast(msg, '열기', () => {
+            blockedCount = 0;
+            void browserApi
+              .createTab({ url: targetUrl, activate: true, openerTabId: openerId })
+              .catch(() => {});
+          });
+        },
+      );
       void emitTo('dock', 'browser:dock_ping', {}).catch(() => {});
     };
 
@@ -551,6 +595,8 @@ export function AppShell({ bindings }: { bindings?: Unit6PublishingBindings } = 
       unlistenCmd?.();
       unlistenReady?.();
       unlistenDismiss?.();
+      unlistenPopupBlocked?.();
+      if (blockedResetTimer) clearTimeout(blockedResetTimer);
     };
   }, [isTauriEnv, dismissFeedbackToast]);
 
@@ -896,6 +942,11 @@ export function AppShell({ bindings }: { bindings?: Unit6PublishingBindings } = 
       />
       <MiniPopupPreviewOverlay
         preview={st.miniPreview}
+        backdropSnapshotUrl={
+          st.tabThumbnails?.[st.activeTabId] ||
+          thumbnailDataByTab?.[st.activeTabId]
+        }
+        onBeforePromote={() => (isTauriEnv ? browserApi.hidePreview({ suppressAutoFeedback: true }) : undefined)}
         onClose={handleCloseMiniPreview}
         onPromoteToTab={handlePromoteMiniPreview}
       />

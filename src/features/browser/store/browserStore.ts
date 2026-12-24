@@ -17,6 +17,8 @@ import type {
 export interface MiniPreviewState {
   previewId?: string;
   url: string;
+  originX?: number;
+  originY?: number;
 }
 
 export type ThumbnailStatus = 'idle' | 'capturing' | 'ready' | 'failed';
@@ -64,6 +66,7 @@ export interface BrowserState {
   setHistoryItems: (items: HistoryDto[]) => void;
   setBoosts: (items: SiteBoostDto[]) => void;
   setAutocompleteItems: (items: AutocompleteItemDto[]) => void;
+  setReaderPending: (tabId: string) => void;
   setReaderView: (tabId: string | null, content: ReaderContentDto | null) => void;
   setFindResult: (result: BrowserFindResultPayload | null) => void;
   setMiniPreview: (preview: MiniPreviewState | null) => void;
@@ -196,6 +199,7 @@ export const useBrowserStore = create<BrowserState>((set) => ({
   setHistoryItems: (historyItems) => set({ historyItems }),
   setBoosts: (boosts) => set({ boosts }),
   setAutocompleteItems: (autocompleteItems) => set({ autocompleteItems }),
+  setReaderPending: (readerTabId) => set({ readerTabId, readerContent: null }),
   setReaderView: (readerTabId, readerContent) => set({ readerTabId, readerContent }),
   setFindResult: (findResult) => set({ findResult }),
   setMiniPreview: (miniPreview) => set({ miniPreview }),

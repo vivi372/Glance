@@ -121,6 +121,7 @@ const TabSwitcherOverlay = ({
   const [editingGroupId, setEditingGroupId] = useState<any>(null);
   const [editGroupName, setEditGroupName] = useState('');
   const [editGroupColor, setEditGroupColor] = useState('#2563EB');
+  const [closingTabIds, setClosingTabIds] = useState<Record<string, boolean>>({});
 
   const pointerStartRef = useRef<any>(null);
   const backdropDownRef = useRef<any>(null);
@@ -808,7 +809,7 @@ const TabSwitcherOverlay = ({
                 isCenter
                   ? 'ring-2 ring-[var(--text-primary)] shadow-2xl'
                   : 'ring-1 ring-[var(--ring-subtle)] shadow-lg'
-              }`}
+              } ${closingTabIds[tab.id] ? 'glance-switcher-closing pointer-events-none' : ''}`}
             >
               <div className="h-9 px-2.5 rounded-t-xl flex items-center justify-between gap-1 bg-[var(--bg-sidebar)] shrink-0">
                 <div className="flex items-center gap-1.5 min-w-0">
@@ -942,7 +943,16 @@ const TabSwitcherOverlay = ({
                       onMouseDown={(e) => e.stopPropagation()}
                       onClick={(e) => {
                         e.stopPropagation();
-                        onCloseTab(tab.id);
+                        if (closingTabIds[tab.id]) return;
+                        setClosingTabIds((prev) => ({ ...prev, [tab.id]: true }));
+                        window.setTimeout(() => {
+                          setClosingTabIds((prev) => {
+                            const next = { ...prev };
+                            delete next[tab.id];
+                            return next;
+                          });
+                          onCloseTab(tab.id);
+                        }, 180);
                       }}
                       title="탭 닫기"
                       className="p-1 rounded-md text-[var(--text-muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)] transition-all active:scale-[0.9]"

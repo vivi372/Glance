@@ -81,6 +81,10 @@ pub struct ContextMenuActionEvent {
     pub link_url: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub image_url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub origin_x: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub origin_y: Option<f64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1293,12 +1297,45 @@ impl BrowserService {
         if let Some(old) = old_preview {
             let _ = self.webview.destroy_webview(&old.preview_id).await;
         }
+        if let Ok(mut hist) = self.nav_history.lock() {
+            hist.insert(preview_id.clone(), NavHistoryState::with_initial(&resolved));
+        }
 
         self.webview
             .ensure_tab_webview(&preview_id, &resolved, preview_bounds, true)
             .await?;
 
         Ok((preview_id, resolved))
+    }
+
+    pub async fn preview_history_back(&self) -> AppResult<bool> {
+        let preview_id = {
+            let guard = self
+                .state
+                .lock()
+                .map_err(|_| AppError::internal_toast("프리뷰 상태를 읽을 수 없습니다."))?;
+            guard.preview.as_ref().map(|p| p.preview_id.clone())
+        };
+        let Some(pid) = preview_id else {
+            return Ok(false);
+        };
+        let can_go_back = self
+            .nav_history
+            .lock()
+            .ok()
+            .and_then(|g| g.get(&pid).map(NavHistoryState::can_go_back))
+            .unwrap_or(false);
+        if can_go_back {
+            if let Ok(mut hist) = self.nav_history.lock() {
+                if let Some(entry) = hist.get_mut(&pid) {
+                    entry.pending = Some(HistoryAction::Back);
+                }
+            }
+            let _ = self.webview.history_action(&pid, HistoryAction::Back).await;
+            return Ok(true);
+        }
+        let _ = self.close_preview().await;
+        Ok(false)
     }
 
     pub async fn close_preview(&self) -> AppResult<bool> {
@@ -1318,15 +1355,32 @@ impl BrowserService {
         }
     }
 
+    pub async fn hide_preview(&self) -> AppResult<bool> {
+        let preview_id = {
+            let guard = self
+                .state
+                .lock()
+                .map_err(|_| AppError::internal_toast("프리뷰 상태를 읽을 수 없습니다."))?;
+            guard.preview.as_ref().map(|p| p.preview_id.clone())
+        };
+        if let Some(pid) = preview_id {
+            let _ = self.webview.set_webview_visible(&pid, false).await;
+            return Ok(true);
+        }
+        Ok(false)
+    }
+
     pub async fn promote_preview(&self) -> AppResult<TabDto> {
-        let session = {
+        let (session, parent_tab_id) = {
             let mut guard = self
                 .state
                 .lock()
                 .map_err(|_| AppError::internal_toast("프리뷰 상태를 갱신할 수 없습니다."))?;
-            guard.preview.take().ok_or_else(|| {
+            let parent_id = guard.active_tab_id.clone();
+            let sess = guard.preview.take().ok_or_else(|| {
                 AppError::browser_validation_failed("승격할 미니 프리뷰가 열려 있지 않습니다.")
-            })?
+            })?;
+            (sess, parent_id)
         };
 
         let _ = self.webview.destroy_webview(&session.preview_id).await;
@@ -1334,6 +1388,14 @@ impl BrowserService {
             .repo
             .create_tab(&session.url, &session.url, true)
             .await?;
+        if !is_internal_glance_url(&tab.url) {
+            if let Ok(mut hist) = self.nav_history.lock() {
+                hist.insert(tab.id.clone(), NavHistoryState::with_initial(&tab.url));
+            }
+        }
+        if let Some(ref pid) = parent_tab_id {
+            self.record_opener_tab(&tab.id, pid);
+        }
         self.activate_tab(&tab.id).await
     }
 
@@ -1603,6 +1665,14 @@ impl WebviewRuntimeHooks for BrowserService {
         }
     }
 
+    fn is_recent_user_gesture(&self, tab_id: &str) -> bool {
+        self.nav_history
+            .lock()
+            .ok()
+            .and_then(|g| g.get(tab_id).and_then(|h| h.user_gesture_at))
+            .is_some_and(|t| t.elapsed() <= std::time::Duration::from_millis(3500))
+    }
+
     fn on_navigation_started(&self, tab_id: &str, url: &str) {
         let (can_go_back, can_go_forward) = self
             .nav_history
@@ -1675,6 +1745,24 @@ impl WebviewRuntimeHooks for BrowserService {
         } else {
             (false, false)
         };
+        if tab_id.starts_with("preview-") {
+            if url.starts_with("http://") || url.starts_with("https://") {
+                if let Ok(mut hist) = self.nav_history.lock() {
+                    let entry = hist
+                        .entry(tab_id.to_string())
+                        .or_insert_with(|| NavHistoryState::with_initial(url));
+                    entry.record_navigation_finished(url);
+                }
+                if let Ok(mut guard) = self.state.lock() {
+                    if let Some(ref mut pv) = guard.preview {
+                        if pv.preview_id == tab_id {
+                            pv.url = url.to_string();
+                        }
+                    }
+                }
+            }
+            return;
+        }
         let repo = self.repo.clone();
         let tid = tab_id.to_string();
         let url_owned = url.to_string();
@@ -1814,6 +1902,25 @@ impl WebviewRuntimeHooks for BrowserService {
         image_url: Option<String>,
     ) {
         let _ = self.dispatch_context_menu_action(Some(tab_id), action, link_url, image_url);
+    }
+
+    fn on_context_menu_action_with_origin(
+        &self,
+        tab_id: &str,
+        action: &str,
+        link_url: Option<String>,
+        image_url: Option<String>,
+        origin_x: Option<f64>,
+        origin_y: Option<f64>,
+    ) {
+        let _ = self.dispatch_context_menu_action_with_origin(
+            Some(tab_id),
+            action,
+            link_url,
+            image_url,
+            origin_x,
+            origin_y,
+        );
     }
 
     fn on_webview_crash(&self, tab_id: &str, reason: &str) {

@@ -179,7 +179,10 @@ export type ContextMenuActionType =
   | 'open_settings'
   | 'copy_link'
   | 'translate'
-  | 'close_tab';
+  | 'close_tab'
+  | 'history_back'
+  | 'history_forward'
+  | 'reload';
 
 export interface TabDto {
   id: string;
@@ -327,6 +330,8 @@ export interface BrowserContextMenuActionPayload {
   action: ContextMenuActionType;
   linkUrl?: string;
   imageUrl?: string;
+  originX?: number;
+  originY?: number;
 }
 
 /** Unit 3: 탭 그룹, 로컬 자동완성, Boosts, 리더 모드, 북마크, 방문 기록, 다운로드 */

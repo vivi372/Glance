@@ -1,5 +1,6 @@
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import { emitTo } from '@tauri-apps/api/event';
+import { browserApi } from '../../features/browser/api/browserApi';
 import { listenEvent } from '../api/tauriClient';
 import type { Unit6PublishingBindings } from '../types/publishingBindings';
 import { isTauriRuntime } from '../utils/runtime';
@@ -49,6 +50,62 @@ interface UseGlobalShellShortcutsOptions {
  * Glance Shell 전역 키보드 단축키(`Escape`, `Ctrl+K/L/T/W/J/F/R/P/S/Tab` 등)를 처리한다.
  */
 export function useGlobalShellShortcuts(opts: UseGlobalShellShortcutsOptions): void {
+  const optsRef = useRef(opts);
+  optsRef.current = opts;
+
+  useEffect(() => {
+    if (!opts.bindings?.isTauri) return;
+    let cancelled = false;
+    let unlistenMouseNav: (() => void) | undefined;
+    void listenEvent<{ direction: 'back' | 'forward' }>(
+      'browser:mouse_nav',
+      (payload) => {
+        if (cancelled || !payload?.direction) return;
+        const cur = optsRef.current;
+        const dir = payload.direction;
+        if (cur.readerTabId) {
+          if (dir === 'back') {
+            void cur.bindings?.onCloseReader?.();
+            cur.setReaderTabId(null);
+          }
+          return;
+        }
+        if (cur.miniPreview) {
+          if (dir === 'back') {
+            void browserApi
+              .previewBack({ suppressAutoFeedback: true })
+              .then((res) => {
+                if (!res?.success) {
+                  cur.setMiniPreview(null);
+                }
+              })
+              .catch(() => cur.setMiniPreview(null));
+          }
+          return;
+        }
+        const blockMouseNav = Boolean(
+          cur.tabSwitcherOpen ||
+            cur.inlineApproval ||
+            cur.aiStage === 'command' ||
+            cur.aiStage === 'interview' ||
+            cur.aiStage === 'plan' ||
+            cur.aiStage === 'status' ||
+            cur.contextMenu ||
+            cur.capturePane,
+        );
+        if (blockMouseNav) return;
+        void cur.bindings?.onHistoryAction?.(cur.activeTabId, dir);
+      },
+    ).then((fn) => {
+      if (cancelled) fn();
+      else unlistenMouseNav = fn;
+    });
+    return () => {
+      cancelled = true;
+      unlistenMouseNav?.();
+    };
+  }, [opts.bindings?.isTauri]);
+
   const {
     bindings,
     activeTab,
@@ -255,7 +312,45 @@ export function useGlobalShellShortcuts(opts: UseGlobalShellShortcutsOptions): v
         void bindings?.onHistoryAction?.(activeTabId, 'forward');
       }
     };
+    const handleMouseNav = (dir: 'back' | 'forward') => {
+      if (readerTabId) {
+        if (dir === 'back') {
+          void bindings?.onCloseReader?.();
+          setReaderTabId(null);
+        }
+        return;
+      }
+      if (miniPreview) {
+        if (dir === 'back') {
+          if (bindings?.isTauri) {
+            void browserApi
+              .previewBack({ suppressAutoFeedback: true })
+              .then((res) => {
+                if (!res?.success) {
+                  setMiniPreview(null);
+                }
+              })
+              .catch(() => setMiniPreview(null));
+          } else {
+            setMiniPreview(null);
+          }
+        }
+        return;
+      }
+      const blockMouseNav = Boolean(
+        tabSwitcherOpen || inlineApproval || aiStage !== 'hidden' || contextMenu || capturePane,
+      );
+      if (blockMouseNav) return;
+      void bindings?.onHistoryAction?.(activeTabId, dir);
+    };
+    const onMouseUp = (e: MouseEvent) => {
+      if (e.button !== 3 && e.button !== 4) return;
+      e.preventDefault();
+      e.stopPropagation();
+      handleMouseNav(e.button === 3 ? 'back' : 'forward');
+    };
     window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('mouseup', onMouseUp, true);
     let unlistenShortcut: (() => void) | undefined;
     let cancelled = false;
     if (bindings?.isTauri) {
@@ -281,6 +376,7 @@ export function useGlobalShellShortcuts(opts: UseGlobalShellShortcutsOptions): v
     return () => {
       cancelled = true;
       unlistenShortcut?.();
+      window.removeEventListener('mouseup', onMouseUp, true);
       window.removeEventListener('keydown', onKeyDown);
     };
   });

@@ -212,6 +212,9 @@ export const browserApi = {
   closePreview(options?: InvokeOptions<BrowserSuccessResponse>) {
     return invokeCommand<BrowserSuccessResponse>('browser_close_preview', undefined, options);
   },
+  hidePreview(options?: InvokeOptions<BrowserSuccessResponse>) {
+    return invokeCommand<BrowserSuccessResponse>('browser_hide_preview', undefined, options);
+  },
 
   promotePreview(options?: InvokeOptions<BrowserPromotePreviewResponse>) {
     return invokeCommand<BrowserPromotePreviewResponse>(
@@ -219,6 +222,10 @@ export const browserApi = {
       undefined,
       options,
     );
+  },
+
+  previewBack(options?: InvokeOptions<BrowserSuccessResponse>) {
+    return invokeCommand<BrowserSuccessResponse>('browser_preview_back', undefined, options);
   },
 
   listTabGroups(options?: InvokeOptions<{ groups: TabGroupDto[] }>) {

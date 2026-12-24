@@ -27,52 +27,83 @@ export async function dispatchContextMenuAction(
   switch (payload.action) {
     case 'new_tab': {
       const performCreate = async (curtainSeq?: number) => {
+        let revealed = false;
+        let unlistenReveal: (() => void) | undefined;
+        let revealTimer: ReturnType<typeof setTimeout> | undefined;
+        let targetTabId: string | null = null;
+        const sendReveal = () => {
+          if (revealed) return;
+          revealed = true;
+          if (revealTimer) clearTimeout(revealTimer);
+          unlistenReveal?.();
+          // 최신 시퀀스일 때만 reveal 전송 (연타·전환으로 교체된 이전 시퀀스 차단)
+          if (curtainSeq && curtainSeq === curtainSeqCounter) {
+            void emitTo('fx_overlay', 'browser:fx_state', {
+              curtainAction: 'reveal',
+              curtainSeq,
+            }).catch(() => {});
+          }
+        };
+
+        if (curtainSeq && isTauriRuntime()) {
+          try {
+            // createTab 완료 전에 리스너를 먼저 등록해 빠른 탭 준비 이벤트 유실 방지
+            unlistenReveal = await listen<{ tabId: string }>(
+              'browser:tab_ready_to_reveal',
+              (ev) => {
+                if (targetTabId && ev.payload?.tabId === targetTabId) {
+                  sendReveal();
+                }
+              },
+            );
+            revealTimer = setTimeout(sendReveal, 1400);
+          } catch {
+            // 리스너 등록 실패 시 createTab 이후 안전 해제
+          }
+        }
+
         const res = await browserApi.createTab({
           url: payload.linkUrl,
           activate: true,
           openerTabId: payload.tabId,
           deferReveal: Boolean(curtainSeq),
         });
+        targetTabId = res.tab.id;
         const tabsRes = await browserApi.getTabs({ suppressAutoFeedback: true });
         store.hydrateTabs(tabsRes.tabs, tabsRes.groups, tabsRes.splitState);
 
-        if (curtainSeq && isTauriRuntime()) {
-          const newTabId = res.tab.id;
-          let revealed = false;
-          let unlistenReveal: (() => void) | undefined;
-          let revealTimer: ReturnType<typeof setTimeout> | undefined;
-          const sendReveal = () => {
-            if (revealed) return;
-            revealed = true;
-            if (revealTimer) clearTimeout(revealTimer);
-            unlistenReveal?.();
-            // 최신 시퀀스일 때만 reveal 전송 (연타·전환으로 교체된 이전 시퀀스 차단)
-            if (curtainSeq === curtainSeqCounter) {
-              void emitTo('fx_overlay', 'browser:fx_state', {
-                curtainAction: 'reveal',
-                curtainSeq,
-              }).catch(() => {});
-            }
-          };
-          try {
-            unlistenReveal = await listen<{ tabId: string }>(
-              'browser:tab_ready_to_reveal',
-              (ev) => {
-                if (ev.payload?.tabId === newTabId) {
-                  sendReveal();
-                }
-              },
-            );
-            revealTimer = setTimeout(sendReveal, 950);
-          } catch {
-            sendReveal();
-          }
+        if (curtainSeq && isTauriRuntime() && !unlistenReveal) {
+          sendReveal();
         }
       };
 
       if (isTauriRuntime()) {
         const seq = ++curtainSeqCounter;
         const isDarkTheme = document.documentElement.getAttribute('data-theme') === 'dark';
+        // 직전 활성 탭 스냅샷 50ms 타임아웃 조회 (초과/실패 시 null -> 세라믹/스모크 셔터 즉시 폴백)
+        const sourceTabId = payload.tabId || store.activeTabId;
+        let snapshotUrl: string | null = null;
+        if (sourceTabId) {
+          const cached = store.thumbnailDataByTab[sourceTabId];
+          if (cached) {
+            snapshotUrl = cached.startsWith('data:') ? cached : `data:image/jpeg;base64,${cached}`;
+          } else {
+            try {
+              const raw = await Promise.race<string | null>([
+                browserApi
+                  .getTabThumbnails({ suppressAutoFeedback: true })
+                  .then((r) => r.thumbnails?.[sourceTabId] ?? null)
+                  .catch(() => null),
+                new Promise<null>((resolve) => setTimeout(() => resolve(null), 50)),
+              ]);
+              if (raw) {
+                snapshotUrl = raw.startsWith('data:') ? raw : `data:image/jpeg;base64,${raw}`;
+              }
+            } catch {
+              snapshotUrl = null;
+            }
+          }
+        }
         await browserApi
           .syncFxOverlay(true, 'full', { suppressAutoFeedback: true })
           .catch(() => {});
@@ -96,6 +127,7 @@ export async function dispatchContextMenuAction(
             darkMode: isDarkTheme,
             curtainAction: 'start',
             curtainSeq: seq,
+            curtainSnapshotUrl: snapshotUrl,
           });
           timer = setTimeout(() => {
             void finish();
@@ -112,12 +144,30 @@ export async function dispatchContextMenuAction(
     case 'preview': {
       if (!payload.linkUrl) return;
       const res = await browserApi.openPreview(payload.linkUrl);
-      store.setMiniPreview({ previewId: res.previewId, url: res.url });
+      store.setMiniPreview({
+        previewId: res.previewId,
+        url: res.url,
+        originX: payload.originX,
+        originY: payload.originY,
+      });
       return;
     }
     case 'reader_mode': {
+      store.setReaderView(payload.tabId, null);
       const content = await browserApi.getReaderContent(payload.tabId);
       store.setReaderView(payload.tabId, content);
+      return;
+    }
+    case 'history_back': {
+      await browserApi.historyAction(payload.tabId, 'back');
+      return;
+    }
+    case 'history_forward': {
+      await browserApi.historyAction(payload.tabId, 'forward');
+      return;
+    }
+    case 'reload': {
+      await browserApi.historyAction(payload.tabId, 'reload');
       return;
     }
     case 'split_view': {

@@ -318,8 +318,8 @@ export function DockWindowApp() {
       const hasToasts = Boolean(dockState.toasts && dockState.toasts.length > 0);
       const visible = dockState.dockVisible || dockExpanded || dockMoreOpen || findBarOpen || hasToasts;
       const effectiveVisible = visible || dockState.dockAutoHide;
-      const w = Math.max(220, Math.ceil(rect.width + 16));
-      const h = visible ? Math.max(48, Math.ceil(rect.height + 16)) : 12;
+      const w = Math.max(260, Math.ceil(rect.width + 64));
+      const h = visible ? Math.max(96, Math.ceil(rect.height + 56)) : 12;
       const prev = lastDockSyncRef.current;
       if (prev && prev.w === w && prev.h === h && prev.visible === effectiveVisible) {
         return;
@@ -568,60 +568,133 @@ export function DockWindowApp() {
     }
   }, [dockState.dockAutoHide, dockState.dockVisible, dockExpanded, dockMoreOpen, findBarOpen, sendMainCommand]);
 
+  const prevToastsRef = useRef<DockToastItem[]>([]);
+  const [exitingToasts, setExitingToasts] = useState<DockToastItem[]>([]);
+  const exitTimersRef = useRef<Map<string, number>>(new Map());
+
+  useEffect(() => {
+    const timers = exitTimersRef.current;
+    return () => {
+      timers.forEach((id) => window.clearTimeout(id));
+      timers.clear();
+    };
+  }, []);
+
+  useEffect(() => {
+    const curr = dockState.toasts ?? [];
+    const currIds = new Set(curr.map((t) => t.id));
+    // 다시 활성화된 토스트가 있으면 퇴장 목록/타이머에서 제거
+    curr.forEach((t) => {
+      const tid = exitTimersRef.current.get(t.id);
+      if (tid !== undefined) {
+        window.clearTimeout(tid);
+        exitTimersRef.current.delete(t.id);
+      }
+    });
+    const removed = prevToastsRef.current.filter((t) => !currIds.has(t.id));
+    prevToastsRef.current = curr;
+    if (removed.length === 0) return;
+
+    setExitingToasts((prev) => {
+      const existingIds = new Set(prev.map((t) => t.id));
+      return [...prev, ...removed.filter((t) => !existingIds.has(t.id))];
+    });
+    for (const item of removed) {
+      if (exitTimersRef.current.has(item.id)) continue;
+      const timerId = window.setTimeout(() => {
+        exitTimersRef.current.delete(item.id);
+        setExitingToasts((prev) => prev.filter((t) => t.id !== item.id));
+      }, 180);
+      exitTimersRef.current.set(item.id, timerId);
+    }
+  }, [dockState.toasts]);
+
   const themeVars = getThemeVars(dockState.darkMode);
   const activeToasts = dockState.toasts ?? [];
+  const renderedToasts = [
+    ...activeToasts.map((t) => ({ item: t, exiting: false })),
+    ...exitingToasts
+      .filter((t) => !activeToasts.some((a) => a.id === t.id))
+      .map((t) => ({ item: t, exiting: true })),
+  ];
   const dockBarShown = dockState.dockVisible || dockExpanded || dockMoreOpen || findBarOpen;
+  const toastStackReservePx = renderedToasts.length > 0 ? renderedToasts.length * 46 + 12 : 8;
 
   return (
     <div
+      data-theme={dockState.darkMode ? 'dark' : 'light'}
       style={{ ...themeVars, background: 'transparent' }}
       onMouseEnter={handleMouseEnterDock}
       onPointerDown={() => {
         void emit('ui:dismiss_ephemeral', { source: 'dock' }).catch(() => {});
       }}
-      className="w-screen h-screen flex items-end justify-center pb-3 bg-transparent text-[var(--text-primary)] overflow-hidden select-none"
+      className={`w-screen h-screen flex items-end justify-center pb-7 px-8 bg-transparent text-[var(--text-primary)] overflow-hidden select-none ${
+        dockState.darkMode ? 'dark' : ''
+      }`}
     >
       <div
         ref={dockMeasureRef}
         data-dock-ready={dockReady ? 'true' : 'false'}
-        className="w-fit max-w-[536px] flex flex-col items-center gap-2 pointer-events-none"
+        style={{ paddingTop: toastStackReservePx }}
+        className="relative w-fit max-w-[536px] flex flex-col items-center pointer-events-none"
       >
-        {activeToasts.length > 0 && (
+        {renderedToasts.length > 0 && (
           <div
             role="status"
             aria-live="polite"
-            className="pointer-events-auto flex flex-col items-center gap-1.5 max-w-[520px]"
+            style={{ bottom: dockBarShown ? 48 : 8 }}
+            className="pointer-events-auto absolute left-1/2 -translate-x-1/2 z-0 flex flex-col items-center gap-1.5 w-max max-w-[520px] transition-[bottom] duration-200 ease-out"
           >
-            {activeToasts.map((item) => (
-              <div
-                key={item.id}
-                data-testid="dock-micro-toast"
-                className="min-h-9 max-w-[520px] px-4 py-1.5 rounded-2xl glance-glass-smoke glance-toast-dock-enter text-[#F4F4F2] text-[12px] font-medium flex items-center gap-3"
-              >
-                <span className="break-words min-w-0 leading-snug">{item.message}</span>
-                {item.actionLabel && (
+            {renderedToasts.map(({ item, exiting }) => {
+              const animClass = dockBarShown
+                ? exiting
+                  ? 'glance-toast-dock-exit pointer-events-none'
+                  : 'glance-toast-dock-enter'
+                : exiting
+                  ? 'glance-toast-autohide-exit pointer-events-none'
+                  : 'glance-toast-autohide-enter';
+              return (
+                <div
+                  key={item.id}
+                  data-testid="dock-micro-toast"
+                  className={`min-h-9 max-w-[520px] px-4 py-1.5 rounded-2xl text-[12px] font-medium flex items-center gap-3 ${
+                    dockState.darkMode ? 'glance-glass-smoke' : 'glance-glass-dock-light'
+                  } ${animClass}`}
+                >
+                  <span className="break-words min-w-0 leading-snug">{item.message}</span>
+                  {item.actionLabel && (
+                    <button
+                      type="button"
+                      onClick={() => sendMainCommand('toastAction', { id: item.id, source: item.source })}
+                      className="shrink-0 underline opacity-90 hover:opacity-100"
+                    >
+                      {item.actionLabel}
+                    </button>
+                  )}
                   <button
                     type="button"
-                    onClick={() => sendMainCommand('toastAction', { id: item.id, source: item.source })}
-                    className="shrink-0 underline opacity-90 hover:opacity-100"
+                    onClick={() => sendMainCommand('dismissToast', { id: item.id, source: item.source })}
+                    className="shrink-0 text-[11px] opacity-75 hover:opacity-100"
                   >
-                    {item.actionLabel}
+                    닫기
                   </button>
-                )}
-                <button
-                  type="button"
-                  onClick={() => sendMainCommand('dismissToast', { id: item.id, source: item.source })}
-                  className="shrink-0 text-[11px] opacity-75 hover:opacity-100"
-                >
-                  닫기
-                </button>
-              </div>
-            ))}
+                </div>
+              );
+            })}
           </div>
         )}
-        <div className={dockBarShown ? 'block' : 'hidden'}>
+        <div
+          style={{
+            transform: dockBarShown ? 'translateY(0)' : 'translateY(calc(100% + 16px))',
+            opacity: dockBarShown ? 1 : 0,
+            pointerEvents: dockBarShown ? 'auto' : 'none',
+            transition: 'transform 260ms var(--ease-spring-out), opacity 180ms ease-out',
+          }}
+          className="relative z-10"
+        >
         <FloatingDock
           floatingWindowMode
+          darkMode={dockState.darkMode}
           activeDownload={dockState.activeDownload}
           activeTab={activeTab}
           activeTabId={dockState.activeTabId}

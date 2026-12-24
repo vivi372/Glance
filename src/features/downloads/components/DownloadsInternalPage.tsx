@@ -79,13 +79,13 @@ const DownloadsInternalPage = ({
                     <>
                       <button
                         onClick={() => onOpenDownload(dl)}
-                        className="h-7 px-3 rounded-lg bg-[var(--bg-surface)] ring-1 ring-inset ring-[var(--ring-subtle)] text-[11.5px] font-medium hover:bg-[var(--bg-subtle)]"
+                        className="h-7 px-3 rounded-lg bg-[var(--bg-surface)] ring-1 ring-inset ring-[var(--ring-subtle)] text-[11.5px] font-medium hover:bg-[var(--bg-subtle)] glance-download-btn-enter glance-tactile-btn"
                       >
                         열기
                       </button>
                       <button
                         onClick={() => onOpenFolder(dl)}
-                        className="h-7 px-2.5 rounded-lg bg-[var(--bg-surface)] ring-1 ring-inset ring-[var(--ring-subtle)] text-[11.5px] font-medium text-[var(--text-muted)] hover:text-[var(--text-primary)] inline-flex items-center gap-1"
+                        className="h-7 px-2.5 rounded-lg bg-[var(--bg-surface)] ring-1 ring-inset ring-[var(--ring-subtle)] text-[11.5px] font-medium text-[var(--text-muted)] hover:text-[var(--text-primary)] inline-flex items-center gap-1 glance-download-btn-enter glance-tactile-btn"
                       >
                         <FolderOpen className="w-3 h-3" strokeWidth={1.5} />
                         <span>폴더 열기</span>

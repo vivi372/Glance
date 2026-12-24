@@ -22,6 +22,7 @@ import {
 
 export function FloatingDock({
   floatingWindowMode = false,
+  darkMode = false,
   activeDownload,
   activeTab,
   activeTabId,
@@ -290,7 +291,9 @@ export function FloatingDock({
           {findBarOpen && (
             <div
               data-testid="find-in-page-bar"
-              className="mb-2 flex items-center gap-2 rounded-full bg-[var(--bg-dock)] px-3 py-1.5 text-xs text-[var(--text-on-dock)] shadow-lg"
+              className={`mb-2 flex items-center gap-2 rounded-full px-3 py-1.5 text-xs ${
+                darkMode ? 'glance-glass-smoke' : 'glance-glass-dock-light'
+              }`}
             >
               <input
                 type="text"
@@ -301,7 +304,7 @@ export function FloatingDock({
                   if (q.trim()) void bindings?.onFindInPage?.(activeTabId, q, true);
                 }}
                 placeholder="페이지 내 찾기..."
-                className="w-40 bg-transparent text-xs outline-none placeholder:text-white/50"
+                className="w-40 bg-transparent text-xs text-[var(--text-primary)] outline-none placeholder:text-[var(--text-muted)]"
               />
               {bindings?.findResult && bindings.findResult.tabId === activeTabId && (
                 <span className="text-[11px] opacity-80">
@@ -311,33 +314,35 @@ export function FloatingDock({
               <button
                 type="button"
                 onClick={() => void bindings?.onFindInPage?.(activeTabId, findQuery, false)}
-                className="rounded px-1.5 py-0.5 hover:bg-white/10"
+                className="rounded px-1.5 py-0.5 hover:bg-[var(--bg-subtle)]"
               >
                 이전
               </button>
               <button
                 type="button"
                 onClick={() => void bindings?.onFindInPage?.(activeTabId, findQuery, true)}
-                className="rounded px-1.5 py-0.5 hover:bg-white/10"
+                className="rounded px-1.5 py-0.5 hover:bg-[var(--bg-subtle)]"
               >
                 다음
               </button>
               <button
                 type="button"
                 onClick={() => setFindBarOpen(false)}
-                className="rounded px-1.5 py-0.5 hover:bg-white/10"
+                className="rounded px-1.5 py-0.5 hover:bg-[var(--bg-subtle)]"
               >
                 닫기
               </button>
             </div>
           )}
 
-          {/* 반전 고대비 알약형 독 (고밀도 스모크 다크 글래스) */}
+          {/* 라이트 프로스트 / 다크 스모크 반전 알약형 독 */}
           <div
             data-testid="floating-dock-pill"
             data-unread-dl={bindings?.hasUnreadCompletedDownload ? 'true' : 'false'}
             onClick={(e) => e.stopPropagation()}
-            className="h-10 px-2 rounded-full glance-glass-smoke text-[#F4F4F2] flex items-center gap-1 transition-transform duration-200 hover:-translate-y-0.5"
+            className={`h-10 px-2 rounded-full flex items-center gap-1 transition-transform duration-200 hover:-translate-y-1 ${
+              darkMode ? 'glance-glass-smoke' : 'glance-glass-dock-light'
+            }`}
           >
             <button
               onClick={() => {
@@ -382,7 +387,7 @@ export function FloatingDock({
                 }}
                 className="relative flex items-center px-1"
               >
-                <div className="relative w-64 sm:w-80 h-7 rounded-full bg-white/15 flex items-center px-3 overflow-hidden">
+                <div className="relative w-64 sm:w-80 h-7 rounded-full bg-[var(--bg-subtle)] flex items-center px-3 overflow-hidden">
                   <div className="absolute inset-0 px-3 flex items-center pointer-events-none text-[12px] tracking-[-0.01em] whitespace-pre overflow-hidden">
                     <span className="invisible">{addressDraft}</span>
                     <span className="opacity-40">{autocompleteData.ghostSuffix}</span>
@@ -402,7 +407,7 @@ export function FloatingDock({
                     }}
                     onBlur={handleAddressBlur}
                     placeholder="URL 입력 또는 검색"
-                    className="relative z-10 w-full bg-transparent text-[12px] tracking-[-0.01em] text-[#F4F4F2] placeholder:text-[#F4F4F2]/55 focus:outline-none select-text"
+                    className="relative z-10 w-full bg-transparent text-[12px] tracking-[-0.01em] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none select-text"
                   />
                 </div>
                 <button type="submit" className="hidden" aria-hidden="true" tabIndex={-1} />
@@ -411,7 +416,7 @@ export function FloatingDock({
               <div
                 onMouseEnter={() => setDomainHovered(true)}
                 onMouseLeave={() => setDomainHovered(false)}
-                className="flex items-center gap-1 h-7 pl-2.5 pr-1 rounded-full hover:bg-white/10 transition-colors"
+                className="flex items-center gap-1 h-7 pl-2.5 pr-1 rounded-full hover:bg-[var(--bg-subtle)] transition-colors"
               >
                 <button
                   onClick={() => {
@@ -458,7 +463,7 @@ export function FloatingDock({
                 setCmdAiMode(false);
               }}
               title="커맨드 바 · AI (Ctrl+K)"
-              className="h-6 px-2 rounded-full bg-white/10 hover:bg-white/20 text-[10.5px] font-mono inline-flex items-center gap-1 transition-colors"
+              className="h-6 px-2 rounded-full bg-[var(--bg-subtle)] hover:bg-[var(--ring-subtle)] text-[10.5px] font-mono inline-flex items-center gap-1 transition-colors"
             >
               <Command className="w-3 h-3" strokeWidth={1.5} />
               <span>K</span>
@@ -470,14 +475,16 @@ export function FloatingDock({
                 setTabSwitcherOpen(true);
               }}
               title="탭 스위처 (Ctrl+Tab)"
-              className="w-7 h-7 rounded-full flex items-center justify-center hover:bg-white/10"
+              className="w-7 h-7 rounded-full flex items-center justify-center hover:bg-[var(--bg-subtle)]"
             >
               <span
                 data-testid="dock-tab-counter"
                 style={{ fontVariantNumeric: 'tabular-nums' }}
-                className="w-[18px] h-[18px] rounded-[5px] border-[1.5px] border-current flex items-center justify-center text-[10.5px] font-semibold leading-none tabular-nums"
+                className="w-[18px] h-[18px] rounded-[5px] border-[1.5px] border-current flex items-center justify-center text-[10.5px] font-semibold leading-none tabular-nums overflow-hidden"
               >
-                {tabs.length}
+                <span key={tabs.length} className="glance-tab-slot-roll inline-block tabular-nums">
+                  {tabs.length}
+                </span>
               </span>
             </button>
 
@@ -528,7 +535,7 @@ export function FloatingDock({
                   openInternalTab('downloads');
                 }}
                 title="다운로드 완료 (클릭하여 확인)"
-                className="relative w-7 h-7 rounded-full flex items-center justify-center opacity-85 hover:opacity-100 hover:bg-white/10 active:scale-[0.95] transition-transform cursor-pointer"
+                className="relative w-7 h-7 rounded-full flex items-center justify-center opacity-85 hover:opacity-100 hover:bg-[var(--bg-subtle)] active:scale-[0.95] transition-transform cursor-pointer"
               >
                 <Download className="w-3.5 h-3.5" strokeWidth={1.5} />
                 <span
@@ -541,7 +548,7 @@ export function FloatingDock({
             <button
               onClick={() => setDockMoreOpen((v: any) => !v)}
               title="더보기"
-              className="w-7 h-7 rounded-full flex items-center justify-center opacity-75 hover:opacity-100 hover:bg-white/10"
+              className="w-7 h-7 rounded-full flex items-center justify-center opacity-75 hover:opacity-100 hover:bg-[var(--bg-subtle)]"
             >
               <MoreHorizontal className="w-4 h-4" strokeWidth={1.5} />
             </button>

@@ -679,6 +679,25 @@ impl BrowserService {
         link_url: Option<String>,
         image_url: Option<String>,
     ) -> AppResult<()> {
+        self.dispatch_context_menu_action_with_origin(
+            tab_id_override,
+            action,
+            link_url,
+            image_url,
+            None,
+            None,
+        )
+    }
+
+    pub fn dispatch_context_menu_action_with_origin(
+        &self,
+        tab_id_override: Option<&str>,
+        action: &str,
+        link_url: Option<String>,
+        image_url: Option<String>,
+        origin_x: Option<f64>,
+        origin_y: Option<f64>,
+    ) -> AppResult<()> {
         if !matches!(
             action,
             "new_tab"
@@ -693,6 +712,9 @@ impl BrowserService {
                 | "open_external"
                 | "open_settings"
                 | "copy_link"
+                | "history_back"
+                | "history_forward"
+                | "reload"
         ) {
             return Err(AppError::browser_validation_failed(
                 "지원하지 않는 우클릭 메뉴 동작입니다.",
@@ -722,6 +744,8 @@ impl BrowserService {
             action: action.to_string(),
             link_url,
             image_url,
+            origin_x,
+            origin_y,
         });
         Ok(())
     }
