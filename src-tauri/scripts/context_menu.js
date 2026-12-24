@@ -11,6 +11,7 @@
   window.__GLANCE_CONTEXT_MENU_INSTALLED__ = true;
 
   const CTX_TOKEN = '__GLANCE_CTX_TOKEN__';
+  const FRAME_ID = Math.random().toString(36).slice(2);
   window.__GLANCE_RESOLVED_THEME__ = '__GLANCE_THEME__' === 'dark' ? 'dark' : 'light';
   window.__GLANCE_THEME_LISTENERS__ = window.__GLANCE_THEME_LISTENERS__ || [];
 
@@ -337,6 +338,35 @@
     }
   }
 
+  function broadcastDismissMenus(sourceId) {
+    try {
+      window.top.postMessage({ __glanceDismissMenus: true, sourceId }, '*');
+    } catch {}
+  }
+
+  window.addEventListener('message', (ev) => {
+    const data = ev && ev.data;
+    if (!data || data.__glanceDismissMenus !== true) return;
+    if (data.sourceId !== FRAME_ID) {
+      removeMenu();
+    }
+    if (window === window.top) {
+      try {
+        const frames = document.querySelectorAll('iframe');
+        for (const frame of frames) {
+          try {
+            if (frame.contentWindow && frame.contentWindow !== ev.source) {
+              frame.contentWindow.postMessage(
+                { __glanceDismissMenus: true, sourceId: data.sourceId },
+                '*',
+              );
+            }
+          } catch {}
+        }
+      } catch {}
+    }
+  });
+
   function runQuickAction(kind, linkUrl) {
     removeMenu();
     if (kind === 'back') {
@@ -358,6 +388,7 @@
       }
       event.preventDefault();
       removeMenu();
+      broadcastDismissMenus(FRAME_ID);
 
       const target = event.target instanceof Element ? event.target : null;
       const anchor = target ? target.closest('a[href]') : null;
@@ -470,16 +501,15 @@
     true,
   );
 
-  window.addEventListener(
-    'click',
-    (e) => {
-      if (hostEl && typeof e.composedPath === 'function' && e.composedPath().includes(hostEl)) {
-        return;
-      }
-      removeMenu();
-    },
-    true,
-  );
+  const dismissOutsideMenu = (e) => {
+    if (hostEl && typeof e.composedPath === 'function' && e.composedPath().includes(hostEl)) {
+      return;
+    }
+    removeMenu();
+    broadcastDismissMenus('pointer');
+  };
+  window.addEventListener('pointerdown', dismissOutsideMenu, true);
+  window.addEventListener('click', dismissOutsideMenu, true);
 
   // 사용자 주도 탐색(클릭/Enter/submit) 신호를 백엔드에 전달해 리다이렉트와 구분 (on_web_resource_request에서 204로 로컬 처리)
   let lastGesturePingAt = 0;
@@ -628,58 +658,4 @@
       );
     }
   }
-  const attachMenuToIframe = (frame) => {
-    if (!frame || frame.__GLANCE_MENU_ATTACHED__) return;
-    frame.__GLANCE_MENU_ATTACHED__ = true;
-    const bind = () => {
-      try {
-        const fw = frame.contentWindow;
-        const fd = frame.contentDocument;
-        if (!fw || !fd || fw.__GLANCE_MENU_BOUND__) return;
-        fw.__GLANCE_MENU_BOUND__ = true;
-        fw.addEventListener('pointerdown', notifyUserGesture, true);
-        fw.addEventListener('keydown', (e) => { if (e.key === 'Enter') notifyUserGesture(e); }, true);
-        fw.addEventListener('submit', notifyUserGesture, true);
-        fw.addEventListener('click', (e) => {
-          if (!e || !e.isTrusted || !e.shiftKey || e.button !== 0) return;
-          const target = e.target instanceof fw.Element ? e.target : null;
-          const anchor = target ? target.closest('a[href]') : null;
-          if (!anchor || !anchor.href || !/^https?:\/\//i.test(anchor.href)) return;
-          e.preventDefault();
-          e.stopPropagation();
-          e.stopImmediatePropagation();
-          const r = frame.getBoundingClientRect();
-          dispatchAction('preview', anchor.href, undefined, undefined, e.clientX + r.left, e.clientY + r.top);
-        }, true);
-        fw.addEventListener('contextmenu', (event) => {
-          if (!event.isTrusted) return;
-          event.preventDefault();
-          removeMenu();
-          const target = event.target instanceof fw.Element ? event.target : null;
-          const anchor = target ? target.closest('a[href]') : null;
-          const img = target ? target.closest('img[src]') : null;
-          const linkUrl = anchor ? anchor.href : undefined;
-          const imageUrl = img ? img.src : undefined;
-          const selectedText = String(fw.getSelection ? fw.getSelection() : '').trim();
-          const r = frame.getBoundingClientRect();
-          renderMenu(event.clientX + r.left, event.clientY + r.top, { linkUrl, imageUrl, selectedText });
-        }, true);
-      } catch {
-        // 교차 출처 iframe은 보안 정책상 접근 생략
-      }
-    };
-    frame.addEventListener('load', bind);
-    bind();
-  };
-  const scanMenuIframes = () => {
-    try { document.querySelectorAll('iframe').forEach(attachMenuToIframe); } catch {}
-  };
-  if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', scanMenuIframes, { once: true });
-  } else {
-    scanMenuIframes();
-  }
-  try {
-    new MutationObserver(scanMenuIframes).observe(document, { childList: true, subtree: true });
-  } catch {}
 })();

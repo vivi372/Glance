@@ -33,6 +33,11 @@ export const ReaderViewOverlay = ({ tab, remoteContent, onExit }: any) => {
   }, [tab?.id]);
 
   useEffect(() => {
+    mountedAtRef.current = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    setCurtainSettled(false);
+  }, [tab?.id]);
+
+  useEffect(() => {
     if (!remoteContent) {
       mountedAtRef.current = typeof performance !== 'undefined' ? performance.now() : Date.now();
       setCurtainSettled(false);
@@ -42,8 +47,8 @@ export const ReaderViewOverlay = ({ tab, remoteContent, onExit }: any) => {
     }
     const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
     const elapsed = now - mountedAtRef.current;
-    // 최소 240ms 동안 커튼이 화면을 확실히 덮은 뒤 걷히도록 보장
-    const remain = Math.max(0, 240 - elapsed);
+    // 최소 420ms 동안 페이퍼 글래스 커튼이 화면을 덮은 뒤 자연스럽게 걷히도록 보장
+    const remain = Math.max(0, 420 - elapsed);
     const timer = window.setTimeout(() => setCurtainSettled(true), remain);
     return () => window.clearTimeout(timer);
   }, [remoteContent]);

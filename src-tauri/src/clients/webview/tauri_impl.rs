@@ -330,11 +330,8 @@ impl WebviewController for TauriWebviewController {
 
         #[allow(unused_mut)]
         let mut builder = WebviewBuilder::new(webview_id, WebviewUrl::External(parsed))
-            .background_color(initial_bg);
-        #[cfg(not(windows))]
-        {
-            builder = builder.initialization_script(&init_script);
-        }
+            .background_color(initial_bg)
+            .initialization_script(&init_script);
         let builder = builder
             .on_navigation(move |nav_url| {
                 if nav_url.scheme() == "glance-cmd" {

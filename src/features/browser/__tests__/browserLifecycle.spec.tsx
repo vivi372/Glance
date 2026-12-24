@@ -773,4 +773,45 @@ describe('browser lifecycle & AppShell DOM integration', () => {
     });
     expect(container.textContent).toContain('리더 모드 끄기');
   });
+
+  it('ReaderViewOverlay는 본문 추출이 즉시 완료되어도 최소 420ms 커튼 연출 후 본문을 표시한다', async () => {
+    vi.useFakeTimers();
+    try {
+      const { ReaderViewOverlay } = await import('../components/ReaderViewOverlay');
+      const remoteContent = {
+        title: '리더 테스트 제목',
+        siteName: 'example.com',
+        byline: '작성자',
+        contentHtml: '<p>본문 단락입니다.</p>',
+      };
+
+      await act(async () => {
+        root.render(
+          <ReaderViewOverlay
+            tab={{ id: 'tab-reader-1', title: '원본 제목', domain: 'example.com' }}
+            remoteContent={remoteContent}
+            onExit={vi.fn()}
+          />,
+        );
+      });
+
+      const curtain = container.querySelector('[data-testid="reader-paper-curtain"]');
+      expect(curtain?.getAttribute('data-settled')).toBe('false');
+      expect(container.querySelector('[data-testid="reader-remote-content"]')?.textContent).toContain(
+        '본문 단락입니다.',
+      );
+
+      await act(async () => {
+        vi.advanceTimersByTime(350);
+      });
+      expect(curtain?.getAttribute('data-settled')).toBe('false');
+
+      await act(async () => {
+        vi.advanceTimersByTime(100);
+      });
+      expect(curtain?.getAttribute('data-settled')).toBe('true');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

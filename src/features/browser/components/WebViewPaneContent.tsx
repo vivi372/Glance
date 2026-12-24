@@ -108,6 +108,7 @@ export function WebViewPaneContent({
   const isFocused = !splitTabId || focusedPane === pane;
   const isDraggingThisBubble = draggingBubblePane === pane;
   const isReaderOpenHere = readerTabId === tab.id;
+  const readerContent = useBrowserStore((s) => s.readerContent);
 
   const handleMouseDownPane = () => {
     onFocusPane(pane);
@@ -230,7 +231,7 @@ export function WebViewPaneContent({
       {isReaderOpenHere ? (
         <ReaderViewOverlay
           tab={tab}
-          remoteContent={bindings?.readerContent}
+          remoteContent={readerContent}
           onExit={onExitReader}
         />
       ) : (

@@ -152,8 +152,9 @@ export async function dispatchContextMenuAction(
       return;
     }
     case 'reader_mode': {
-      store.setReaderView(payload.tabId, null);
+      store.setReaderPending(payload.tabId);
       const content = await browserApi.getReaderContent(payload.tabId);
+      if (useBrowserStore.getState().readerTabId !== payload.tabId) return;
       store.setReaderView(payload.tabId, content);
       return;
     }

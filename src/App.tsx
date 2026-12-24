@@ -151,6 +151,8 @@ export function App() {
         useBrowserStore.getState().setReaderPending(tabId);
         return guardTauri(async () => {
           const content = await browserApi.getReaderContent(tabId);
+          // 추출 대기 중 리더 모드가 닫혔거나 다른 탭으로 전환된 경우 지연 반영 차단
+          if (useBrowserStore.getState().readerTabId !== tabId) return;
           useBrowserStore.getState().setReaderView(tabId, content);
         });
       },

@@ -799,7 +799,6 @@ export function AppShell({ bindings }: { bindings?: Unit6PublishingBindings } = 
               setReaderTabId(null);
             } else {
               void bd?.onOpenReader?.(cur.activeTabId);
-              setReaderTabId(cur.activeTabId);
             }
           } else if (type === 'toggleTranslate') ba.handleToggleTranslate(cur.activeTabId);
           else if (type === 'openInternalTab') ba.openInternalTab(payload);
