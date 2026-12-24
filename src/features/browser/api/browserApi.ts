@@ -272,6 +272,14 @@ export const browserApi = {
     return invokeCommand<ReaderContentDto>('browser_get_reader_content', { tabId }, options);
   },
 
+  setReaderOpen(tabId: string | null, options?: InvokeOptions<{ readerTabId: string | null }>) {
+    return invokeCommand<{ readerTabId: string | null }>(
+      'browser_set_reader_open',
+      { tabId },
+      options,
+    );
+  },
+
   getTabThumbnails(options?: InvokeOptions<{ thumbnails: Record<string, string> }>) {
     return invokeCommand<{ thumbnails: Record<string, string> }>(
       'browser_get_tab_thumbnails',

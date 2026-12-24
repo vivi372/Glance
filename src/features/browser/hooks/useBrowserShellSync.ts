@@ -262,9 +262,9 @@ export function useBrowserShellSync({
         groupId: t.groupId ?? null,
         isProtected: t.url.includes('checkout') || t.url.includes('stripe'),
         type:
-          t.url === 'glance://settings'
+          t.url.startsWith('glance://settings')
             ? 'settings'
-            : t.url === 'glance://downloads'
+            : t.url.startsWith('glance://downloads')
               ? 'downloads'
               : t.url === '' || t.url === 'about:blank'
                 ? 'newtab'

@@ -1066,3 +1066,33 @@ async fn 썸네일_디스크_캐시_영속화_재로드_복원_및_닫기_초기
     assert!(!dir.join(format!("{}.jpg", bad_tab.id)).exists());
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[tokio::test]
+async fn 리더_모드_상태_갱신_및_다른_탭_전환_시_자동_해제를_검증한다() {
+    let Some((service, _repo, _webview, _emitter)) = create_test_browser().await else {
+        panic!("서비스 초기화 실패");
+    };
+    let Ok(t1) = service
+        .create_tab(Some("https://example.com/1".to_string()), None, Some(true))
+        .await
+    else {
+        panic!("탭1 생성 실패");
+    };
+    let Ok(t2) = service
+        .create_tab(Some("https://example.com/2".to_string()), None, Some(false))
+        .await
+    else {
+        panic!("탭2 생성 실패");
+    };
+
+    let Ok(res) = service.set_reader_open(Some(t1.id.clone())) else {
+      panic!("리더 모드 설정 실패");
+    };
+    assert_eq!(res, Some(t1.id.clone()));
+    assert_eq!(service.get_reader_tab_id(), Some(t1.id.clone()));
+
+    let Ok(_) = service.activate_tab(&t2.id).await else {
+        panic!("탭2 전환 실패");
+    };
+    assert_eq!(service.get_reader_tab_id(), None);
+}

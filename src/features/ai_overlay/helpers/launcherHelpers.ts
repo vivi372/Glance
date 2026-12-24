@@ -1,0 +1,193 @@
+import type { BookmarkDto, HistoryDto } from '../../../shared/types/ipc';
+
+export type LauncherActionId =
+  | 'reader'
+  | 'print'
+  | 'save_page'
+  | 'open_external'
+  | 'adblock_exception'
+  | 'boosts';
+
+export interface LauncherTabLike {
+  id: string;
+  title: string;
+  url: string;
+  domain?: string;
+  isActive?: boolean;
+}
+
+export interface LauncherSearchItem {
+  id: string;
+  kind: 'tab' | 'history' | 'bookmark' | 'action';
+  label: string;
+  sub: string;
+  badge: string;
+  tabId?: string;
+  url?: string;
+  actionId?: LauncherActionId;
+}
+
+export interface BuildLauncherSearchItemsParams {
+  query: string;
+  tabs: LauncherTabLike[];
+  activeTab: LauncherTabLike | undefined;
+  readerTabId: string | null;
+  adblockExceptions: string[];
+  historyItems: HistoryDto[];
+  bookmarkItems: BookmarkDto[];
+}
+
+/**
+ * URL이 `glance://` 내부 페이지 또는 `about:blank`인지 판별한다.
+ */
+export function isInternalBrowserUrl(url?: string | null): boolean {
+  const normalized = (url ?? '').trim().toLowerCase();
+  return !normalized || normalized.startsWith('glance://') || normalized === 'about:blank';
+}
+
+/**
+ * 외부 URL에서 소문자 호스트명(`hostname`)을 추출한다. 내부 페이지나 잘못된 URL이면 빈 문자열을 반환한다.
+ */
+export function extractHostname(url?: string | null): string {
+  if (isInternalBrowserUrl(url)) return '';
+  try {
+    return new URL(String(url)).hostname.trim().toLowerCase();
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * `Ctrl+K` 일반 모드(런처)에서 표시할 브라우저 액션 6종 및 열린 탭·북마크·방문기록 검색 결과를 생성한다.
+ */
+export function buildLauncherSearchItems({
+  query,
+  tabs,
+  activeTab,
+  readerTabId,
+  adblockExceptions,
+  historyItems,
+  bookmarkItems,
+}: BuildLauncherSearchItemsParams): LauncherSearchItem[] {
+  const q = query.trim().toLowerCase();
+  const activeUrl = activeTab?.url ?? '';
+  const isInternal = isInternalBrowserUrl(activeUrl);
+  const activeDomain = extractHostname(activeUrl);
+  const isReaderActive = Boolean(activeTab?.id && readerTabId === activeTab.id);
+  const isAdblockExcepted = Boolean(activeDomain && adblockExceptions.includes(activeDomain));
+
+  const rawActions: Array<{
+    id: LauncherActionId;
+    label: string;
+    sub: string;
+    keywords: string;
+    visible: boolean;
+  }> = [
+    {
+      id: 'reader',
+      label: isReaderActive ? '리더 모드 끄기' : '리더 모드',
+      sub: isReaderActive ? '원본 웹 페이지로 돌아가기' : '본문만 깔끔하게 읽기',
+      keywords: 'reader 리더 모드 원본',
+      visible: !isInternal,
+    },
+    {
+      id: 'print',
+      label: '인쇄',
+      sub: '현재 페이지 인쇄',
+      keywords: 'print 인쇄',
+      visible: !isInternal,
+    },
+    {
+      id: 'save_page',
+      label: '페이지 저장',
+      sub: '현재 웹 페이지를 파일로 저장',
+      keywords: 'save page 페이지 저장',
+      visible: !isInternal,
+    },
+    {
+      id: 'open_external',
+      label: '외부 브라우저로 열기',
+      sub: activeDomain || '기본 브라우저에서 열기',
+      keywords: 'external browser 외부 브라우저',
+      visible: !isInternal,
+    },
+    {
+      id: 'adblock_exception',
+      label: isAdblockExcepted ? '광고 차단 예외 해제' : '광고 차단 예외 추가',
+      sub: activeDomain ? `${activeDomain} 방해 요소 숨기기` : '방해 요소 숨기기 예외',
+      keywords: 'adblock distraction 광고 차단 방해 요소 예외',
+      visible: Boolean(activeDomain),
+    },
+    {
+      id: 'boosts',
+      label: 'Boosts',
+      sub: '사이트별 CSS/JS 커스텀 및 관리',
+      keywords: 'boosts 부스트 css js 설정',
+      visible: true,
+    },
+  ];
+
+  const matchesQuery = (...fields: Array<string | undefined>) =>
+    !q || fields.some((f) => (f ?? '').toLowerCase().includes(q));
+
+  const actionItems: LauncherSearchItem[] = rawActions
+    .filter((a) => a.visible && matchesQuery(a.label, a.sub, a.keywords))
+    .map((a) => ({
+      id: `act-${a.id}`,
+      kind: 'action',
+      actionId: a.id,
+      label: a.label,
+      sub: a.sub,
+      badge: '실행',
+    }));
+
+  const tabItems: LauncherSearchItem[] = tabs
+    .filter((t) => matchesQuery(t.title, t.url, t.domain))
+    .map((t) => ({
+      id: `tab-${t.id}`,
+      kind: 'tab',
+      tabId: t.id,
+      url: t.url,
+      label: t.title || t.url || '새 탭',
+      sub: t.domain || t.url,
+      badge: '열린 탭',
+    }));
+
+  const bookmarkItemsMapped: LauncherSearchItem[] = bookmarkItems
+    .filter((b) => matchesQuery(b.title, b.url))
+    .map((b) => ({
+      id: `bm-${b.id}`,
+      kind: 'bookmark',
+      url: b.url,
+      label: b.title || b.url,
+      sub: b.url,
+      badge: '북마크',
+    }));
+
+  const historyItemsMapped: LauncherSearchItem[] = historyItems
+    .filter((h) => matchesQuery(h.title, h.url))
+    .map((h) => ({
+      id: `hist-${h.id}`,
+      kind: 'history',
+      url: h.url,
+      label: h.title || h.url,
+      sub: h.url,
+      badge: '방문 기록',
+    }));
+
+  if (!q) {
+    return [
+      ...actionItems.slice(0, 6),
+      ...tabItems.slice(0, 3),
+      ...bookmarkItemsMapped.slice(0, 3),
+      ...historyItemsMapped.slice(0, 3),
+    ];
+  }
+
+  return [
+    ...actionItems.slice(0, 4),
+    ...tabItems.slice(0, 4),
+    ...bookmarkItemsMapped.slice(0, 4),
+    ...historyItemsMapped.slice(0, 4),
+  ];
+}

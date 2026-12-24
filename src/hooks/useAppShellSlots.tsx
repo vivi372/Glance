@@ -179,8 +179,20 @@ export function useAppShellSlots(
     void bindings?.onUpsertSitePermission?.(domain, permissionType, decision);
   };
 
+  const resolveSettingsSection = (tabId: string) => {
+    const rawUrl = st.tabs.find((t: any) => t.id === tabId)?.url ?? '';
+    const match = rawUrl.match(/(?:[?&]section=|#)(general|ai|boosts|security|shortcuts)/i);
+    return (match ? match[1].toLowerCase() : 'general') as
+      | 'general'
+      | 'ai'
+      | 'boosts'
+      | 'security'
+      | 'shortcuts';
+  };
+
   const renderSettingsSlot = (tabId: string) => (
     <SettingsInternalPage
+      initialSection={resolveSettingsSection(tabId)}
       theme={bindings?.syncedSettings?.theme}
       onChangeTheme={(theme) => {
         void bindings?.onUpdateSettings?.({ theme });

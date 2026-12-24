@@ -93,6 +93,13 @@ impl BrowserEventEmitter for TauriBrowserEmitter {
         let _ = self.app_handle.emit("browser:thumbnail_updated", payload);
     }
 
+    fn emit_reader_state_changed(&self, reader_tab_id: Option<String>) {
+        let _ = self.app_handle.emit(
+            "browser:reader_state_changed",
+            serde_json::json!({ "readerTabId": reader_tab_id }),
+        );
+    }
+
     fn emit_tab_ready_to_reveal(&self, tab_id: &str) {
         let _ = self.app_handle.emit(
             "browser:tab_ready_to_reveal",
@@ -504,6 +511,7 @@ pub fn run() {
             domains::browser::controller::browser_assign_tab_group,
             domains::browser::controller::browser_get_autocomplete,
             domains::browser::controller::browser_get_reader_content,
+            domains::browser::controller::browser_set_reader_open,
             domains::browser::controller::browser_list_boosts,
             domains::browser::controller::browser_upsert_boost,
             domains::browser::controller::browser_delete_boost,

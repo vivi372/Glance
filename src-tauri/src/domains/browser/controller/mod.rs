@@ -68,6 +68,8 @@ pub struct GetTabsResponse {
     pub tabs: Vec<TabDto>,
     pub groups: Vec<TabGroupDto>,
     pub split_state: SplitStateDto,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reader_tab_id: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -551,6 +553,7 @@ pub async fn browser_get_tabs(state: State<'_, AppState>) -> AppResult<GetTabsRe
                 tabs,
                 groups,
                 split_state,
+                reader_tab_id: state.browser.get_reader_tab_id(),
             })
         }
         Err(err) => {

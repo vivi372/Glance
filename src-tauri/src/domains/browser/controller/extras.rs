@@ -137,6 +137,47 @@ pub async fn browser_get_autocomplete(
     }
 }
 
+#[derive(Debug, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SetReaderOpenResponse {
+    pub reader_tab_id: Option<String>,
+}
+
+/// 리더 모드 활성 탭 상태를 갱신하고 모든 창에 브로드캐스트합니다.
+#[tauri::command]
+pub async fn browser_set_reader_open(
+    state: State<'_, AppState>,
+    tab_id: Option<String>,
+) -> AppResult<SetReaderOpenResponse> {
+    let trace_id = Uuid::new_v4().to_string();
+    let started = Instant::now();
+    let params = format!("tabId={}", tab_id.as_deref().unwrap_or("null"));
+    match state.browser.set_reader_open(tab_id) {
+        Ok(reader_tab_id) => {
+            log_ipc_ok(
+                &trace_id,
+                "browser::controller",
+                "browser_set_reader_open",
+                &params,
+                &format!("readerTabId={}", reader_tab_id.as_deref().unwrap_or("null")),
+                started.elapsed().as_millis(),
+            );
+            Ok(SetReaderOpenResponse { reader_tab_id })
+        }
+        Err(err) => {
+            log_ipc_err(
+                &trace_id,
+                "browser::controller",
+                "browser_set_reader_open",
+                &params,
+                &err,
+                started.elapsed().as_millis(),
+            );
+            Err(err)
+        }
+    }
+}
+
 #[tauri::command]
 pub async fn browser_get_reader_content(
     state: State<'_, AppState>,

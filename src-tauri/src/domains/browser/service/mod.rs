@@ -142,6 +142,7 @@ pub trait BrowserEventEmitter: Send + Sync {
     fn emit_region_captured(&self, payload: RegionCapturedEvent);
     fn emit_thumbnail_updated(&self, _payload: ThumbnailUpdatedEvent) {}
     fn emit_tab_ready_to_reveal(&self, _tab_id: &str) {}
+    fn emit_reader_state_changed(&self, _reader_tab_id: Option<String>) {}
 }
 
 #[derive(Default)]
@@ -313,6 +314,7 @@ struct BrowserRuntimeState {
     split_bars_suppressed: bool,
     preview: Option<PreviewSession>,
     translated_originals: HashMap<String, String>,
+    reader_tab_id: Option<String>,
 }
 
 impl Default for BrowserRuntimeState {
@@ -333,6 +335,7 @@ impl Default for BrowserRuntimeState {
             split_bars_suppressed: false,
             preview: None,
             translated_originals: HashMap::new(),
+            reader_tab_id: None,
         }
     }
 }
@@ -644,6 +647,24 @@ impl BrowserService {
         self.adblock_store.update(enabled, exceptions);
     }
 
+    pub fn get_reader_tab_id(&self) -> Option<String> {
+        self.state.lock().ok().and_then(|g| g.reader_tab_id.clone())
+    }
+
+    /// 리더 모드 활성 탭 상태를 갱신하고 모든 창(`main`, `ai_overlay` 등)에 브로드캐스트한다.
+    pub fn set_reader_open(&self, tab_id: Option<String>) -> AppResult<Option<String>> {
+        let next = {
+            let mut guard = self
+                .state
+                .lock()
+                .map_err(|_| AppError::internal_toast("리더 모드 상태를 갱신할 수 없습니다."))?;
+            guard.reader_tab_id = tab_id.filter(|id| !id.trim().is_empty());
+            guard.reader_tab_id.clone()
+        };
+        self.emitter.emit_reader_state_changed(next.clone());
+        Ok(next)
+    }
+
     pub async fn activate_tab(&self, tab_id: &str) -> AppResult<TabDto> {
         // 다른 탭으로 전환되면 이전 파생 탭의 뒤늦은 show()/커튼 해제를 차단한다.
         let prev_pending = self
@@ -677,11 +698,18 @@ impl BrowserService {
         let tab = self.repo.set_active_tab(tab_id).await?;
         let is_internal = is_internal_glance_url(&tab.url);
 
+        let mut cleared_reader = false;
         let (bounds, right_opt, right_bounds, global_visible, focused_pane, mut keep_ids) = {
             let mut guard = self
                 .state
                 .lock()
                 .map_err(|_| AppError::internal_toast("브라우저 상태를 갱신할 수 없습니다."))?;
+            if guard.reader_tab_id.as_deref() != Some(tab.id.as_str())
+                && guard.reader_tab_id.is_some()
+            {
+                guard.reader_tab_id = None;
+                cleared_reader = true;
+            }
             if guard.split_tab_id.as_deref() == Some(tab.id.as_str()) {
                 guard.split_enabled = false;
                 guard.split_tab_id = None;
@@ -733,6 +761,9 @@ impl BrowserService {
             let _ = self.webview.hide_all_webviews_except(&keep_ids).await;
         } else {
             let _ = self.webview.hide_all_webviews_except(&[]).await;
+        }
+        if cleared_reader {
+            self.emitter.emit_reader_state_changed(None);
         }
 
         self.emitter.emit_tab_state_changed(TabStateChangedEvent {

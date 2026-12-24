@@ -22,7 +22,6 @@ import { HitlInlineOverlay } from './features/hitl/components/HitlInlineOverlay'
 import { useHitlSync } from './features/hitl/hooks/useHitlSync';
 import { useAppShellState } from './hooks/useAppShellState';
 import { useAppShellSlots } from './hooks/useAppShellSlots';
-import { useShellCommandSearch } from './hooks/useShellCommandSearch';
 
 /**
  * Glance 최상위 UI 조립 Shell (`browser`, `downloads`, `settings`, `ai_overlay`, `hitl` 통합).
@@ -175,30 +174,6 @@ export function AppShell({ bindings }: { bindings?: Unit6PublishingBindings } = 
     setStatusChecklistOpen: st.setStatusChecklistOpen,
     setPlanSteps: st.setPlanSteps,
     setResultFocused: st.setResultFocused,
-  });
-
-  const { commandSearchItems, handleExecuteCommandItem, handleDragAiStart } = useShellCommandSearch({
-    bindings,
-    cmdAiMode: st.cmdAiMode,
-    cmdQuery: st.cmdQuery,
-    tabs: st.tabs,
-    activeTab: st.activeTab,
-    activeTabId: st.activeTabId,
-    readerTabId: st.readerTabId,
-    distractionExceptions: st.distractionExceptions,
-    aiContainerRef: st.aiContainerRef,
-    setCmdSelectedIdx: st.setCmdSelectedIdx,
-    setAiStage: st.setAiStage,
-    setReaderTabId: st.setReaderTabId,
-    setDistractionExceptions: st.setDistractionExceptions,
-    setIsDraggingAi: st.setIsDraggingAi,
-    setAiPos: st.setAiPos,
-    assignActivePaneTab: browserActions.assignActivePaneTab,
-    navigateToUrl: browserActions.navigateToUrl,
-    handleToggleTranslate: browserActions.handleToggleTranslate,
-    handleToggleSplitMode: () => browserActions.handleToggleSplitMode(),
-    openInternalTab: browserActions.openInternalTab,
-    showToast: st.showToast,
   });
 
   const switcherActions = useTabSwitcherActions({
@@ -838,13 +813,13 @@ export function AppShell({ bindings }: { bindings?: Unit6PublishingBindings } = 
           cmdInputRef={richEditor.cmdInputRef}
           cmdQuery={st.cmdQuery}
           cmdSelectedIdx={st.cmdSelectedIdx}
-          commandSearchItems={commandSearchItems}
+          commandSearchItems={[]}
           editorHasContent={richEditor.editorHasContent}
           errorOrAborted={st.errorOrAborted}
           focusedPane={st.focusedPane}
           handleAbortAi={aiDemo.handleAbortAi}
-          handleDragAiStart={handleDragAiStart}
-          handleExecuteCommandItem={handleExecuteCommandItem}
+          handleDragAiStart={() => {}}
+          handleExecuteCommandItem={() => {}}
           handleResetAiConversation={aiDemo.handleResetAiConversation}
           handleRichEditorInput={richEditor.handleRichEditorInput}
           handleSubmitAiPrompt={aiDemo.handleSubmitAiPrompt}

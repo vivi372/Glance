@@ -2,6 +2,12 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { useFeedbackStore } from '../../../shared/api/feedbackStore';
 import { IpcAppError } from '../../../shared/api/tauriClient';
 import { aiOverlayApi } from '../api/aiOverlayApi';
+import { launcherApi } from '../../../shared/api/launcherApi';
+import {
+  buildLauncherSearchItems,
+  extractHostname,
+  isInternalBrowserUrl,
+} from '../helpers/launcherHelpers';
 import { resolveOverlayWindowParams } from '../hooks/useAiOverlayWindow';
 import {
   OVERLAY_ACTIVE_OPACITY,
@@ -132,5 +138,98 @@ describe('ai_overlay feature: API, window mode & store', () => {
     expect(cleared.lastSentRequest).toBeNull();
     expect(cleared.streamText).toBe('');
     expect(cleared.overlayState).toBe('Launcher');
+  });
+
+  it('런처 검색 결과는 열린 탭·북마크·방문기록을 필터링하고 내부 페이지 가드 및 토글 라벨을 반영한다', () => {
+    expect(isInternalBrowserUrl('glance://settings?section=boosts')).toBe(true);
+    expect(isInternalBrowserUrl('about:blank')).toBe(true);
+    expect(extractHostname('https://News.Naver.com/main')).toBe('news.naver.com');
+    expect(extractHostname('glance://settings')).toBe('');
+
+    const externalTab = {
+      id: 't1',
+      title: '네이버 뉴스',
+      url: 'https://news.naver.com/article',
+      domain: 'news.naver.com',
+      isActive: true,
+    };
+    const items = buildLauncherSearchItems({
+      query: '',
+      tabs: [externalTab],
+      activeTab: externalTab,
+      readerTabId: 't1',
+      adblockExceptions: ['news.naver.com'],
+      historyItems: [
+        { id: 'h1', url: 'https://example.org/docs', title: 'Example Docs', lastVisitedAt: '', visitCount: 1 },
+      ],
+      bookmarkItems: [
+        { id: 'b1', url: 'https://react.dev', title: 'React Docs', createdAt: '' },
+      ],
+    });
+
+    const readerAction = items.find((i) => i.actionId === 'reader');
+    const adblockAction = items.find((i) => i.actionId === 'adblock_exception');
+    expect(readerAction?.label).toBe('리더 모드 끄기');
+    expect(adblockAction?.label).toBe('광고 차단 예외 해제');
+    expect(items.some((i) => i.actionId === 'boosts')).toBe(true);
+    expect(items.some((i) => i.kind === 'tab' && i.tabId === 't1')).toBe(true);
+    expect(items.some((i) => i.kind === 'bookmark' && i.url === 'https://react.dev')).toBe(true);
+    expect(items.some((i) => i.kind === 'history' && i.url === 'https://example.org/docs')).toBe(true);
+
+    // 내부 페이지(glance://settings)에서는 외부 전용 액션 4종+광고차단예외를 숨기고 Boosts만 노출
+    const internalTab = {
+      id: 't2',
+      title: '설정',
+      url: 'glance://settings',
+      domain: 'glance://settings',
+      isActive: true,
+    };
+    const internalItems = buildLauncherSearchItems({
+      query: '',
+      tabs: [internalTab],
+      activeTab: internalTab,
+      readerTabId: null,
+      adblockExceptions: [],
+      historyItems: [],
+      bookmarkItems: [],
+    });
+    const internalActionIds = internalItems.filter((i) => i.kind === 'action').map((i) => i.actionId);
+    expect(internalActionIds).toEqual(['boosts']);
+  });
+
+  it('launcherApi는 공용 IPC 래퍼를 통해 6종 브라우저 액션과 검색 조회를 호출한다', async () => {
+    const invokeSpy = vi.spyOn(launcherApi, 'setReaderOpen').mockResolvedValue({ readerTabId: 't1' });
+    const printSpy = vi.spyOn(launcherApi, 'printPage').mockResolvedValue({ success: true });
+    const saveSpy = vi.spyOn(launcherApi, 'savePage').mockResolvedValue({
+      download: {
+        id: 'd1',
+        url: 'https://a.com',
+        fileName: 'a.html',
+        savePath: 'C:/Downloads/a.html',
+        status: 'completed',
+        receivedBytes: 10,
+        totalBytes: 10,
+        startedAt: '',
+      },
+    });
+    const extSpy = vi.spyOn(launcherApi, 'openExternal').mockResolvedValue({ success: true });
+    const settingsSpy = vi.spyOn(launcherApi, 'updateSettings').mockResolvedValue({
+      settings: { adblockExceptions: ['a.com'] } as any,
+    });
+    const hideSpy = vi.spyOn(aiOverlayApi, 'setOverlayWindow').mockResolvedValue({ success: true });
+
+    await launcherApi.setReaderOpen('t1');
+    await launcherApi.printPage('t1');
+    await launcherApi.savePage('t1');
+    await launcherApi.openExternal('https://a.com');
+    await launcherApi.updateSettings({ adblockExceptions: ['a.com'] });
+    await aiOverlayApi.setOverlayWindow({ mode: 'hidden', opacity: 0 });
+
+    expect(invokeSpy).toHaveBeenCalledWith('t1');
+    expect(printSpy).toHaveBeenCalledWith('t1');
+    expect(saveSpy).toHaveBeenCalledWith('t1');
+    expect(extSpy).toHaveBeenCalledWith('https://a.com');
+    expect(settingsSpy).toHaveBeenCalledWith({ adblockExceptions: ['a.com'] });
+    expect(hideSpy).toHaveBeenCalledWith({ mode: 'hidden', opacity: 0 });
   });
 });

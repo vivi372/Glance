@@ -161,11 +161,15 @@ export function App() {
       },
       onOpenReader: (tabId) =>
         guardTauri(async () => {
+          await browserApi.setReaderOpen(tabId, { suppressAutoFeedback: true });
           const content = await browserApi.getReaderContent(tabId);
           useBrowserStore.getState().setReaderView(tabId, content);
         }),
       onCloseReader: () => {
         useBrowserStore.getState().setReaderView(null, null);
+        if (isTauriRuntime()) {
+          void browserApi.setReaderOpen(null, { suppressAutoFeedback: true }).catch(() => {});
+        }
       },
       onOpenExternal: (url) => guardTauri(() => browserApi.openExternal(url)),
       onGetTabThumbnails: async () => {

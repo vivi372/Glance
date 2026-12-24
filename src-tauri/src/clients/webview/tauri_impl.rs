@@ -14,6 +14,24 @@ pub fn is_overlay_active() -> bool {
 pub fn set_overlay_active(active: bool) {
     OVERLAY_ACTIVE.store(active, Ordering::Relaxed);
 }
+
+/// 지정한 창(`main` / `ai_overlay` 등)을 포그라운드로 올리고 웹뷰 포커스(`Webview::set_focus`)까지 동기화한다.
+fn focus_webview_window_programmatic(app_handle: &AppHandle, label: &str) {
+    if let Some(win) = app_handle.get_window(label) {
+        #[cfg(windows)]
+        if let Ok(hwnd) = win.hwnd() {
+            let raw = hwnd.0 as isize;
+            unsafe {
+                windows_sys::Win32::UI::WindowsAndMessaging::SetForegroundWindow(raw as _);
+            }
+        }
+        let _ = win.set_focus();
+    }
+    if let Some(wv) = app_handle.get_webview(label) {
+        let _ = wv.set_focus();
+        let _ = wv.eval("window.focus();");
+    }
+}
 use tauri::webview::{NewWindowResponse, PageLoadEvent};
 use tauri::{AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, Url, WebviewBuilder, WebviewUrl};
 use uuid::Uuid;
@@ -807,6 +825,9 @@ impl WebviewController for TauriWebviewController {
                 webview.hide()
             };
             res.map_err(|_| AppError::internal_toast("화면 표시 상태를 변경할 수 없습니다."))?;
+            if !visible && !is_overlay_active() {
+                focus_webview_window_programmatic(&self.app_handle, "main");
+            }
         }
         Ok(())
     }
@@ -879,6 +900,7 @@ impl WebviewController for TauriWebviewController {
         };
 
         if mode == OverlayMode::Hidden {
+            let was_active = is_overlay_active();
             set_overlay_active(false);
             overlay
                 .hide()
@@ -890,6 +912,9 @@ impl WebviewController for TauriWebviewController {
                     "opacity": 0.0
                 }),
             );
+            if was_active {
+                focus_webview_window_programmatic(&self.app_handle, "main");
+            }
             return Ok(());
         }
 
@@ -947,7 +972,7 @@ impl WebviewController for TauriWebviewController {
             }
         }
         if !click_through {
-            let _ = overlay.set_focus();
+            focus_webview_window_programmatic(&self.app_handle, "ai_overlay");
         }
         let _ = overlay.emit(
             "ai:overlay_mode_changed",

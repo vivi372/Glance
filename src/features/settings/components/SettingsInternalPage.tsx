@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { X } from 'lucide-react';
 import { GlanceLogo } from '../../../shared/ui/GlanceLogo';
 import type {
@@ -21,6 +21,7 @@ import { SettingsShortcutsSection } from './SettingsShortcutsSection';
 import './settingsStyles.css';
 
 interface SettingsInternalPageProps {
+  initialSection?: SettingsSectionId;
   theme?: ThemePreference;
   onChangeTheme?: (theme: ThemePreference) => void;
   isDefaultBrowser: boolean;
@@ -105,6 +106,7 @@ const FALLBACK_VISION_SLOT: ProviderConfigDto = {
  * 새 `glance://settings` 내부 페이지 (좌측 사이드바 없는 상단 중앙 플로팅 세그먼트 바 + 5개 섹션).
  */
 export function SettingsInternalPage({
+  initialSection,
   theme,
   onChangeTheme,
   isDefaultBrowser,
@@ -142,8 +144,17 @@ export function SettingsInternalPage({
   onClosePage,
   showToast,
 }: SettingsInternalPageProps) {
-  const [activeSection, setActiveSection] = useState<SettingsSectionId>('general');
+  const [activeSection, setActiveSection] = useState<SettingsSectionId>(
+    initialSection ?? 'general',
+  );
   const [sectionKey, setSectionKey] = useState(0);
+
+  useEffect(() => {
+    if (initialSection && initialSection !== activeSection) {
+      setActiveSection(initialSection);
+      setSectionKey((k) => k + 1);
+    }
+  }, [initialSection]);
 
   const effectiveTheme: ThemePreference = theme ?? (darkMode ? 'dark' : 'light');
 

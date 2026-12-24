@@ -1,24 +1,22 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { emit } from '@tauri-apps/api/event';
 import { getCurrentWindow, LogicalSize } from '@tauri-apps/api/window';
-import { invokeCommand, listenEvent } from '../../../shared/api/tauriClient';
+import { listenEvent } from '../../../shared/api/tauriClient';
+import { launcherApi } from '../../../shared/api/launcherApi';
 import { getThemeVars } from '../../../shared/constants/designTokens';
 import { logFrontend } from '../../../shared/utils/frontendLogger';
 import type { Unit6PublishingBindings } from '../../../shared/types/publishingBindings';
-import type { TabDto } from '../../../shared/types/ipc';
 import { aiOverlayApi } from '../api/aiOverlayApi';
 import { AiFloatingOverlay } from '../components/AiFloatingOverlay';
 import { useAiCommandBar } from '../hooks/useAiCommandBar';
+import { useAiLauncher } from '../hooks/useAiLauncher';
+import type { LauncherSearchItem } from '../helpers/launcherHelpers';
 import { useAiOverlayActions } from '../hooks/useAiOverlayActions';
 import { useAiOverlaySync } from '../hooks/useAiOverlaySync';
 import { useAiPlanAndInterview } from '../hooks/useAiPlanAndInterview';
 import { useAiRichEditor } from '../hooks/useAiRichEditor';
 import { useAiOverlayStore } from '../store/aiOverlayStore';
 import { useAiOverlayLifecycle } from './AiOverlayContainer';
-
-interface TabsSnapshotResponse {
-  tabs: TabDto[];
-}
 
 /**
  * 별도 투명 플로팅 `ai_overlay` 창 전용 루트 컴포넌트.
@@ -33,6 +31,7 @@ export function AiOverlayWindowApp() {
   const aiPlanAndInterview = useAiPlanAndInterview();
 
   const [tabs, setTabs] = useState<any[]>([]);
+  const [readerTabId, setReaderTabId] = useState<string | null>(null);
   const [aiStage, setAiStage] = useState<string>('closed');
   const [cmdAiMode, setCmdAiMode] = useState<boolean>(true);
   const [aiSweepKey, setAiSweepKey] = useState<number>(0);
@@ -65,9 +64,7 @@ export function AiOverlayWindowApp() {
 
   const refreshActiveTabs = useCallback(async () => {
     try {
-      const res = await invokeCommand<TabsSnapshotResponse>('browser_get_tabs', undefined, {
-        suppressAutoFeedback: true,
-      });
+      const res = await launcherApi.getTabs({ suppressAutoFeedback: true });
       const mapped = (res.tabs ?? []).map((t) => ({
         id: t.id,
         title: t.title || t.url || '새 탭',
@@ -77,6 +74,9 @@ export function AiOverlayWindowApp() {
         isProtected: t.url.includes('checkout') || t.url.includes('stripe'),
       }));
       setTabs(mapped);
+      if (res.readerTabId !== undefined) {
+        setReaderTabId(res.readerTabId ?? null);
+      }
     } catch {
       // 오버레이 창 초기화 중 일시적 조회 실패는 무시
     }
@@ -87,6 +87,7 @@ export function AiOverlayWindowApp() {
     let unlistenMode: (() => void) | undefined;
     let unlistenTheme: (() => void) | undefined;
     let unlistenTab: (() => void) | undefined;
+    let unlistenReader: (() => void) | undefined;
     let cancelled = false;
 
     void listenEvent<{ mode?: string }>('ai:overlay_mode_changed', (payload) => {
@@ -131,11 +132,21 @@ export function AiOverlayWindowApp() {
       else unlistenTab = fn;
     });
 
+    void listenEvent<{ readerTabId?: string | null }>('browser:reader_state_changed', (payload) => {
+      if (!cancelled) {
+        setReaderTabId(payload?.readerTabId ?? null);
+      }
+    }).then((fn) => {
+      if (cancelled) fn();
+      else unlistenReader = fn;
+    });
+
     return () => {
       cancelled = true;
       unlistenMode?.();
       unlistenTheme?.();
       unlistenTab?.();
+      unlistenReader?.();
     };
   }, [refreshActiveTabs]);
 
@@ -170,6 +181,19 @@ export function AiOverlayWindowApp() {
     [tabs],
   );
   const activeTabId = activeTab.id;
+
+  const launcher = useAiLauncher({
+    aiStage,
+    cmdAiMode,
+    cmdQuery,
+    tabs,
+    activeTab,
+    activeTabId,
+    readerTabId,
+    setAiStage,
+    setReaderTabId,
+    refreshActiveTabs,
+  });
 
   const bindings: Unit6PublishingBindings = useMemo(
     () => ({
@@ -208,7 +232,7 @@ export function AiOverlayWindowApp() {
         onGrantSensitiveOverride: (tabId) => void aiCommandBar.grantSensitiveOverride(tabId),
         onSetAutonomousMode: (enabled) => void aiCommandBar.setAutonomousMode(enabled),
         onRetryLastMessage: () => void aiCommandBar.retryLastMessage(),
-        onOpenSettings: () => {},
+        onOpenSettings: () => void launcher.openInternalTab('settings'),
         onSetOverlayState: (state) => {
           aiOverlayState.setOverlayState(state);
           if (state === 'Idle') {
@@ -220,7 +244,7 @@ export function AiOverlayWindowApp() {
         onSetOverlayFocused: (focused) => aiOverlayState.setOverlayFocused(focused),
       },
     }),
-    [aiOverlayState, aiCommandBar, aiPlanAndInterview],
+    [aiOverlayState, aiCommandBar, aiPlanAndInterview, launcher.openInternalTab],
   );
 
   const richEditor = useAiRichEditor({
@@ -326,13 +350,13 @@ export function AiOverlayWindowApp() {
         cmdInputRef={richEditor.cmdInputRef}
         cmdQuery={cmdQuery}
         cmdSelectedIdx={cmdSelectedIdx}
-        commandSearchItems={[]}
+        commandSearchItems={launcher.commandSearchItems}
         editorHasContent={richEditor.editorHasContent}
         errorOrAborted={errorOrAborted}
         focusedPane="left"
         handleAbortAi={aiActions.handleAbortAi}
         handleDragAiStart={handleDragAiStart}
-        handleExecuteCommandItem={() => {}}
+        handleExecuteCommandItem={(item: LauncherSearchItem) => void launcher.executeCommandItem(item)}
         handleResetAiConversation={aiActions.handleResetAiConversation}
         handleRichEditorInput={richEditor.handleRichEditorInput}
         handleSubmitAiPrompt={aiActions.handleSubmitAiPrompt}
@@ -347,7 +371,7 @@ export function AiOverlayWindowApp() {
         mentionItems={richEditor.mentionItems}
         mentionMenuOpen={richEditor.mentionMenuOpen}
         mentionSelectedIdx={richEditor.mentionSelectedIdx}
-        openInternalTab={() => {}}
+        openInternalTab={(kind: 'settings' | 'downloads') => void launcher.openInternalTab(kind)}
         planPrompt={planPrompt}
         planSteps={planSteps}
         primaryProvider=""

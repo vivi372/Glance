@@ -249,6 +249,31 @@ export function useBrowserEvents(): void {
           }
         },
       );
+      const u9 = await listenEvent<{ readerTabId?: string | null }>(
+        'browser:reader_state_changed',
+        (payload) => {
+          const nextId = payload?.readerTabId ?? null;
+          const st = useBrowserStore.getState();
+          if (!nextId) {
+            if (st.readerTabId !== null) {
+              st.setReaderView(null, null);
+            }
+            return;
+          }
+          if (st.readerTabId === nextId) return;
+          st.setReaderView(nextId, null);
+          void browserApi
+            .getReaderContent(nextId)
+            .then((content) => {
+              if (useBrowserStore.getState().readerTabId === nextId) {
+                useBrowserStore.getState().setReaderView(nextId, content);
+              }
+            })
+            .catch(() => {
+              useBrowserStore.getState().setReaderView(null, null);
+            });
+        },
+      );
 
       if (disposed) {
         u1();
@@ -259,9 +284,10 @@ export function useBrowserEvents(): void {
         u6();
         u7();
         u8();
+        u9();
         return;
       }
-      unlisteners.push(u1, u2, u3, u4, u5, u6, u7, u8);
+      unlisteners.push(u1, u2, u3, u4, u5, u6, u7, u8, u9);
     };
 
     void register();
