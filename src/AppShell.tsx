@@ -773,9 +773,6 @@ export function AppShell({ bindings }: { bindings?: Unit6PublishingBindings } = 
     let unlistenCmd: (() => void) | undefined;
     let unlistenReady: (() => void) | undefined;
     let unlistenDismiss: (() => void) | undefined;
-    let unlistenPopupBlocked: (() => void) | undefined;
-    let blockedCount = 0;
-    let blockedResetTimer: ReturnType<typeof setTimeout> | undefined;
 
     const setup = async () => {
       unlistenCmd = await listen<{ type: string; payload?: any }>(
@@ -865,27 +862,6 @@ export function AppShell({ bindings }: { bindings?: Unit6PublishingBindings } = 
         setDockMoreOpen(false);
         setDockExpanded(false);
       });
-      unlistenPopupBlocked = await listen<{ tabId?: string; url?: string }>(
-        'browser:popup_blocked',
-        (event) => {
-          if (cancelled || !event.payload?.url) return;
-          const targetUrl = event.payload.url;
-          const openerId = event.payload.tabId || dockSyncRef.current.activeTabId;
-          blockedCount += 1;
-          if (blockedResetTimer) clearTimeout(blockedResetTimer);
-          blockedResetTimer = setTimeout(() => {
-            blockedCount = 0;
-          }, 8000);
-          const msg =
-            blockedCount > 1 ? `팝업이 ${blockedCount}건 차단되었습니다` : '팝업이 차단되었습니다';
-          showToast(msg, '열기', () => {
-            blockedCount = 0;
-            void browserApi
-              .createTab({ url: targetUrl, activate: true, openerTabId: openerId })
-              .catch(() => {});
-          });
-        },
-      );
       void emitTo('dock', 'browser:dock_ping', {}).catch(() => {});
     };
 
@@ -895,8 +871,6 @@ export function AppShell({ bindings }: { bindings?: Unit6PublishingBindings } = 
       unlistenCmd?.();
       unlistenReady?.();
       unlistenDismiss?.();
-      unlistenPopupBlocked?.();
-      if (blockedResetTimer) clearTimeout(blockedResetTimer);
     };
   }, [
     isTauriEnv,

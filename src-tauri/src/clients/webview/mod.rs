@@ -149,9 +149,6 @@ pub trait WebviewRuntimeHooks: Send + Sync {
     fn on_navigation_started(&self, _tab_id: &str, _url: &str) {}
     fn on_navigation_finished(&self, tab_id: &str, url: &str);
     fn on_user_gesture(&self, _tab_id: &str) {}
-    fn is_recent_user_gesture(&self, _tab_id: &str) -> bool {
-        false
-    }
     fn on_page_title_updated(&self, _tab_id: &str, _url: &str, _title: &str) {}
     fn on_context_menu_action(
         &self,

@@ -836,10 +836,12 @@ impl WebviewController for TauriWebviewController {
         #[cfg(not(windows))]
         let builder = {
             let app_for_popup = app_for_popup.clone();
-            let hooks_for_popup = Arc::clone(&hooks_for_popup);
             let tab_for_popup = tab_for_popup.clone();
             builder.on_new_window(move |popup_url, features| {
                 let url_str = popup_url.as_str();
+                if !is_allowed_new_window_scheme(url_str) {
+                    return NewWindowResponse::Deny;
+                }
                 if tab_for_popup.starts_with("preview-") {
                     if is_oauth_popup_url(url_str) {
                         return NewWindowResponse::Allow;
@@ -849,19 +851,7 @@ impl WebviewController for TauriWebviewController {
                     }
                     return NewWindowResponse::Deny;
                 }
-                let is_user_initiated = is_oauth_popup_url(url_str)
-                    || hooks_for_popup
-                        .read()
-                        .ok()
-                        .and_then(|g| g.as_ref().map(|h| h.is_recent_user_gesture(&tab_for_popup)))
-                        .unwrap_or(false);
-                if !is_user_initiated {
-                    let _ = app_for_popup.emit(
-                        "browser:popup_blocked",
-                        serde_json::json!({ "tabId": tab_for_popup, "url": url_str }),
-                    );
-                    NewWindowResponse::Deny
-                } else if features.size().is_some() || is_oauth_popup_url(url_str) {
+                if features.size().is_some() || is_oauth_popup_url(url_str) {
                     NewWindowResponse::Allow
                 } else {
                     let _ = app_for_popup.emit(
@@ -1096,7 +1086,7 @@ impl WebviewController for TauriWebviewController {
                     ));
                     let _ = core.add_WebMessageReceived(&wm_handler, &mut wm_token);
 
-                    // 네이티브 WebView2 IsUserInitiated() 기반 팝업 3분기 정책
+                    // 네이티브 WebView2 새 창 요청: 위험 스킴만 차단하고 팝업창/파생 탭은 확인 없이 즉시 오픈
                     let mut token: i64 = 0;
                     let handler = NewWindowRequestedEventHandler::create(Box::new(
                         move |_sender, args: Option<ICoreWebView2NewWindowRequestedEventArgs>| {
@@ -1106,8 +1096,10 @@ impl WebviewController for TauriWebviewController {
                             let mut uri_ptr = PWSTR::null();
                             let _ = args.Uri(&mut uri_ptr);
                             let url_str = take_pwstr(uri_ptr);
-                            let mut is_user = BOOL(0);
-                            let _ = args.IsUserInitiated(&mut is_user);
+                            if !is_allowed_new_window_scheme(&url_str) {
+                                let _ = args.SetHandled(true);
+                                return Ok(());
+                            }
                             let has_size = args
                                 .WindowFeatures()
                                 .ok()
@@ -1132,18 +1124,11 @@ impl WebviewController for TauriWebviewController {
                                 return Ok(());
                             }
 
-                            if !is_user.as_bool() && !is_oauth_popup_url(&url_str) {
-                                // (a) 자동 팝업 차단 + 하단 토스트 [열기]
-                                let _ = args.SetHandled(true);
-                                let _ = app_wv2.emit(
-                                    "browser:popup_blocked",
-                                    serde_json::json!({ "tabId": tab_wv2, "url": url_str }),
-                                );
-                            } else if has_size || is_oauth_popup_url(&url_str) {
-                                // (b) 사용자 클릭 크기 지정 독립 팝업
+                            if has_size || is_oauth_popup_url(&url_str) {
+                                // (a) 크기 지정 팝업창 및 OAuth/인증 팝업은 독립 팝업창으로 그대로 표시
                                 let _ = args.SetHandled(false);
                             } else {
-                                // (c) 사용자 클릭 일반 새 탭(target="_blank")
+                                // (b) target="_blank" 및 일반 새 창 요청은 부모 탭을 유지한 파생 탭으로 즉시 오픈
                                 let _ = args.SetHandled(true);
                                 let _ = app_wv2.emit(
                                     "browser:context_menu_action",
@@ -2511,6 +2496,13 @@ fn build_boost_injection_script(boosts: &Arc<RwLock<Vec<BoostScriptEntry>>>) -> 
   }}
 }})();"#
     )
+}
+
+/// 새 창/팝업 요청에서 허용되는 안전 URL 스킴(`http`, `https`, `about`)만 통과시킨다.
+pub(crate) fn is_allowed_new_window_scheme(url: &str) -> bool {
+    Url::parse(url)
+        .map(|parsed| matches!(parsed.scheme(), "http" | "https" | "about"))
+        .unwrap_or(false)
 }
 
 fn is_oauth_popup_url(url: &str) -> bool {

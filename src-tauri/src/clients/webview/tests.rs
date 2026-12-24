@@ -36,3 +36,14 @@ fn ai_overlay_오프셋_초기화_및_프로그램_이동_플래그를_검증한
     guard.last_programmatic_pos = Some((300, 200));
     assert_eq!(guard.last_programmatic_pos, Some((300, 200)));
 }
+
+#[test]
+fn 새_창_및_팝업_안전_스킴_가드를_검증한다() {
+    assert!(super::tauri_impl::is_allowed_new_window_scheme("https://example.com/path"));
+    assert!(super::tauri_impl::is_allowed_new_window_scheme("http://localhost:3000/popup"));
+    assert!(super::tauri_impl::is_allowed_new_window_scheme("about:blank"));
+    assert!(!super::tauri_impl::is_allowed_new_window_scheme("javascript:alert(1)"));
+    assert!(!super::tauri_impl::is_allowed_new_window_scheme("file:///C:/Windows/System32"));
+    assert!(!super::tauri_impl::is_allowed_new_window_scheme("data:text/html,<script>alert(1)</script>"));
+    assert!(!super::tauri_impl::is_allowed_new_window_scheme("not-a-valid-url"));
+}

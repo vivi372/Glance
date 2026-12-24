@@ -1763,14 +1763,6 @@ impl WebviewRuntimeHooks for BrowserService {
         }
     }
 
-    fn is_recent_user_gesture(&self, tab_id: &str) -> bool {
-        self.nav_history
-            .lock()
-            .ok()
-            .and_then(|g| g.get(tab_id).and_then(|h| h.user_gesture_at))
-            .is_some_and(|t| t.elapsed() <= std::time::Duration::from_millis(3500))
-    }
-
     fn on_navigation_started(&self, tab_id: &str, url: &str) {
         let (can_go_back, can_go_forward) = self
             .nav_history
