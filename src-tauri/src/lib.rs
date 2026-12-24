@@ -683,13 +683,38 @@ pub fn run() {
                             ) {
                                 if let Some(ov) = window.app_handle().get_webview_window("ai_overlay") {
                                     if ov.is_visible().unwrap_or(false) {
-                                        let attach = clients::webview::AI_OVERLAY_ATTACH_STATE
-                                            .lock()
-                                            .map(|g| *g)
-                                            .unwrap_or_default();
-                                        // detached == true이면 완전 독립 유지, detached == false일 때만 main 창 상대 오프셋으로 함께 이동
-                                        if !attach.detached {
-                                            if let Ok(os) = ov.outer_size() {
+                                        if let (Ok(op), Ok(os)) = (ov.outer_position(), ov.outer_size()) {
+                                            let attach = {
+                                                let mut guard = clients::webview::AI_OVERLAY_ATTACH_STATE
+                                                    .lock()
+                                                    .map(|g| *g)
+                                                    .unwrap_or_default();
+                                                // 직전 프로그램 위치와 다르면 사용자가 드래그/이동한 것으로 간주해 최신 상대 오프셋 갱신
+                                                if guard.last_programmatic_pos.is_some_and(|p| p != (op.x, op.y)) {
+                                                    let ref_mp = guard.prev_main_pos.unwrap_or((mp.x, mp.y));
+                                                    let pad_px = (56.0 * scale).round() as i32;
+                                                    let vis_l = op.x + pad_px;
+                                                    let vis_t = op.y + pad_px;
+                                                    let vis_r = op.x + os.width as i32 - pad_px;
+                                                    let vis_b = op.y + os.height as i32 - pad_px;
+                                                    let is_inside = vis_l >= ref_mp.0
+                                                        && vis_t >= ref_mp.1
+                                                        && vis_r <= ref_mp.0 + ms.width as i32
+                                                        && vis_b <= ref_mp.1 + ms.height as i32;
+                                                    guard.detached = !is_inside;
+                                                    if is_inside {
+                                                        guard.rel_dx = op.x - ref_mp.0;
+                                                        guard.rel_dy = op.y - ref_mp.1;
+                                                        guard.has_offset = true;
+                                                    }
+                                                }
+                                                if let Ok(mut real_guard) = clients::webview::AI_OVERLAY_ATTACH_STATE.lock() {
+                                                    *real_guard = guard;
+                                                }
+                                                guard
+                                            };
+                                            // detached == true이면 완전 독립 유지, detached == false일 때만 main 창 상대 오프셋으로 함께 이동
+                                            if !attach.detached {
                                                 let (raw_x, raw_y) = if attach.has_offset {
                                                     (mp.x + attach.rel_dx, mp.y + attach.rel_dy)
                                                 } else {
@@ -699,6 +724,10 @@ pub fn run() {
                                                     )
                                                 };
                                                 let (x, y) = clamp_ai_overlay_to_main(mp, ms, os, scale, raw_x, raw_y);
+                                                if let Ok(mut guard) = clients::webview::AI_OVERLAY_ATTACH_STATE.lock() {
+                                                    guard.last_programmatic_pos = Some((x, y));
+                                                    guard.prev_main_pos = Some((mp.x, mp.y));
+                                                }
                                                 #[cfg(windows)]
                                                 if let (Ok(main_hwnd), Ok(ov_hwnd)) = (window.hwnd(), ov.hwnd()) {
                                                     use windows_sys::Win32::UI::WindowsAndMessaging::{
@@ -795,22 +824,37 @@ pub fn run() {
                         let _ = &main_win;
                         if window.is_visible().unwrap_or(false) && ms.width > 0 && ms.height > 0 {
                             if matches!(event, tauri::WindowEvent::Moved(_)) {
-                                // 사방 56px 투명 그림자 패딩을 제외한 실제 보이는 카드 영역(visible rect) 기준으로 종속/분리 판정
-                                let pad_px = (56.0 * ov_scale).round() as i32;
-                                let vis_l = op.x + pad_px;
-                                let vis_t = op.y + pad_px;
-                                let vis_r = op.x + os.width as i32 - pad_px;
-                                let vis_b = op.y + os.height as i32 - pad_px;
-                                let main_r = mp.x + ms.width as i32;
-                                let main_b = mp.y + ms.height as i32;
-                                let is_inside =
-                                    vis_l >= mp.x && vis_t >= mp.y && vis_r <= main_r && vis_b <= main_b;
-                                if let Ok(mut guard) = clients::webview::AI_OVERLAY_ATTACH_STATE.lock() {
-                                    guard.detached = !is_inside;
-                                    if is_inside {
-                                        guard.rel_dx = op.x - mp.x;
-                                        guard.rel_dy = op.y - mp.y;
-                                        guard.has_offset = true;
+                                // 프로그램에 의한 이동(클램핑/추종)인지 사용자 드래그인지 구분
+                                let is_prog = clients::webview::AI_OVERLAY_ATTACH_STATE
+                                    .lock()
+                                    .ok()
+                                    .and_then(|mut g| {
+                                        if g.last_programmatic_pos == Some((op.x, op.y)) {
+                                            g.last_programmatic_pos = None;
+                                            Some(true)
+                                        } else {
+                                            Some(false)
+                                        }
+                                    })
+                                    .unwrap_or(false);
+                                if !is_prog {
+                                    // 사방 56px 투명 그림자 패딩을 제외한 실제 보이는 카드 영역(visible rect) 기준으로 종속/분리 판정
+                                    let pad_px = (56.0 * ov_scale).round() as i32;
+                                    let vis_l = op.x + pad_px;
+                                    let vis_t = op.y + pad_px;
+                                    let vis_r = op.x + os.width as i32 - pad_px;
+                                    let vis_b = op.y + os.height as i32 - pad_px;
+                                    let main_r = mp.x + ms.width as i32;
+                                    let main_b = mp.y + ms.height as i32;
+                                    let is_inside =
+                                        vis_l >= mp.x && vis_t >= mp.y && vis_r <= main_r && vis_b <= main_b;
+                                    if let Ok(mut guard) = clients::webview::AI_OVERLAY_ATTACH_STATE.lock() {
+                                        guard.detached = !is_inside;
+                                        if is_inside {
+                                            guard.rel_dx = op.x - mp.x;
+                                            guard.rel_dy = op.y - mp.y;
+                                            guard.has_offset = true;
+                                        }
                                     }
                                 }
                             } else if matches!(event, tauri::WindowEvent::Resized(_)) {
@@ -830,6 +874,9 @@ pub fn run() {
                                     };
                                     let (x, y) = clamp_ai_overlay_to_main(mp, ms, os, scale, raw_x, raw_y);
                                     if op.x != x || op.y != y {
+                                        if let Ok(mut guard) = clients::webview::AI_OVERLAY_ATTACH_STATE.lock() {
+                                            guard.last_programmatic_pos = Some((x, y));
+                                        }
                                         let _ = window.set_position(tauri::PhysicalPosition::new(x, y));
                                     }
                                 }

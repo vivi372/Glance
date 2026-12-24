@@ -12,6 +12,8 @@ pub(crate) struct AiOverlayAttachState {
     pub rel_dx: i32,
     pub rel_dy: i32,
     pub has_offset: bool,
+    pub last_programmatic_pos: Option<(i32, i32)>,
+    pub prev_main_pos: Option<(i32, i32)>,
 }
 
 pub(crate) static AI_OVERLAY_ATTACH_STATE: std::sync::Mutex<AiOverlayAttachState> =
@@ -20,8 +22,11 @@ pub(crate) static AI_OVERLAY_ATTACH_STATE: std::sync::Mutex<AiOverlayAttachState
         rel_dx: 0,
         rel_dy: 0,
         has_offset: false,
+        last_programmatic_pos: None,
+        prev_main_pos: None,
     });
 
+#[cfg(test)]
 pub(crate) fn reset_ai_overlay_attach_state(rel_dx: i32, rel_dy: i32) {
     if let Ok(mut guard) = AI_OVERLAY_ATTACH_STATE.lock() {
         *guard = AiOverlayAttachState {
@@ -29,8 +34,58 @@ pub(crate) fn reset_ai_overlay_attach_state(rel_dx: i32, rel_dy: i32) {
             rel_dx,
             rel_dy,
             has_offset: true,
+            last_programmatic_pos: None,
+            prev_main_pos: None,
         };
     }
+}
+
+pub(crate) fn init_ai_overlay_attach_state(
+    rel_dx: i32,
+    rel_dy: i32,
+    main_x: i32,
+    main_y: i32,
+    ov_x: i32,
+    ov_y: i32,
+) {
+    if let Ok(mut guard) = AI_OVERLAY_ATTACH_STATE.lock() {
+        *guard = AiOverlayAttachState {
+            detached: false,
+            rel_dx,
+            rel_dy,
+            has_offset: true,
+            last_programmatic_pos: Some((ov_x, ov_y)),
+            prev_main_pos: Some((main_x, main_y)),
+        };
+    }
+}
+
+/// Tauri 창과 내부 WebView2 컨트롤에 Win32 실제 키보드 포커스(`SetForegroundWindow` + `MoveFocus(PROGRAMMATIC)`)를 전달한다.
+fn focus_webview_window_programmatic(app_handle: &AppHandle, label: &str) {
+    let Some(win) = app_handle.get_webview_window(label) else {
+        return;
+    };
+    #[cfg(windows)]
+    {
+        let raw_opt = win.hwnd().ok().map(|h| h.0 as isize);
+        if let Some(raw) = raw_opt {
+            let _ = app_handle.run_on_main_thread(move || unsafe {
+                let _ = windows_sys::Win32::UI::WindowsAndMessaging::SetForegroundWindow(raw as _);
+            });
+        }
+        let _ = win.set_focus();
+        let _ = win.with_webview(|platform_wv| unsafe {
+            use webview2_com::Microsoft::Web::WebView2::Win32::COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC;
+            let _ = platform_wv
+                .controller()
+                .MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
+        });
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = win.set_focus();
+    }
+    let _ = win.eval("window.focus();");
 }
 
 /// 현재 `scale_factor` 물리 픽셀 기준으로 `dock` 창의 `SetWindowRgn`을 재계산·적용한다.
@@ -1220,26 +1275,13 @@ impl WebviewController for TauriWebviewController {
     }
 
     async fn focus_main_window(&self) {
-        if let Some(main_win) = self.app_handle.get_webview_window("main") {
-            #[cfg(windows)]
-            {
-                let raw_opt = main_win.hwnd().ok().map(|h| h.0 as isize);
-                if let Some(raw) = raw_opt {
-                    let (tx, rx) = tokio::sync::oneshot::channel::<()>();
-                    let _ = self.app_handle.run_on_main_thread(move || {
-                        unsafe {
-                            let _ = windows_sys::Win32::UI::WindowsAndMessaging::SetForegroundWindow(
-                                raw as _,
-                            );
-                        }
-                        let _ = tx.send(());
-                    });
-                    let _ = rx.await;
-                }
-            }
-            let _ = main_win.set_focus();
-            let _ = main_win.eval("window.focus();");
-        }
+        focus_webview_window_programmatic(&self.app_handle, "main");
+        // dock 버튼 클릭 직후 mouseup 경합으로 포커스가 되돌아가는 것을 방지하기 위해 60ms 후 1회 보강
+        let app_clone = self.app_handle.clone();
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(60)).await;
+            focus_webview_window_programmatic(&app_clone, "main");
+        });
     }
 
     async fn set_overlay_window(&self, mode: OverlayMode, opacity: Option<f64>) -> AppResult<()> {
@@ -1264,8 +1306,8 @@ impl WebviewController for TauriWebviewController {
                     "opacity": 0.0
                 }),
             );
-            if let Some(main_win) = self.app_handle.get_webview_window("main") {
-                let _ = main_win.set_focus();
+            if self.app_handle.get_webview_window("main").is_some() {
+                focus_webview_window_programmatic(&self.app_handle, "main");
             }
             return Ok(());
         }
@@ -1375,7 +1417,14 @@ impl WebviewController for TauriWebviewController {
                 let y = main_pos.y + (36.0 * scale) as i32;
                 let _ = overlay.set_position(tauri::PhysicalPosition::new(x, y));
                 // Esc 후 Ctrl+K 재오픈 시 항상 종속(detached=false) 상태로 main 중앙 기준 리셋
-                reset_ai_overlay_attach_state(x - main_pos.x, y - main_pos.y);
+                init_ai_overlay_attach_state(
+                    x - main_pos.x,
+                    y - main_pos.y,
+                    main_pos.x,
+                    main_pos.y,
+                    x,
+                    y,
+                );
             }
         }
         set_overlay_active(true);
@@ -1383,24 +1432,14 @@ impl WebviewController for TauriWebviewController {
             .show()
             .map_err(|_| AppError::internal_toast("오버레이 창을 표시할 수 없습니다."))?;
         if !click_through {
-            #[cfg(windows)]
-            {
-                let ov_raw_opt = overlay.hwnd().ok().map(|h| h.0 as isize);
-                if let Some(ov_raw) = ov_raw_opt {
-                    let (tx, rx) = tokio::sync::oneshot::channel::<()>();
-                    let _ = self.app_handle.run_on_main_thread(move || {
-                        unsafe {
-                            let _ = windows_sys::Win32::UI::WindowsAndMessaging::SetForegroundWindow(
-                                ov_raw as _,
-                            );
-                        }
-                        let _ = tx.send(());
-                    });
-                    let _ = rx.await;
+            focus_webview_window_programmatic(&self.app_handle, "ai_overlay");
+            let app_clone = self.app_handle.clone();
+            tauri::async_runtime::spawn(async move {
+                tokio::time::sleep(std::time::Duration::from_millis(45)).await;
+                if is_overlay_active() {
+                    focus_webview_window_programmatic(&app_clone, "ai_overlay");
                 }
-            }
-            let _ = overlay.set_focus();
-            let _ = overlay.eval("window.focus();");
+            });
         }
         let mode_str = match mode {
             OverlayMode::Hidden => "hidden",
