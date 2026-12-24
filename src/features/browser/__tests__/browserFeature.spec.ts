@@ -181,9 +181,6 @@ describe('browser feature: browserApi, browserStore & runtime fallback', () => {
     const openPreviewSpy = vi
       .spyOn(browserApi, 'openPreview')
       .mockResolvedValue({ previewId: 'pv-1', url: 'https://glance.dev/link' });
-    const readerSpy = vi
-      .spyOn(browserApi, 'getReaderContent')
-      .mockResolvedValue({ title: 'Reader', contentHtml: '<p>hi</p>' });
     const splitSpy = vi.spyOn(browserApi, 'setSplitView').mockResolvedValue({
       splitState: { enabled: true, focusedPane: 'right', splitRatio: 0.5 },
     });
@@ -212,9 +209,6 @@ describe('browser feature: browserApi, browserStore & runtime fallback', () => {
     expect(openPreviewSpy).toHaveBeenCalledWith('https://glance.dev/link');
     expect(useBrowserStore.getState().miniPreview?.previewId).toBe('pv-1');
 
-    await dispatchContextMenuAction({ tabId: 'tab-1', action: 'reader_mode' });
-    expect(readerSpy).toHaveBeenCalledWith('tab-1');
-    expect(useBrowserStore.getState().readerContent?.title).toBe('Reader');
 
     useBrowserStore.getState().hydrateTabs(
       [

@@ -153,13 +153,6 @@ export async function dispatchContextMenuAction(
       });
       return;
     }
-    case 'reader_mode': {
-      store.setReaderPending(payload.tabId);
-      const content = await browserApi.getReaderContent(payload.tabId);
-      if (useBrowserStore.getState().readerTabId !== payload.tabId) return;
-      store.setReaderView(payload.tabId, content);
-      return;
-    }
     case 'history_back': {
       await browserApi.historyAction(payload.tabId, 'back');
       return;

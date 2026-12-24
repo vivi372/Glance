@@ -141,7 +141,6 @@
       // 화면 분할(2-Pane) 임시 비활성화 (추후 재개 시 복원)
     ],
     [
-      { action: 'reader_mode', label: '리더 모드', icon: 'bookOpen' },
       { action: 'ask_ai', label: 'AI에게 묻기', icon: 'messageSquare', requiresSelection: true },
       { action: 'region_capture', label: '영역 캡처해서 AI에게 묻기', icon: 'crop' },
     ],

@@ -320,9 +320,12 @@ impl BrowserService {
 
         let _ = self.set_reader_open(Some(tab_id.to_string())).await;
         let html = self.webview.get_page_html(tab_id).await?;
-        Ok(self
+        let extracted = self
             .context_reader
-            .extract_reader_content(&html, &tab.url))
+            .extract_reader_content(&html, &tab.url);
+        // 본문 HTML 수집(수백 ms 소요 가능) 완료 후 main Shell WebView2로 포커스 재확정
+        self.webview.focus_main_window().await;
+        Ok(extracted)
     }
 
     pub async fn list_boosts(&self) -> AppResult<Vec<SiteBoostDto>> {
