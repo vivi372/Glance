@@ -4,8 +4,8 @@ use std::time::Duration;
 use tokio::sync::watch;
 
 use super::{
-    wait_for_cancel, DeltaCallback, LlmClient, StreamChatInput, StreamFinishReason,
-    TestConnectionInput, TestConnectionResult,
+    exaone_fixed_models, wait_for_cancel, DeltaCallback, LlmClient, ModelOptionDto,
+    ProviderType, StreamChatInput, StreamFinishReason, TestConnectionInput, TestConnectionResult,
 };
 use crate::shared::error::{AppError, AppResult};
 
@@ -55,14 +55,43 @@ impl MockLlmClient {
 #[async_trait]
 impl LlmClient for MockLlmClient {
     async fn test_connection(&self, input: &TestConnectionInput) -> AppResult<TestConnectionResult> {
-        if input.model.trim().is_empty() {
-            return Err(AppError::connection_failed("모델 이름을 입력해 주세요."));
+        if input
+            .api_key
+            .as_deref()
+            .map(str::trim)
+            .is_none_or(|k| k.is_empty())
+        {
+            return Err(AppError::connection_failed("API 키를 입력해 주세요."));
         }
 
         if self.should_succeed {
+            let models = match input.provider_type {
+                ProviderType::Google => vec![
+                    ModelOptionDto {
+                        id: "gemini-2.5-flash".to_string(),
+                        display_name: "Gemini 2.5 Flash".to_string(),
+                    },
+                    ModelOptionDto {
+                        id: "gemini-2.5-pro".to_string(),
+                        display_name: "Gemini 2.5 Pro".to_string(),
+                    },
+                ],
+                ProviderType::Anthropic => vec![
+                    ModelOptionDto {
+                        id: "claude-sonnet-4-20250514".to_string(),
+                        display_name: "Claude Sonnet 4".to_string(),
+                    },
+                    ModelOptionDto {
+                        id: "claude-3-5-haiku-20241022".to_string(),
+                        display_name: "Claude 3.5 Haiku".to_string(),
+                    },
+                ],
+                ProviderType::Exaone => exaone_fixed_models(),
+            };
             Ok(TestConnectionResult {
                 ok: true,
                 latency_ms: self.latency_ms,
+                models,
                 message: "연결 테스트에 성공했습니다.".to_string(),
             })
         } else {

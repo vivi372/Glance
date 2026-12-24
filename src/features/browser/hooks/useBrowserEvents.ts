@@ -128,10 +128,6 @@ export async function dispatchContextMenuAction(
       }
       return;
     }
-    case 'translate': {
-      await browserApi.toggleTranslate(payload.tabId);
-      return;
-    }
     case 'close_tab': {
       await browserApi.closeTab(payload.tabId);
       const tabsRes = await browserApi.getTabs({ suppressAutoFeedback: true });
@@ -232,6 +228,27 @@ export function useBrowserEvents(): void {
         'browser:thumbnail_updated',
         (payload) => applyThumbnailUpdated(payload),
       );
+      const u7 = await listenEvent<{ tabId: string; themeColor: string }>(
+        'browser:theme_color_changed',
+        (payload) => {
+          if (payload?.tabId) {
+            useBrowserStore.getState().setThemeColorForTab(payload.tabId, payload.themeColor ?? '');
+          }
+        },
+      );
+      const u8 = await listenEvent<{ previewId?: string | null; url?: string | null }>(
+        'browser:preview_changed',
+        (payload) => {
+          if (payload?.previewId && payload?.url) {
+            useBrowserStore.getState().setMiniPreview({
+              previewId: payload.previewId,
+              url: payload.url,
+            });
+          } else {
+            useBrowserStore.getState().setMiniPreview(null);
+          }
+        },
+      );
 
       if (disposed) {
         u1();
@@ -240,9 +257,11 @@ export function useBrowserEvents(): void {
         u4();
         u5();
         u6();
+        u7();
+        u8();
         return;
       }
-      unlisteners.push(u1, u2, u3, u4, u5, u6);
+      unlisteners.push(u1, u2, u3, u4, u5, u6, u7, u8);
     };
 
     void register();

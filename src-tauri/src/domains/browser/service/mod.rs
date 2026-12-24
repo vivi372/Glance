@@ -1144,14 +1144,19 @@ impl BrowserService {
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
             + 1;
         if !visible {
-            {
+            let active_preview = {
                 let mut guard = self
                     .state
                     .lock()
                     .map_err(|_| AppError::internal_toast("웹뷰 표시 상태를 갱신할 수 없습니다."))?;
                 guard.webview_visible = false;
+                guard.preview.as_ref().map(|p| p.preview_id.clone())
+            };
+            if let Some(pid) = active_preview {
+                self.webview.hide_all_webviews_except(&[pid]).await?;
+            } else {
+                self.webview.hide_all_webviews_except(&[]).await?;
             }
-            self.webview.hide_all_webviews_except(&[]).await?;
             let _ = self.webview.sync_split_bars(false, None, None).await;
             return Ok(true);
         }
@@ -1586,6 +1591,10 @@ impl BrowserService {
 
 
 impl WebviewRuntimeHooks for BrowserService {
+    fn on_download_requested(&self, tab_id: &str, url: &str) {
+        self.start_url_download_detached(tab_id, url);
+    }
+
     fn on_user_gesture(&self, tab_id: &str) {
         if let Ok(mut hist) = self.nav_history.lock() {
             hist.entry(tab_id.to_string())
@@ -1947,13 +1956,16 @@ fn compute_split_bounds(total: ViewportBounds, ratio: f64) -> (ViewportBounds, V
 }
 
 fn compute_preview_bounds(total: ViewportBounds) -> ViewportBounds {
-    let width = (total.width * 0.72).max(MIN_PANE_WIDTH).min(total.width);
-    let height = (total.height * 0.78).max(320.0).min(total.height);
+    let card_w = (total.width * 0.78).min(920.0).max(MIN_PANE_WIDTH).min(total.width);
+    let card_h = (total.height * 0.82).max(360.0).min(total.height);
+    let card_x = total.x + (total.width - card_w) / 2.0;
+    let card_y = total.y + (total.height - card_h) / 2.0;
+    let header_h = 40.0;
     ViewportBounds {
-        x: total.x + (total.width - width) / 2.0,
-        y: total.y + (total.height - height) / 2.0,
-        width,
-        height,
+        x: card_x,
+        y: (card_y + header_h).max(28.0 + header_h),
+        width: card_w,
+        height: (card_h - header_h).max(200.0),
     }
 }
 

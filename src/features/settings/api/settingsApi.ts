@@ -39,8 +39,6 @@ export const settingsApi = {
       'settings_test_connection',
       {
         providerType: req.providerType,
-        baseUrl: req.baseUrl,
-        model: req.model,
         apiKey: req.apiKey,
         role: req.role ?? 'default',
       },
@@ -56,7 +54,6 @@ export const settingsApi = {
       'settings_save_provider',
       {
         providerType: req.providerType,
-        baseUrl: req.baseUrl,
         model: req.model,
         apiKey: req.apiKey,
         setActive: req.setActive,

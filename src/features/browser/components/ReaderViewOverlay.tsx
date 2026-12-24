@@ -1,23 +1,59 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 
 export const ReaderViewOverlay = ({ tab, remoteContent, onExit }: any) => {
   const [serif, setSerif] = useState(false);
   const [sepia, setSepia] = useState(false);
+  const [curtainSettled, setCurtainSettled] = useState(false);
   const displayTitle = remoteContent?.title || tab.title;
   const displaySite = remoteContent?.siteName || tab.domain;
   const displayByline =
     remoteContent?.byline || '작성자 김민수 · 2026년 12월 16일 · 읽기 시간 4분';
 
+  useEffect(() => {
+    const timer = window.setTimeout(() => setCurtainSettled(true), 280);
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onExit?.();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [onExit]);
+
   return (
     <div
+      data-testid="reader-mode-view"
       style={{
-        backgroundColor: sepia ? 'var(--bg-reader-sepia)' : 'var(--bg-sidebar)',
+        backgroundColor: sepia ? 'var(--bg-reader-sepia, #F6EFE2)' : 'var(--bg-sidebar)',
         fontFamily: serif
           ? '"Noto Serif KR", Georgia, "Times New Roman", serif'
           : '"Pretendard Variable", "Inter", -apple-system, sans-serif',
       }}
-      className="h-full w-full overflow-y-auto text-[var(--text-primary)] transition-colors duration-200 select-text"
+      className="relative h-full w-full overflow-y-auto text-[var(--text-primary)] transition-colors duration-200 select-text"
     >
+      {/* 페이퍼 글래스 수직 커튼 + 3줄 미니멀 스켈레톤 */}
+      <div
+        data-testid="reader-paper-curtain"
+        style={{
+          backdropFilter: 'blur(20px) saturate(150%)',
+          WebkitBackdropFilter: 'blur(20px) saturate(150%)',
+          backgroundColor: sepia ? 'rgba(246, 239, 226, 0.92)' : 'rgba(246, 246, 244, 0.9)',
+        }}
+        className={`absolute inset-0 z-30 flex items-center justify-center pointer-events-none transition-opacity duration-200 ${
+          curtainSettled ? 'opacity-0' : 'opacity-100'
+        }`}
+      >
+        <div className="w-full max-w-[540px] px-8 space-y-3">
+          <div className="h-3 w-2/3 rounded bg-[var(--text-primary)]/15" />
+          <div className="h-3 w-full rounded bg-[var(--text-primary)]/10" />
+          <div className="h-3 w-5/6 rounded bg-[var(--text-primary)]/10" />
+        </div>
+      </div>
+
       <div className="sticky top-4 z-20 flex justify-end px-5 pointer-events-none">
         <div className="pointer-events-auto h-9 px-1.5 rounded-full bg-[var(--bg-surface)]/95 ring-1 ring-inset ring-[var(--ring-subtle)] shadow-lg backdrop-blur-sm flex items-center gap-1 text-[11.5px] font-medium">
           <button
@@ -34,7 +70,7 @@ export const ReaderViewOverlay = ({ tab, remoteContent, onExit }: any) => {
               sepia ? 'bg-[var(--bg-dock)] text-[var(--text-on-dock)]' : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
             }`}
           >
-            {sepia ? '세피아' : '기본 배경'}
+            {sepia ? '세피아 해제' : '세피아'}
           </button>
           <span className="w-px h-4 bg-[var(--ring-subtle)] mx-0.5" />
           <button
@@ -47,7 +83,7 @@ export const ReaderViewOverlay = ({ tab, remoteContent, onExit }: any) => {
         </div>
       </div>
 
-      <article className="max-w-[680px] mx-auto px-8 pt-8 pb-28 space-y-6">
+      <article className="max-w-[680px] mx-auto px-8 pt-8 pb-28 space-y-6 glance-reader-rise">
         <header className="space-y-3 pb-6 border-b border-[var(--ring-subtle)]">
           <div className="text-[11.5px] font-medium text-[var(--text-muted)] tracking-[0.02em]">
             {displaySite} · Reader View

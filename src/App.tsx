@@ -219,6 +219,8 @@ export function App() {
       onRemoveDownload: (downloadId) => guardTauri(() => downloads.clearHistory(downloadId)),
       onClearDownloadHistory: () => guardTauri(() => downloads.clearHistory()),
       dockDownloadProgress: downloads.dockProgress,
+      hasUnreadCompletedDownload: downloads.hasUnreadCompleted,
+      onClearUnreadDownload: () => downloads.clearUnreadCompleted(),
       resolvedTheme: generalSettings.resolvedTheme,
       errorByTab,
       loadingByTab,

@@ -54,8 +54,6 @@ pub struct AppSettingsPatch {
 #[serde(rename_all = "camelCase")]
 pub struct ProviderConfigDto {
     pub provider_type: ProviderType,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub base_url: Option<String>,
     pub model: String,
     pub has_api_key: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -65,7 +63,6 @@ pub struct ProviderConfigDto {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct StoredProviderMeta {
-    pub base_url: Option<String>,
     pub model: String,
     #[serde(default)]
     pub last_latency_ms: Option<u64>,
@@ -75,8 +72,6 @@ struct StoredProviderMeta {
 #[serde(rename_all = "camelCase")]
 struct StoredSlotMeta {
     pub provider_type: ProviderType,
-    #[serde(default)]
-    pub base_url: Option<String>,
     #[serde(default)]
     pub model: String,
     #[serde(default)]
@@ -169,7 +164,6 @@ impl SettingsService {
             .is_some_and(|v| !v.trim().is_empty());
         Ok(ProviderConfigDto {
             provider_type: slot_meta.provider_type,
-            base_url: slot_meta.base_url,
             model: slot_meta.model,
             has_api_key,
             last_latency_ms: slot_meta.last_latency_ms,
@@ -255,23 +249,10 @@ impl SettingsService {
         })
     }
 
-    pub async fn test_connection(
-        &self,
-        provider_type: ProviderType,
-        base_url: Option<String>,
-        model: String,
-        api_key: Option<String>,
-    ) -> AppResult<TestConnectionResult> {
-        self.test_connection_for_role(ProviderRole::Default, provider_type, base_url, model, api_key)
-            .await
-    }
-
     pub async fn test_connection_for_role(
         &self,
         role: ProviderRole,
         provider_type: ProviderType,
-        base_url: Option<String>,
-        model: String,
         api_key: Option<String>,
     ) -> AppResult<TestConnectionResult> {
         let resolved_key = match api_key.filter(|k| !k.trim().is_empty()) {
@@ -283,8 +264,6 @@ impl SettingsService {
             .llm
             .test_connection(&TestConnectionInput {
                 provider_type,
-                base_url: base_url.clone(),
-                model: model.clone(),
                 api_key: resolved_key,
             })
             .await?;
@@ -294,8 +273,6 @@ impl SettingsService {
             let settings = build_settings_dto(&map);
             let mut slot = load_slot_meta(&map, &settings, role);
             slot.provider_type = provider_type;
-            slot.model = model.trim().to_string();
-            slot.base_url = base_url.map(|u| u.trim().to_string()).filter(|u| !u.is_empty());
             slot.last_latency_ms = Some(result.latency_ms);
             self.upsert_json(slot_storage_key(role), &slot).await?;
         }
@@ -303,46 +280,24 @@ impl SettingsService {
         Ok(result)
     }
 
-    pub async fn save_provider(
-        &self,
-        provider_type: ProviderType,
-        base_url: Option<String>,
-        model: String,
-        api_key: Option<String>,
-        set_active: bool,
-        trace_id: &str,
-    ) -> AppResult<SaveProviderResult> {
-        self.save_provider_for_role(
-            ProviderRole::Default,
-            provider_type,
-            base_url,
-            model,
-            api_key,
-            set_active,
-            trace_id,
-        )
-        .await
-    }
-
     #[allow(clippy::too_many_arguments)]
     pub async fn save_provider_for_role(
         &self,
         role: ProviderRole,
         provider_type: ProviderType,
-        base_url: Option<String>,
         model: String,
         api_key: Option<String>,
         set_active: bool,
         trace_id: &str,
     ) -> AppResult<SaveProviderResult> {
-        let trimmed_model = model.trim().to_string();
+        let trimmed_model = if provider_type == ProviderType::Exaone {
+            crate::clients::llm::EXAONE_FIXED_MODEL.to_string()
+        } else {
+            model.trim().to_string()
+        };
         if trimmed_model.is_empty() {
-            return Err(AppError::validation_failed("모델 이름을 입력해 주세요."));
+            return Err(AppError::validation_failed("모델을 선택해 주세요."));
         }
-
-        let clean_base_url = base_url
-            .map(|u| u.trim().to_string())
-            .filter(|u| !u.is_empty());
 
         let storage_backend = if let Some(key) = api_key.filter(|k| !k.trim().is_empty()) {
             self.keyring
@@ -357,7 +312,6 @@ impl SettingsService {
         let prev_slot = load_slot_meta(&map, &settings, role);
         let slot_meta = StoredSlotMeta {
             provider_type,
-            base_url: clean_base_url.clone(),
             model: trimmed_model.clone(),
             last_latency_ms: if prev_slot.provider_type == provider_type
                 && prev_slot.model == trimmed_model
@@ -373,7 +327,6 @@ impl SettingsService {
         providers.insert(
             provider_key_name(provider_type),
             StoredProviderMeta {
-                base_url: clean_base_url,
                 model: trimmed_model.clone(),
                 last_latency_ms: slot_meta.last_latency_ms,
             },
@@ -451,11 +404,7 @@ impl SettingsService {
 }
 
 fn provider_key_name(provider: ProviderType) -> String {
-    match provider {
-        ProviderType::OpenaiCompat => "openai_compat".to_string(),
-        ProviderType::Ollama => "ollama".to_string(),
-        ProviderType::Gemini => "gemini".to_string(),
-    }
+    provider.key_name().to_string()
 }
 
 fn keyring_account(provider: ProviderType) -> String {
@@ -494,7 +443,6 @@ fn load_slot_meta(
         let meta = providers.get(&key_name).cloned().unwrap_or_default();
         return StoredSlotMeta {
             provider_type: settings.active_provider,
-            base_url: meta.base_url,
             model: if meta.model.is_empty() {
                 settings.active_model.clone()
             } else {
@@ -504,9 +452,8 @@ fn load_slot_meta(
         };
     }
     StoredSlotMeta {
-        provider_type: ProviderType::Gemini,
-        base_url: None,
-        model: "gemini-2.5-flash".to_string(),
+        provider_type: ProviderType::Google,
+        model: ProviderType::Google.default_model().to_string(),
         last_latency_ms: None,
     }
 }
@@ -536,7 +483,7 @@ fn build_settings_dto(map: &HashMap<String, String>) -> AppSettingsDto {
         auto_switch_vision: parse_or_default(map, "auto_switch_vision", true),
         vision_use_same_as_default: parse_or_default(map, "vision_use_same_as_default", true),
         default_search_engine: parse_or_default(map, "default_search_engine", "google".to_string()),
-        active_provider: parse_or_default(map, "active_provider", ProviderType::OpenaiCompat),
+        active_provider: parse_or_default(map, "active_provider", ProviderType::Google),
         active_model: parse_or_default(map, "active_model", String::new()),
         autonomous_default: parse_or_default(map, "autonomous_default", false),
         always_on_top: parse_or_default(map, "always_on_top", false),

@@ -8,6 +8,7 @@ import { useGlobalShellShortcuts } from './shared/hooks/useGlobalShellShortcuts'
 import { TabSwitcherOverlay } from './features/browser/components/TabSwitcherOverlay';
 import { MiniPopupPreviewOverlay } from './features/browser/components/MiniPopupPreviewOverlay';
 import { FloatingDock } from './features/browser/components/FloatingDock';
+import { AdaptiveAppHeader } from './features/browser/components/AdaptiveAppHeader';
 import { useBrowserShellSync } from './features/browser/hooks/useBrowserShellSync';
 import { useBrowserShellActions } from './features/browser/hooks/useBrowserShellActions';
 import { useBrowserPaneInteractions } from './features/browser/hooks/useBrowserPaneInteractions';
@@ -328,6 +329,19 @@ export function AppShell({ bindings }: { bindings?: Unit6PublishingBindings } = 
   );
 
   const isTauriEnv = Boolean(bindings?.isTauri) && isTauriRuntime();
+  const prevDockAutoHideRef = useRef<boolean | null>(null);
+  useEffect(() => {
+    if (prevDockAutoHideRef.current === null) {
+      prevDockAutoHideRef.current = st.dockAutoHide;
+      return;
+    }
+    if (prevDockAutoHideRef.current !== st.dockAutoHide) {
+      prevDockAutoHideRef.current = st.dockAutoHide;
+      st.showToast(
+        st.dockAutoHide ? '하단 독 자동 숨김을 켰습니다.' : '하단 독 자동 숨김을 껐습니다.',
+      );
+    }
+  }, [st.dockAutoHide, st.showToast]);
   const thumbnailStatusByTab = useBrowserStore((s) => s.thumbnailStatusByTab);
   const thumbnailDataByTab = useBrowserStore((s) => s.thumbnailDataByTab);
   const feedbackToasts = useFeedbackStore((s) => s.toasts);
@@ -373,6 +387,8 @@ export function AppShell({ bindings }: { bindings?: Unit6PublishingBindings } = 
       dockAutoHide: st.dockAutoHide,
       dockVisible,
       activeDownload: st.activeDownload ?? null,
+      dockDownloadProgress: bindings?.dockDownloadProgress ?? null,
+      hasUnreadCompletedDownload: Boolean(bindings?.hasUnreadCompletedDownload),
       isLoadingPage: st.isLoadingPage,
       translatedByTab: bindings?.translatedByTab,
       findResult: bindings?.findResult,
@@ -402,6 +418,8 @@ export function AppShell({ bindings }: { bindings?: Unit6PublishingBindings } = 
     bindings?.translatedByTab,
     bindings?.findResult,
     bindings?.aiOverlay?.overlayState,
+    bindings?.dockDownloadProgress,
+    bindings?.hasUnreadCompletedDownload,
   ]);
 
   const dockReadyRef = useRef(false);
@@ -445,6 +463,15 @@ export function AppShell({ bindings }: { bindings?: Unit6PublishingBindings } = 
           else if (type === 'refresh') ba.handleRefresh();
           else if (type === 'reopenClosedTab') ba.handleReopenClosedTab();
           else if (type === 'toggleSplit') ba.handleToggleSplitMode();
+          else if (type === 'toggleReader') {
+            if (state.readerTabId === state.activeTabId) {
+              void bd?.onCloseReader?.();
+              state.setReaderTabId(null);
+            } else {
+              void bd?.onOpenReader?.(state.activeTabId);
+              state.setReaderTabId(state.activeTabId);
+            }
+          }
           else if (type === 'toggleTranslate') ba.handleToggleTranslate(state.activeTabId);
           else if (type === 'openInternalTab') ba.openInternalTab(payload);
           else if (type === 'openSwitcher') {
@@ -470,6 +497,8 @@ export function AppShell({ bindings }: { bindings?: Unit6PublishingBindings } = 
             } else {
               state.setToast(null);
             }
+          } else if (type === 'clearUnreadDownload') {
+            bd?.onClearUnreadDownload?.();
           }
         },
       );
@@ -497,6 +526,8 @@ export function AppShell({ bindings }: { bindings?: Unit6PublishingBindings } = 
           dockAutoHide: state.dockAutoHide,
           dockVisible: dv,
           activeDownload: state.activeDownload ?? null,
+          dockDownloadProgress: bd?.dockDownloadProgress ?? null,
+          hasUnreadCompletedDownload: Boolean(bd?.hasUnreadCompletedDownload),
           isLoadingPage: state.isLoadingPage,
           translatedByTab: bd?.translatedByTab,
           findResult: bd?.findResult,
@@ -639,13 +670,31 @@ export function AppShell({ bindings }: { bindings?: Unit6PublishingBindings } = 
     }
   }, [isTauriEnv]);
 
+  const activeTabThemeColor = useBrowserStore((s) =>
+    st.activeTabId ? s.themeColorByTab[st.activeTabId] : undefined,
+  );
+  const activeUrl = st.activeTab?.url ?? '';
+  const isActiveInternalPage =
+    activeUrl.startsWith('glance://') || activeUrl === 'about:blank';
+
   return (
     <div
       style={{ ...themeVars, fontFamily: '"Pretendard Variable", "Inter", -apple-system, sans-serif' }}
       onClick={handleShellRootClick}
       onPointerDown={handleShellPointerDown}
-      className="h-screen w-screen overflow-hidden flex flex-col bg-[var(--bg-frame)] text-[var(--text-primary)] select-none"
+      className="h-screen w-screen pt-[28px] overflow-hidden flex flex-col bg-[var(--bg-frame)] text-[var(--text-primary)] select-none"
     >
+      <AdaptiveAppHeader
+        themeColor={activeTabThemeColor}
+        darkMode={st.darkMode}
+        isInternalPage={isActiveInternalPage}
+        alwaysOnTop={st.pinned}
+        onUnpinAlwaysOnTop={() => {
+          void bindings?.onToggleAlwaysOnTop?.(false);
+          void bindings?.onUpdateSettings?.({ alwaysOnTop: false });
+          st.setPinned(false);
+        }}
+      />
       {activeBoostCss && <style>{activeBoostCss}</style>}
 
       {/* 비-Tauri 미리보기 환경 전용 상단 4px 오버레이 로딩바 (Tauri 실창에서는 fx_overlay 창이 Z축 위에서 렌더링) */}
@@ -713,7 +762,12 @@ export function AppShell({ bindings }: { bindings?: Unit6PublishingBindings } = 
         )}
 
         {st.dockAutoHide && !st.tabSwitcherOpen && (
-          <div onMouseEnter={st.revealDockNow} className="absolute bottom-0 left-0 right-0 h-4 z-30" />
+          <div
+            data-testid="dock-reveal-hotspot"
+            onMouseEnter={st.revealDockNow}
+            onMouseMove={st.revealDockNow}
+            className="fixed bottom-0 left-0 right-0 h-5 z-50"
+          />
         )}
 
         {!isTauriEnv && (

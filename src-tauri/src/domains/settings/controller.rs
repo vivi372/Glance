@@ -156,8 +156,6 @@ pub async fn settings_update(
 pub async fn settings_test_connection(
     state: State<'_, AppState>,
     provider_type: ProviderType,
-    base_url: Option<String>,
-    model: String,
     api_key: Option<String>,
     role: Option<ProviderRole>,
 ) -> AppResult<TestConnectionResult> {
@@ -165,12 +163,12 @@ pub async fn settings_test_connection(
     let started = Instant::now();
     let target_role = role.unwrap_or_default();
     let params = format!(
-        "role={target_role:?},provider={provider_type:?},model={model},hasApiKey={}",
+        "role={target_role:?},provider={provider_type:?},hasApiKey={}",
         api_key.as_ref().is_some_and(|k| !k.trim().is_empty())
     );
     match state
         .settings
-        .test_connection_for_role(target_role, provider_type, base_url, model, api_key)
+        .test_connection_for_role(target_role, provider_type, api_key)
         .await
     {
         Ok(res) => {
@@ -179,7 +177,7 @@ pub async fn settings_test_connection(
                 "settings::controller",
                 "settings_test_connection",
                 &params,
-                &format!("ok={}", res.ok),
+                &format!("ok={},models={}", res.ok, res.models.len()),
                 started.elapsed().as_millis(),
             );
             Ok(res)
@@ -202,7 +200,6 @@ pub async fn settings_test_connection(
 pub async fn settings_save_provider(
     state: State<'_, AppState>,
     provider_type: ProviderType,
-    base_url: Option<String>,
     model: String,
     api_key: Option<String>,
     set_active: bool,
@@ -220,7 +217,6 @@ pub async fn settings_save_provider(
         .save_provider_for_role(
             target_role,
             provider_type,
-            base_url,
             model,
             api_key,
             set_active,
@@ -364,4 +360,16 @@ pub async fn settings_upsert_site_permission(
             Err(err)
         }
     }
+}
+
+/// E2E 테스트 전용: 프로바이더별 Mock 엔드포인트 URL을 런타임에 주입/해제한다.
+#[tauri::command]
+pub async fn settings_set_mock_endpoints_for_test(
+    state: State<'_, AppState>,
+    google: Option<String>,
+    anthropic: Option<String>,
+    exaone: Option<String>,
+) -> AppResult<()> {
+    state.llm_client.set_mock_endpoints(google, anthropic, exaone);
+    Ok(())
 }

@@ -22,22 +22,12 @@ export const NAV_SECTIONS: Array<{ id: SettingsSectionId; label: string; icon: a
 ];
 
 export const PROVIDER_OPTIONS: Array<{ value: ProviderType; label: string }> = [
-  { value: 'openai_compat', label: 'OpenAI 호환' },
-  { value: 'ollama', label: '로컬 Ollama' },
-  { value: 'gemini', label: 'Google Gemini' },
+  { value: 'google', label: 'Google (Gemini)' },
+  { value: 'anthropic', label: 'Anthropic (Claude)' },
+  { value: 'exaone', label: 'EXAONE' },
 ];
 
-export const MODEL_PRESETS: Record<ProviderType, string[]> = {
-  openai_compat: ['k-exaone-2.5', 'gpt-4o', 'claude-3.7-sonnet', 'gpt-4.1-mini'],
-  ollama: ['llama3.3:70b', 'qwen2.5-coder:32b', 'gemma3:12b', 'deepseek-r1:14b'],
-  gemini: ['gemini-2.5-pro', 'gemini-2.5-flash', 'gemini-2.0-flash'],
-};
-
-export const VISION_PRESETS: Record<ProviderType, string[]> = {
-  gemini: ['gemini-2.5-flash', 'gemini-2.5-pro'],
-  openai_compat: ['gpt-4o', 'claude-3.7-sonnet', 'gpt-4.1-mini'],
-  ollama: ['llama3.2-vision:11b', 'gemma3:12b', 'llava:13b'],
-};
+export const EXAONE_FIXED_MODEL = 'k-exaone';
 
 export const SEARCH_ENGINE_OPTIONS = [
   { value: 'google', label: 'Google', domain: 'google.com' },

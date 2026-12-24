@@ -23,8 +23,6 @@ export function useProviderSettings() {
   const testConnection = useCallback(
     async (params: {
       providerType: ProviderType;
-      baseUrl?: string;
-      model: string;
       apiKey?: string;
       role?: ProviderRole;
     }) => {
@@ -53,7 +51,6 @@ export function useProviderSettings() {
   const saveProvider = useCallback(
     async (params: {
       providerType: ProviderType;
-      baseUrl?: string;
       model: string;
       apiKey?: string;
       setActive: boolean;

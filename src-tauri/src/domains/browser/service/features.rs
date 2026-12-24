@@ -402,12 +402,12 @@ impl BrowserService {
             ));
         }
 
-        let raw_file_name = if save_type == "image" {
+        let raw_file_name = if save_type == "image" || save_type == "file" {
             parsed
                 .path_segments()
                 .and_then(|mut s| s.next_back())
                 .filter(|name| !name.is_empty())
-                .unwrap_or("image.png")
+                .unwrap_or(if save_type == "image" { "image.png" } else { "download.bin" })
                 .to_string()
         } else if save_type == "page" {
             format!("page-{}.html", Uuid::new_v4().simple())
@@ -455,64 +455,86 @@ impl BrowserService {
                 }
             }
         } else {
-            let cancel_flag = Arc::new(AtomicBool::new(false));
-            if let Ok(mut guard) = self.download_cancellations.lock() {
-                guard.insert(download.id.clone(), Arc::clone(&cancel_flag));
-            }
-            let emitter = Arc::clone(&self.emitter);
-            let dl_snapshot = download.clone();
-            let progress_cb = Arc::new(move |received: u64, total: Option<u64>| {
-                let mut progress_dto = dl_snapshot.clone();
-                progress_dto.received_bytes = received as i64;
-                progress_dto.total_bytes = total.map(|t| t as i64);
-                emitter.emit_download_updated(DownloadUpdatedEvent {
-                    download: progress_dto,
-                });
-            });
-
-            let dl_res = self
-                .download
-                .download_url(&source_url, &save_path, Arc::clone(&cancel_flag), progress_cb)
-                .await;
-
-            if let Ok(mut guard) = self.download_cancellations.lock() {
-                guard.remove(&download.id);
-            }
-
-            match dl_res {
-                Ok(written) => {
-                    self.repo
-                        .update_download_state(
-                            &download.id,
-                            "completed",
-                            written as i64,
-                            Some(written as i64),
-                            None,
-                        )
-                        .await?
-                }
-                Err(err) => {
-                    let status = if cancel_flag.load(Ordering::SeqCst) {
-                        "cancelled"
-                    } else {
-                        "failed"
-                    };
-                    let failed = self
-                        .repo
-                        .update_download_state(&download.id, status, 0, None, Some(&err.message))
-                        .await?;
-                    self.emitter.emit_download_updated(DownloadUpdatedEvent {
-                        download: failed,
-                    });
-                    return Err(err);
-                }
-            }
+            let result_dto = execute_streaming_download(
+                &self.repo,
+                &self.download,
+                &self.emitter,
+                Some(&self.download_cancellations),
+                &download,
+                &source_url,
+                &save_path,
+            )
+            .await?;
+            result_dto
         };
 
         self.emitter.emit_download_updated(DownloadUpdatedEvent {
             download: result_dto.clone(),
         });
         Ok(result_dto)
+    }
+
+    /// 웹뷰 `<a download>` 등에서 발생한 다운로드 요청을 비동기 워커로 위임해 진행률·완료를 추적한다.
+    pub fn start_url_download_detached(&self, tab_id: &str, url: &str) {
+        let Ok(parsed) = Url::parse(url.trim()) else {
+            return;
+        };
+        if !matches!(parsed.scheme(), "http" | "https") {
+            return;
+        }
+        let raw_file_name = parsed
+            .path_segments()
+            .and_then(|mut s| s.next_back())
+            .filter(|name| !name.is_empty())
+            .unwrap_or("download.bin")
+            .to_string();
+        let file_name = sanitize_file_name(&raw_file_name);
+        let Ok(save_path) = self.download.resolve_download_path(&file_name) else {
+            return;
+        };
+        let save_path_str = save_path.to_string_lossy().to_string();
+        let repo = self.repo.clone();
+        let download_client = Arc::clone(&self.download);
+        let emitter = Arc::clone(&self.emitter);
+        let tab = tab_id.to_string();
+        let source_url = url.trim().to_string();
+
+        tauri::async_runtime::spawn(async move {
+            let download = match repo
+                .create_download(Some(&tab), &source_url, &file_name, &save_path_str)
+                .await
+            {
+                Ok(d) => d,
+                Err(err) => {
+                    crate::shared::logger::log_error("browser::download", "create_download_failed", &err.message);
+                    return;
+                }
+            };
+            emitter.emit_download_updated(DownloadUpdatedEvent {
+                download: download.clone(),
+            });
+            match execute_streaming_download(
+                &repo,
+                &download_client,
+                &emitter,
+                None,
+                &download,
+                &source_url,
+                &save_path,
+            )
+            .await
+            {
+                Ok(result_dto) => {
+                    crate::shared::logger::log_info("browser::download", "download_completed", &format!("id={},status={}", result_dto.id, result_dto.status));
+                    emitter.emit_download_updated(DownloadUpdatedEvent {
+                        download: result_dto,
+                    });
+                }
+                Err(err) => {
+                    crate::shared::logger::log_error("browser::download", "download_failed", &err.message);
+                }
+            }
+        });
     }
 
     pub async fn open_external(&self, url: &str) -> AppResult<bool> {
@@ -775,6 +797,70 @@ impl BrowserService {
             if let Some(handle) = guard.remove(tab_id) {
                 handle.abort();
             }
+        }
+    }
+}
+
+async fn execute_streaming_download(
+    repo: &crate::domains::browser::repository::BrowserRepository,
+    download_client: &Arc<dyn crate::clients::download::DownloadClient>,
+    emitter: &Arc<dyn super::BrowserEventEmitter>,
+    cancellations: Option<&std::sync::Mutex<std::collections::HashMap<String, Arc<AtomicBool>>>>,
+    download: &DownloadDto,
+    source_url: &str,
+    save_path: &Path,
+) -> AppResult<DownloadDto> {
+    let cancel_flag = Arc::new(AtomicBool::new(false));
+    if let Some(map) = cancellations {
+        if let Ok(mut guard) = map.lock() {
+            guard.insert(download.id.clone(), Arc::clone(&cancel_flag));
+        }
+    }
+    let emitter_clone = Arc::clone(emitter);
+    let dl_snapshot = download.clone();
+    let progress_cb = Arc::new(move |received: u64, total: Option<u64>| {
+        let mut progress_dto = dl_snapshot.clone();
+        progress_dto.received_bytes = received as i64;
+        progress_dto.total_bytes = total.map(|t| t as i64);
+        emitter_clone.emit_download_updated(DownloadUpdatedEvent {
+            download: progress_dto,
+        });
+    });
+
+    let dl_res = download_client
+        .download_url(source_url, save_path, Arc::clone(&cancel_flag), progress_cb)
+        .await;
+
+    if let Some(map) = cancellations {
+        if let Ok(mut guard) = map.lock() {
+            guard.remove(&download.id);
+        }
+    }
+
+    match dl_res {
+        Ok(written) => {
+            repo.update_download_state(
+                &download.id,
+                "completed",
+                written as i64,
+                Some(written as i64),
+                None,
+            )
+            .await
+        }
+        Err(err) => {
+            let status = if cancel_flag.load(Ordering::SeqCst) {
+                "cancelled"
+            } else {
+                "failed"
+            };
+            let failed = repo
+                .update_download_state(&download.id, status, 0, None, Some(&err.message))
+                .await?;
+            emitter.emit_download_updated(DownloadUpdatedEvent {
+                download: failed,
+            });
+            Err(err)
         }
     }
 }

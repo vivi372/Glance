@@ -126,6 +126,24 @@ impl TauriWebviewController {
     }
 }
 
+const HEADER_HEIGHT_PX: f64 = 28.0;
+
+/// 메인 창 최상단 28px 어댑티브 앱 헤더 아래에 자식 웹뷰를 정렬한다.
+fn offset_below_header(bounds: ViewportBounds) -> ViewportBounds {
+    let y = if bounds.y < HEADER_HEIGHT_PX {
+        HEADER_HEIGHT_PX
+    } else {
+        bounds.y
+    };
+    let delta = (y - bounds.y).max(0.0);
+    ViewportBounds {
+        x: bounds.x,
+        y,
+        width: bounds.width.max(1.0),
+        height: (bounds.height - delta).max(1.0),
+    }
+}
+
 #[async_trait]
 impl WebviewController for TauriWebviewController {
     async fn ensure_tab_webview(
@@ -135,6 +153,7 @@ impl WebviewController for TauriWebviewController {
         bounds: ViewportBounds,
         visible: bool,
     ) -> AppResult<bool> {
+        let bounds = offset_below_header(bounds);
         let _create_guard = self.webview_create_lock.lock().await;
         if let Some(existing) = self.child_webview(webview_id) {
             let _ = existing.set_position(LogicalPosition::new(bounds.x, bounds.y));
@@ -190,12 +209,15 @@ impl WebviewController for TauriWebviewController {
         let theme_for_load = Arc::clone(&self.resolved_theme);
 
         let app_for_popup = self.app_handle.clone();
+        let app_for_req = self.app_handle.clone();
         let tab_for_popup = webview_id.to_string();
 
         let hooks_for_req = Arc::clone(&self.hooks);
         let hosts_for_req = Arc::clone(&self.tab_hosts);
         let tab_for_req = webview_id.to_string();
         let ctx_token_for_req = ctx_token.clone();
+        let hooks_for_dl = Arc::clone(&self.hooks);
+        let tab_for_dl = webview_id.to_string();
         let initial_bg = if self.current_theme() == "dark" {
             tauri::window::Color(20, 20, 19, 255)
         } else {
@@ -499,6 +521,25 @@ impl WebviewController for TauriWebviewController {
                                 }
                             }
                         }
+                    } else if nav_url.host_str() == Some("theme-color") {
+                        let mut token: Option<String> = None;
+                        let mut color = String::new();
+                        for (k, v) in nav_url.query_pairs() {
+                            match k.as_ref() {
+                                "token" => token = Some(v.into_owned()),
+                                "color" => color = v.into_owned(),
+                                _ => {}
+                            }
+                        }
+                        if token.as_deref() == Some(ctx_token.as_str()) {
+                            let _ = app_for_nav.emit(
+                                "browser:theme_color_changed",
+                                serde_json::json!({
+                                    "tabId": tab_for_nav,
+                                    "themeColor": color,
+                                }),
+                            );
+                        }
                     }
                     return false;
                 }
@@ -564,7 +605,7 @@ impl WebviewController for TauriWebviewController {
                         .map(|g| g.clone())
                         .unwrap_or_else(|_| "light".to_string());
                     let theme_script = format!(
-                        "window.__GLANCE_SET_THEME__ && window.__GLANCE_SET_THEME__('{current_theme}');"
+                        "window.__GLANCE_SET_THEME__ && window.__GLANCE_SET_THEME__('{current_theme}'); window.__GLANCE_REPORT_THEME_COLOR__ && window.__GLANCE_REPORT_THEME_COLOR__(true);"
                     );
                     let _ = webview.eval(&theme_script);
                     if let Ok(guard) = hooks_for_load.read() {
@@ -592,6 +633,73 @@ impl WebviewController for TauriWebviewController {
             })
             .on_web_resource_request(move |req, resp| {
                 let req_url = req.uri().to_string();
+                if req_url.starts_with("https://glance-cmd.invalid/context-menu") {
+                    if let Ok(parsed_req) = Url::parse(&req_url) {
+                        let mut token: Option<String> = None;
+                        let mut action: Option<String> = None;
+                        let mut link_url: Option<String> = None;
+                        let mut image_url: Option<String> = None;
+                        let mut selected_text: Option<String> = None;
+                        for (k, v) in parsed_req.query_pairs() {
+                            match k.as_ref() {
+                                "token" => token = Some(v.into_owned()),
+                                "action" => action = Some(v.into_owned()),
+                                "linkUrl" => link_url = Some(v.into_owned()),
+                                "imageUrl" => image_url = Some(v.into_owned()),
+                                "selectedText" => selected_text = Some(v.into_owned()),
+                                _ => {}
+                            }
+                        }
+                        if token.as_deref() == Some(ctx_token_for_req.as_str()) {
+                            if let (Some(act), Ok(guard)) = (action, hooks_for_req.read()) {
+                                if let Some(hooks) = guard.as_ref() {
+                                    if act == "ask_ai" {
+                                        if let Some(sel) = selected_text
+                                            .map(|s| s.trim().chars().take(500).collect::<String>())
+                                            .filter(|s| !s.is_empty())
+                                        {
+                                            hooks.on_selection_asked(&tab_for_req, &sel);
+                                        }
+                                    } else {
+                                        hooks.on_context_menu_action(
+                                            &tab_for_req,
+                                            &act,
+                                            link_url,
+                                            image_url,
+                                        );
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    *resp.status_mut() = tauri::http::StatusCode::NO_CONTENT;
+                    *resp.body_mut() = std::borrow::Cow::Borrowed(&[]);
+                    return;
+                }
+                if req_url.starts_with("https://glance-theme.invalid/") {
+                    if let Ok(parsed_req) = Url::parse(&req_url) {
+                        let valid_tok = parsed_req
+                            .query_pairs()
+                            .any(|(k, v)| k == "token" && v == ctx_token_for_req.as_str());
+                        if valid_tok {
+                            let color = parsed_req
+                                .query_pairs()
+                                .find(|(k, _)| k == "color")
+                                .map(|(_, v)| v.to_string())
+                                .unwrap_or_default();
+                            let _ = app_for_req.emit(
+                                "browser:theme_color_changed",
+                                serde_json::json!({
+                                    "tabId": tab_for_req,
+                                    "themeColor": color,
+                                }),
+                            );
+                        }
+                    }
+                    *resp.status_mut() = tauri::http::StatusCode::NO_CONTENT;
+                    *resp.body_mut() = std::borrow::Cow::Borrowed(&[]);
+                    return;
+                }
                 if req_url.starts_with("https://glance-gesture.invalid/") {
                     if let Ok(parsed_req) = Url::parse(&req_url) {
                         let valid_tok = parsed_req
@@ -623,6 +731,20 @@ impl WebviewController for TauriWebviewController {
                     *resp.status_mut() = tauri::http::StatusCode::FORBIDDEN;
                     *resp.body_mut() = std::borrow::Cow::Borrowed(&[]);
                 }
+            })
+            .on_download(move |_webview, event| {
+                if let tauri::webview::DownloadEvent::Requested { url, .. } = event {
+                    let url_str = url.as_str().to_string();
+                    if url_str.starts_with("http://") || url_str.starts_with("https://") {
+                        if let Ok(guard) = hooks_for_dl.read() {
+                            if let Some(hooks) = guard.as_ref() {
+                                hooks.on_download_requested(&tab_for_dl, &url_str);
+                                return false;
+                            }
+                        }
+                    }
+                }
+                true
             });
 
         let webview = main_win
@@ -665,6 +787,7 @@ impl WebviewController for TauriWebviewController {
     }
 
     async fn set_webview_bounds(&self, webview_id: &str, bounds: ViewportBounds) -> AppResult<()> {
+        let bounds = offset_below_header(bounds);
         if let Some(webview) = self.child_webview(webview_id) {
             webview
                 .set_position(LogicalPosition::new(bounds.x, bounds.y))

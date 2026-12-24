@@ -167,14 +167,11 @@ export interface Unit6PublishingBindings {
   onTestProviderConnection?: (params: {
     role?: ProviderRole;
     providerType: ProviderType;
-    baseUrl?: string;
-    model: string;
     apiKey?: string;
   }) => Promise<SettingsTestConnectionResponse | undefined> | void;
   onSaveProvider?: (params: {
     role?: ProviderRole;
     providerType: ProviderType;
-    baseUrl?: string;
     model: string;
     apiKey?: string;
     setActive: boolean;
@@ -185,6 +182,8 @@ export interface Unit6PublishingBindings {
   onRemoveDownload?: (downloadId: string) => Promise<void> | void;
   onClearDownloadHistory?: () => Promise<void> | void;
   dockDownloadProgress?: number | null;
+  hasUnreadCompletedDownload?: boolean;
+  onClearUnreadDownload?: () => void;
   resolvedTheme?: ResolvedTheme;
   errorByTab?: Record<string, string | undefined>;
   loadingByTab?: Record<string, boolean>;

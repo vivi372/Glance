@@ -158,11 +158,13 @@ export function GlanceDropdown<T extends string>({
   value,
   onChange,
   widthClass = 'w-44',
+  testId,
 }: {
   options: Array<{ value: T; label: string }>;
   value: T;
   onChange: (next: T) => void;
   widthClass?: string;
+  testId?: string;
 }) {
   const [open, setOpen] = useState(false);
   const wrapRef = useRef<HTMLDivElement | null>(null);
@@ -182,6 +184,7 @@ export function GlanceDropdown<T extends string>({
     <div ref={wrapRef} className={`relative ${widthClass}`}>
       <button
         type="button"
+        data-testid={testId}
         onClick={() => setOpen((v) => !v)}
         className={`w-full h-9 px-3 rounded-[10px] text-[12.5px] font-medium text-[var(--text-primary)] flex items-center justify-between gap-2 transition-all active:scale-[0.985] cursor-pointer ${
           open
@@ -206,6 +209,7 @@ export function GlanceDropdown<T extends string>({
               <button
                 key={opt.value}
                 type="button"
+                data-testid={testId ? `${testId}-option` : undefined}
                 onClick={() => {
                   onChange(opt.value);
                   setOpen(false);
@@ -396,10 +400,12 @@ export function MorphingTestButton({
   status,
   latencyMs,
   onTest,
+  testId,
 }: {
   status: 'idle' | 'testing' | 'success' | 'error';
   latencyMs?: number | null;
   onTest: () => void;
+  testId?: string;
 }) {
   const isTesting = status === 'testing';
   const isSuccess = status === 'success';
@@ -407,6 +413,7 @@ export function MorphingTestButton({
   return (
     <button
       type="button"
+      data-testid={testId}
       disabled={isTesting}
       onClick={onTest}
       style={{
@@ -430,7 +437,7 @@ export function MorphingTestButton({
           <span className="whitespace-nowrap tabular-nums">연결됨 · {latencyMs ?? 0}ms</span>
         </>
       ) : status === 'error' ? (
-        <span className="whitespace-nowrap">재시도</span>
+        <span className="whitespace-nowrap">연결 실패 · 재시도</span>
       ) : (
         <span className="whitespace-nowrap">연결 테스트</span>
       )}
@@ -504,6 +511,7 @@ export function MiniBrowserPreview({
           }`}
         >
           <div
+            data-testid="settings-preview-pin-badge"
             style={{
               opacity: alwaysOnTop ? 1 : 0,
               transform: alwaysOnTop ? 'scale(1)' : 'scale(0.8)',

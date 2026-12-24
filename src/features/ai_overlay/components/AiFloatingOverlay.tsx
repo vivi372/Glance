@@ -239,7 +239,7 @@ export function AiFloatingOverlay({
         >
           {/* (c) 축소형 상태 표시줄 (+ 플랜 실행 중 실시간 체크리스트 드롭다운) */}
           {aiStage === 'status' && (
-            <div className="relative rounded-2xl bg-[var(--bg-dock)] text-[var(--text-on-dock)] shadow-2xl overflow-hidden">
+            <div className="relative rounded-2xl glance-glass-frost text-[var(--text-primary)] overflow-hidden">
               <div className="absolute top-0 inset-x-0 h-[1.5px] overflow-hidden bg-white/10">
                 <div className="w-1/2 h-full bg-gradient-to-r from-transparent via-[#3B82F6] to-transparent glance-top-shimmer" />
               </div>
@@ -324,7 +324,11 @@ export function AiFloatingOverlay({
 
           {/* (d) 컴팩트 마크다운 결과 오버레이 (+ ErrorOrAborted 부분 응답·플랜 상태·복구 액션) */}
           {aiStage === 'result' && resultContent && (
-            <div className="rounded-xl bg-[var(--bg-surface)] ring-1 ring-inset ring-[var(--ring-subtle)] shadow-2xl overflow-hidden backdrop-blur-md">
+            <div
+              data-testid="ai-result-overlay"
+              data-dimmed={isResultReceded ? 'true' : 'false'}
+              className="rounded-xl glance-glass-frost ring-1 ring-inset ring-[var(--ring-subtle)] overflow-hidden"
+            >
               <div
                 onMouseEnter={() => setResultFocused(true)}
                 onMouseDown={handleDragAiStart}
@@ -510,8 +514,14 @@ export function AiFloatingOverlay({
           {(aiStage === 'command' || aiStage === 'plan' || aiStage === 'interview') && (
             <div
               key={cmdAiMode ? `ai-box-${aiSweepKey}` : 'search-box'}
+              data-testid="ai-command-surface"
+              style={
+                cmdAiMode
+                  ? { border: '1.5px solid #2563EB' }
+                  : undefined
+              }
               className={`relative p-[1.5px] rounded-xl overflow-visible shadow-2xl ${
-                cmdAiMode ? 'bg-[var(--accent-signal)]/35' : 'bg-[var(--ring-subtle)]'
+                cmdAiMode ? 'glance-glass-frost' : 'bg-[var(--ring-subtle)]'
               }`}
             >
               {/* 800ms 광학 엣지 스윕 전용 클립 레이어 */}

@@ -17,6 +17,7 @@ import {
   Command,
   Bookmark,
   Clock,
+  BookOpen,
 } from 'lucide-react';
 
 export function FloatingDock({
@@ -39,9 +40,9 @@ export function FloatingDock({
   handleRefresh,
   handleReopenClosedTab,
   handleToggleSplitMode,
-  handleToggleTranslate,
   isLoadingPage,
   navigateToUrl,
+  onToggleReaderMode,
   openInternalTab,
   pinned,
   revealDockNow,
@@ -199,6 +200,18 @@ export function FloatingDock({
                 </span>
                 <span className="font-mono text-[10px] text-[var(--text-muted)]">Ctrl+K</span>
               </button>
+              <button
+                onClick={() => {
+                  setDockMoreOpen(false);
+                  onToggleReaderMode?.();
+                }}
+                className="w-full h-8 px-2.5 rounded-lg flex items-center justify-between hover:bg-[var(--bg-subtle)]"
+              >
+                <span className="inline-flex items-center gap-2">
+                  <BookOpen className="w-3.5 h-3.5 text-[var(--text-muted)]" strokeWidth={1.5} />
+                  리더 모드
+                </span>
+              </button>
               {/* 화면 분할(2-Pane) 임시 비활성화 */}
               {false && (
                 <button
@@ -319,10 +332,12 @@ export function FloatingDock({
             </div>
           )}
 
-          {/* 반전 고대비 알약형 독 */}
+          {/* 반전 고대비 알약형 독 (고밀도 스모크 다크 글래스) */}
           <div
+            data-testid="floating-dock-pill"
+            data-unread-dl={bindings?.hasUnreadCompletedDownload ? 'true' : 'false'}
             onClick={(e) => e.stopPropagation()}
-            className="h-10 px-2 rounded-full bg-[var(--bg-dock)] text-[var(--text-on-dock)] shadow-xl flex items-center gap-1"
+            className="h-10 px-2 rounded-full glance-glass-smoke text-[#F4F4F2] flex items-center gap-1 transition-transform duration-200 hover:-translate-y-0.5"
           >
             <button
               onClick={() => {
@@ -347,6 +362,10 @@ export function FloatingDock({
 
             {dockExpanded ? (
               <form
+                data-testid="dock-address-expand"
+                style={{
+                  transition: 'width 280ms cubic-bezier(0.34, 1.45, 0.64, 1)',
+                }}
                 onSubmit={(e) => {
                   e.preventDefault();
                   if (suggestionIdx >= 0 && autocompleteData.list[suggestionIdx]) {
@@ -383,7 +402,7 @@ export function FloatingDock({
                     }}
                     onBlur={handleAddressBlur}
                     placeholder="URL 입력 또는 검색"
-                    className="relative z-10 w-full bg-transparent text-[12px] tracking-[-0.01em] text-[var(--text-on-dock)] placeholder:opacity-50 focus:outline-none select-text"
+                    className="relative z-10 w-full bg-transparent text-[12px] tracking-[-0.01em] text-[#F4F4F2] placeholder:text-[#F4F4F2]/55 focus:outline-none select-text"
                   />
                 </div>
                 <button type="submit" className="hidden" aria-hidden="true" tabIndex={-1} />
@@ -406,15 +425,6 @@ export function FloatingDock({
                 >
                   <span className="truncate">{activeTab.domain || 'URL 입력'}</span>
                 </button>
-
-                {activeTab.translated && (
-                  <button
-                    onClick={() => handleToggleTranslate(activeTabId)}
-                    className="inline-flex items-center h-5 px-1.5 rounded bg-white/15 text-[10.5px] leading-none font-medium hover:bg-white/25"
-                  >
-                    원문
-                  </button>
-                )}
 
                 <div className="w-6 h-6 flex items-center justify-center shrink-0">
                   <button
@@ -462,13 +472,18 @@ export function FloatingDock({
               title="탭 스위처 (Ctrl+Tab)"
               className="w-7 h-7 rounded-full flex items-center justify-center hover:bg-white/10"
             >
-              <span className="w-[18px] h-[18px] rounded-[5px] border-[1.5px] border-current flex items-center justify-center text-[10.5px] font-semibold leading-none">
+              <span
+                data-testid="dock-tab-counter"
+                style={{ fontVariantNumeric: 'tabular-nums' }}
+                className="w-[18px] h-[18px] rounded-[5px] border-[1.5px] border-current flex items-center justify-center text-[10.5px] font-semibold leading-none tabular-nums"
+              >
                 {tabs.length}
               </span>
             </button>
 
-            {(activeDownload || typeof bindings?.dockDownloadProgress === 'number') && (
+            {activeDownload || typeof bindings?.dockDownloadProgress === 'number' ? (
               <button
+                data-testid="dock-download-progress-btn"
                 onClick={() => openInternalTab('downloads')}
                 title={`다운로드 중 ${
                   typeof bindings?.dockDownloadProgress === 'number'
@@ -505,7 +520,23 @@ export function FloatingDock({
                   />
                 </svg>
               </button>
-            )}
+            ) : bindings?.hasUnreadCompletedDownload ? (
+              <button
+                data-testid="dock-download-unread-btn"
+                onClick={() => {
+                  bindings?.onClearUnreadDownload?.();
+                  openInternalTab('downloads');
+                }}
+                title="다운로드 완료 (클릭하여 확인)"
+                className="relative w-7 h-7 rounded-full flex items-center justify-center opacity-85 hover:opacity-100 hover:bg-white/10 active:scale-[0.95] transition-transform cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5" strokeWidth={1.5} />
+                <span
+                  data-testid="dock-download-unread-dot"
+                  className="absolute top-1 right-1 w-1.5 h-1.5 rounded-full bg-[#2563EB]"
+                />
+              </button>
+            ) : null}
 
             <button
               onClick={() => setDockMoreOpen((v: any) => !v)}

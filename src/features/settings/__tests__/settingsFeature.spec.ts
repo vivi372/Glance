@@ -15,14 +15,14 @@ describe('settings feature', () => {
       { ...DEFAULT_APP_SETTINGS, theme: 'system', dockAutoHide: true },
       'light',
       {
-        providerType: 'openai_compat',
-        model: 'gpt-4o-mini',
+        providerType: 'google',
+        model: 'gemini-2.5-flash',
         hasApiKey: true,
         lastLatencyMs: 120,
       },
       {
-        providerType: 'gemini',
-        model: 'gemini-2.5-flash',
+        providerType: 'anthropic',
+        model: 'claude-sonnet-4-20250514',
         hasApiKey: false,
       },
     );
@@ -33,7 +33,7 @@ describe('settings feature', () => {
     expect(state.settings.dockAutoHide).toBe(true);
     expect(state.defaultProvider.hasApiKey).toBe(true);
     expect(state.defaultProvider.lastLatencyMs).toBe(120);
-    expect(state.visionProvider.providerType).toBe('gemini');
+    expect(state.visionProvider.providerType).toBe('anthropic');
     expect('apiKey' in state.defaultProvider).toBe(false);
   });
 
@@ -54,9 +54,8 @@ describe('settings feature', () => {
     });
     const saved = await settingsApi.saveProvider(
       {
-        providerType: 'openai_compat',
-        baseUrl: 'https://api.openai.com/v1',
-        model: 'gpt-4o-mini',
+        providerType: 'google',
+        model: 'gemini-2.5-flash',
         apiKey: 'sk-test-1234',
         setActive: true,
         role: 'default',
@@ -113,7 +112,7 @@ describe('settings feature', () => {
     });
     await expect(
       settingsApi.testConnection(
-        { providerType: 'openai_compat', model: 'gpt-4o-mini', apiKey: 'bad' },
+        { providerType: 'google', apiKey: 'bad' },
         { invoker },
       ),
     ).rejects.toBeInstanceOf(IpcAppError);

@@ -46,7 +46,6 @@ export function useShellCommandSearch({
   setAiPos,
   assignActivePaneTab,
   navigateToUrl,
-  handleToggleTranslate,
   handleToggleSplitMode,
   openInternalTab,
   showToast,
@@ -55,7 +54,6 @@ export function useShellCommandSearch({
     if (cmdAiMode) return [];
     const q = cmdQuery.trim().toLowerCase();
     const browserActions = [
-      { id: 'translate', label: activeTab?.translated ? '원문 보기' : '페이지 번역', sub: '브라우저 액션', badge: '실행' },
       { id: 'reader', label: '리더 모드 전환', sub: '브라우저 액션', badge: '실행' },
       { id: 'distraction-exception', label: '방해 요소 숨기기 예외 추가', sub: '브라우저 액션', badge: '실행' },
       { id: 'boosts', label: 'Boosts 실행 및 관리', sub: '브라우저 액션', badge: '실행' },
@@ -84,8 +82,7 @@ export function useShellCommandSearch({
       setAiStage('closed');
     } else if (item.kind === 'action') {
       const id = item.actionId;
-      if (id === 'translate') handleToggleTranslate(activeTabId);
-      else if (id === 'reader') {
+      if (id === 'reader') {
         if (readerTabId) {
           void bindings?.onCloseReader?.();
           setReaderTabId(null);

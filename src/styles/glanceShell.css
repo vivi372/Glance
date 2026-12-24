@@ -160,3 +160,139 @@
   0% { transform: translateX(-100%); }
   100% { transform: translateX(0); }
 }
+
+/* ============================================================================
+ * Glance 3층 광학 글래스 시스템 & 공통 물리 모션 토큰 (REQ-12 ~ REQ-20)
+ * ============================================================================ */
+:root {
+  --ease-spring-out: cubic-bezier(0.34, 1.4, 0.64, 1);
+  --ease-fluid-settle: cubic-bezier(0.22, 1, 0.36, 1);
+  --duration-press: 100ms;
+}
+
+/* 독립 Overlay Window: 하단 컨트롤 독 & 연동 토스트 (고밀도 스모크 다크 글래스, DWM 블러 미사용) */
+.glance-glass-smoke {
+  background: rgba(20, 20, 19, 0.90);
+  color: #F4F4F2;
+  border-top: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: 0 18px 44px rgba(0, 0, 0, 0.36), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+/* 독립 Overlay Window: Ctrl+K 커맨드 바 & AI 결과 오버레이 (고밀도 프로스트 글래스) */
+.glance-glass-frost {
+  background: rgba(246, 246, 244, 0.92);
+  box-shadow: 0 20px 48px rgba(20, 20, 19, 0.18), inset 0 0 0 1px rgba(20, 20, 19, 0.08);
+}
+.dark .glance-glass-frost,
+[data-theme="dark"] .glance-glass-frost {
+  background: rgba(20, 20, 19, 0.91);
+  box-shadow: 0 22px 52px rgba(0, 0, 0, 0.55), inset 0 0 0 1px rgba(255, 255, 255, 0.10);
+}
+
+/* Shell UI: 스냅샷 기반 리얼 글래스 전환 커튼 */
+.glance-curtain-glass {
+  backdrop-filter: blur(28px) saturate(185%);
+  -webkit-backdrop-filter: blur(28px) saturate(185%);
+}
+
+/* 1.5px 코발트 광학 글로우 플래시 (저장 성공 / 다운로드 완료) */
+@keyframes glanceOpticalGlowFlash {
+  0% { box-shadow: 0 0 0 1.5px rgba(37, 99, 235, 0.9), 0 0 18px rgba(37, 99, 235, 0.32); }
+  100% { box-shadow: 0 0 0 1.5px rgba(37, 99, 235, 0), 0 0 0 rgba(37, 99, 235, 0); }
+}
+.glance-optical-glow-flash {
+  animation: glanceOpticalGlowFlash 900ms var(--ease-fluid-settle) forwards;
+}
+
+/* 미니 프리뷰 Origin-Aware 스프링 등장 */
+@keyframes glancePreviewPop {
+  0% { opacity: 0; transform: scale(0.92) translateY(8px); }
+  100% { opacity: 1; transform: scale(1) translateY(0); }
+}
+.glance-preview-pop {
+  animation: glancePreviewPop 220ms var(--ease-spring-out) forwards;
+}
+
+/* 미니 프리뷰 정식 탭 승격 유체 모핑(220ms, border-radius 16px -> 0px) */
+@keyframes glancePreviewPromoteMorph {
+  0% { border-radius: 16px; opacity: 0.96; transform: scale(1); }
+  100% { border-radius: 0px; opacity: 0; transform: scale(1.02); }
+}
+.glance-preview-morph {
+  backdrop-filter: blur(20px) saturate(160%);
+  -webkit-backdrop-filter: blur(20px) saturate(160%);
+  animation: glancePreviewPromoteMorph 220ms var(--ease-fluid-settle) forwards;
+}
+
+/* 탭 스위처 카드 닫기 자석 수축 */
+.glance-switcher-closing {
+  transform: scale(0.92) !important;
+  filter: blur(3px);
+  opacity: 0;
+  transition: transform 180ms var(--ease-fluid-settle), filter 180ms ease-out, opacity 180ms ease-out;
+}
+
+/* 하단 독 연동 마이크로 토스트 탄성 솟아오름 */
+@keyframes glanceToastDockRise {
+  0% { opacity: 0; transform: translateY(10px) scale(0.94); }
+  100% { opacity: 1; transform: translateY(0) scale(1); }
+}
+.glance-toast-dock-enter {
+  animation: glanceToastDockRise 220ms var(--ease-spring-out) forwards;
+}
+
+/* 접근성: 저모션 환경에서는 120ms 짧은 크로스페이드로 대체 */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 120ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 120ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+.adaptive-hdr-btn:hover {
+  background-color: var(--hdr-hover);
+  opacity: 1 !important;
+}
+
+.adaptive-hdr-close-btn:hover {
+  background-color: #E5484D !important;
+  color: #FFFFFF !important;
+  opacity: 1 !important;
+}
+
+[data-testid="ai-result-overlay"][data-dimmed="true"] {
+  opacity: 0.1;
+  box-shadow: none !important;
+}
+
+[data-testid="reader-paper-curtain"] {
+  animation: glancePaperCurtain 280ms var(--ease-liquid) forwards;
+}
+
+@keyframes glancePaperCurtain {
+  0% {
+    opacity: 0;
+    transform: translateY(-100%);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes glanceReaderRise {
+  0% {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.glance-reader-rise {
+  animation: glanceReaderRise 260ms var(--ease-liquid) forwards;
+}

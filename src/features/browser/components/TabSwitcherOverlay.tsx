@@ -401,8 +401,8 @@ const TabSwitcherOverlay = ({
             ? Download
             : Plus;
       return (
-        <div className="pt-2">
-          <div className="h-24 w-full rounded-lg bg-[var(--bg-subtle)] ring-1 ring-inset ring-[var(--ring-subtle)] flex flex-col items-center justify-center gap-1.5 text-[var(--text-muted)]">
+        <div className="flex-1 min-h-0 h-full">
+          <div className="h-full w-full rounded-lg bg-[var(--bg-subtle)] ring-1 ring-inset ring-[var(--ring-subtle)] flex flex-col items-center justify-center gap-1.5 text-[var(--text-muted)]">
             <NativeIcon className="w-8 h-8 opacity-80" strokeWidth={1.5} />
             <span className="text-[11px] font-medium text-[var(--text-primary)]">
               {nativeMeta.label}
@@ -413,13 +413,13 @@ const TabSwitcherOverlay = ({
     }
     if (thumbSrc) {
       return (
-        <div className="pt-2">
+        <div className="flex-1 min-h-0 h-full">
           <img
             src={thumbSrc}
             alt={tab.title}
             draggable={false}
             onDragStart={(e) => e.preventDefault()}
-            className="h-24 w-full select-none rounded-lg object-cover ring-1 ring-inset ring-[var(--ring-subtle)]"
+            className="h-full w-full select-none rounded-lg object-cover ring-1 ring-inset ring-[var(--ring-subtle)]"
           />
         </div>
       );
@@ -428,10 +428,10 @@ const TabSwitcherOverlay = ({
     const isSleeping = Boolean(tab.isSleeping ?? tab.is_sleeping);
     if (!isSleeping && thumbStatus !== 'failed' && (loadingByTab?.[tab.id] || thumbStatus === 'capturing')) {
       return (
-        <div className="pt-2">
+        <div className="flex-1 min-h-0 h-full">
           <div
             data-testid="switcher-card-loading"
-            className="h-24 w-full rounded-lg bg-[var(--bg-subtle)] ring-1 ring-inset ring-[var(--ring-subtle)] flex flex-col items-center justify-center gap-2 animate-pulse"
+            className="h-full w-full rounded-lg bg-[var(--bg-subtle)] ring-1 ring-inset ring-[var(--ring-subtle)] flex flex-col items-center justify-center gap-2 animate-pulse"
           >
             <span className="w-5 h-5 rounded-full border-2 border-[var(--text-muted)]/30 border-t-[var(--accent-signal)] animate-spin" />
             <span className="text-[10.5px] text-[var(--text-muted)]">미리보기 불러오는 중</span>
@@ -440,11 +440,10 @@ const TabSwitcherOverlay = ({
       );
     }
     return (
-      <div className="pt-2 space-y-2">
+      <div className="flex-1 min-h-0 h-full rounded-lg bg-[var(--bg-subtle)] p-3 flex flex-col justify-center gap-2">
         <div className="h-3 w-3/4 rounded bg-[var(--text-primary)]/15" />
-        <div className="h-2 w-full rounded bg-[var(--bg-subtle)]" />
-        <div className="h-2 w-5/6 rounded bg-[var(--bg-subtle)]" />
-        <div className="h-10 w-full rounded-lg bg-[var(--bg-subtle)] mt-2" />
+        <div className="h-2 w-full rounded bg-[var(--text-primary)]/8" />
+        <div className="h-2 w-5/6 rounded bg-[var(--text-primary)]/8" />
       </div>
     );
   };
@@ -718,6 +717,7 @@ const TabSwitcherOverlay = ({
                             zIndex: isVFocused ? 40 : 30 - Math.abs(vOffset),
                             transition:
                               'transform 260ms cubic-bezier(0.22, 1, 0.36, 1), opacity 200ms ease-out',
+                            transitionDelay: `${mIdx * 35}ms`,
                           }}
                           className={`absolute w-[284px] h-[168px] rounded-xl bg-[var(--bg-surface)] overflow-hidden flex flex-col cursor-pointer ${
                             isVFocused
@@ -822,27 +822,25 @@ const TabSwitcherOverlay = ({
                 </div>
 
                 <div className="flex items-center gap-0.5 shrink-0">
-                  {tab.audioPlaying && (
-                    <button
-                      onMouseDown={(e) => e.stopPropagation()}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onToggleMuteTab(tab.id);
-                      }}
-                      title={tab.muted ? '음소거 해제' : '음소거'}
-                      className={`p-1 rounded-md transition-colors ${
-                        tab.muted
-                          ? 'text-[var(--status-danger)] bg-[var(--bg-subtle)]'
-                          : 'text-[var(--text-primary)] hover:bg-[var(--bg-subtle)]'
-                      }`}
-                    >
-                      {tab.muted ? (
-                        <VolumeX className="w-3.5 h-3.5" strokeWidth={1.5} />
-                      ) : (
-                        <Volume2 className="w-3.5 h-3.5" strokeWidth={1.5} />
-                      )}
-                    </button>
-                  )}
+                  <button
+                    onMouseDown={(e) => e.stopPropagation()}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onToggleMuteTab(tab.id);
+                    }}
+                    title={tab.muted ? '음소거 해제' : '음소거'}
+                    className={`p-1 rounded-md transition-all active:scale-[0.9] ${
+                      tab.muted
+                        ? 'text-[var(--status-danger)] bg-[var(--bg-subtle)]'
+                        : 'text-[var(--text-muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]'
+                    }`}
+                  >
+                    {tab.muted ? (
+                      <VolumeX className="w-3.5 h-3.5" strokeWidth={1.5} />
+                    ) : (
+                      <Volume2 className="w-3.5 h-3.5" strokeWidth={1.5} />
+                    )}
+                  </button>
 
                   {!tab.pinned && (
                     <div className="relative">
@@ -923,19 +921,23 @@ const TabSwitcherOverlay = ({
                     </button>
                   )}
 
-                  {tab.pinned ? (
-                    <button
-                      onMouseDown={(e) => e.stopPropagation()}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onTogglePinTab(tab.id);
-                      }}
-                      title="고정 해제"
-                      className="p-1 rounded-md text-[var(--text-primary)] hover:bg-[var(--bg-subtle)]"
-                    >
-                      <Pin className="w-3.5 h-3.5" strokeWidth={1.75} />
-                    </button>
-                  ) : (
+                  <button
+                    onMouseDown={(e) => e.stopPropagation()}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onTogglePinTab(tab.id);
+                    }}
+                    title={tab.pinned ? '고정 해제' : '탭 고정'}
+                    className={`p-1 rounded-md transition-all active:scale-[0.9] ${
+                      tab.pinned
+                        ? 'text-[var(--accent-signal)] bg-[var(--bg-subtle)]'
+                        : 'text-[var(--text-muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]'
+                    }`}
+                  >
+                    <Pin className="w-3.5 h-3.5" strokeWidth={tab.pinned ? 1.75 : 1.5} />
+                  </button>
+
+                  {!tab.pinned && (
                     <button
                       onMouseDown={(e) => e.stopPropagation()}
                       onClick={(e) => {
@@ -943,7 +945,7 @@ const TabSwitcherOverlay = ({
                         onCloseTab(tab.id);
                       }}
                       title="탭 닫기"
-                      className="p-1 rounded-md text-[var(--text-muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
+                      className="p-1 rounded-md text-[var(--text-muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)] transition-all active:scale-[0.9]"
                     >
                       <X className="w-3.5 h-3.5" strokeWidth={1.5} />
                     </button>
@@ -951,38 +953,17 @@ const TabSwitcherOverlay = ({
                 </div>
               </div>
 
-              <div className="flex-1 p-4 rounded-b-xl flex flex-col justify-between bg-[var(--bg-surface)]">
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-[10px] font-mono text-[var(--text-muted)] truncate">
-                      {getNativePageCardMeta(tab)?.label ?? (tab.domain || tab.url)}
-                    </span>
-                    {group && (
-                      <span
-                        className="px-1.5 py-0.5 rounded text-[9.5px] font-medium"
-                        style={{ backgroundColor: `${group.color}18`, color: group.color }}
-                      >
-                        {group.name}
-                      </span>
-                    )}
-                  </div>
+              <div className="relative flex-1 p-2 rounded-b-xl overflow-hidden flex flex-col bg-[var(--bg-surface)]">
+                {group && (
+                  <span
+                    className="absolute top-3 right-3 z-10 px-1.5 py-0.5 rounded text-[9.5px] font-medium"
+                    style={{ backgroundColor: `${group.color}18`, color: group.color }}
+                  >
+                    {group.name}
+                  </span>
+                )}
+                <div className="flex-1 min-h-0 flex flex-col">
                   {renderCardPreview(tab, thumbSrc)}
-                </div>
-                <div className="flex items-center justify-between text-[10.5px] text-[var(--text-muted)]">
-                  <span>
-                    {tab.pinned ? '고정된 탭' : tab.id === activeTabId ? '현재 탭' : tab.id === splitTabId ? '분할 열림' : '열림'}
-                  </span>
-                  <span>
-                    {tab.isProtected
-                      ? '보안 보호'
-                      : tab.audioPlaying
-                      ? tab.muted
-                        ? '음소거됨'
-                        : '재생 중'
-                      : tab.translated
-                      ? '번역됨'
-                      : ''}
-                  </span>
                 </div>
               </div>
             </div>

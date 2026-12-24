@@ -53,10 +53,10 @@ async fn setup_ai_harness(delay_ms: u64) -> Option<TestAiHarness> {
     let security = Arc::new(SecurityService::new(SecurityRepository::new(pool.clone())));
     let keyring = Arc::new(InMemoryKeyringClient::new(StorageBackend::CredentialManager));
     let _ = keyring
-        .save_secret("provider:openai_compat", "sk-openai-test", "t")
+        .save_secret("provider:google", "AIzaGoogleTestKey", "t")
         .await;
     let _ = keyring
-        .save_secret("provider:gemini", "AIzaGeminiTestKey", "t")
+        .save_secret("slot:vision:google", "AIzaGoogleVisionTestKey", "t")
         .await;
 
     let mut llm_raw = MockLlmClient::new(true, 10);
@@ -204,7 +204,7 @@ async fn 단일세션_자동보호_일회허용_스트리밍_및_비전라우팅
         .lock()
         .ok()
         .and_then(|v| v.last().map(|i| i.provider_type));
-    assert_eq!(last_provider, Some(crate::clients::llm::ProviderType::OpenaiCompat));
+    assert_eq!(last_provider, Some(crate::clients::llm::ProviderType::Google));
 }
 
 #[tokio::test]

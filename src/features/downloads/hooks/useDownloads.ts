@@ -8,7 +8,9 @@ import { computeDockDownloadProgress, useDownloadsStore } from '../store/downloa
 export function useDownloads() {
   const items = useDownloadsStore((s) => s.items);
   const hasMore = useDownloadsStore((s) => s.hasMore);
+  const hasUnreadCompleted = useDownloadsStore((s) => s.hasUnreadCompleted);
   const setDownloads = useDownloadsStore((s) => s.setDownloads);
+  const clearUnreadCompleted = useDownloadsStore((s) => s.clearUnreadCompleted);
   const clearCompletedState = useDownloadsStore((s) => s.clearCompleted);
 
   const dockProgress = useMemo(() => computeDockDownloadProgress(items), [items]);
@@ -57,12 +59,14 @@ export function useDownloads() {
   return {
     items,
     hasMore,
+    hasUnreadCompleted,
     dockProgress,
     activeCount,
     refreshDownloads,
     cancelDownload,
     openFile,
     openFolder,
+    clearUnreadCompleted,
     clearHistory,
   };
 }
