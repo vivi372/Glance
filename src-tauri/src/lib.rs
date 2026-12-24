@@ -690,15 +690,15 @@ pub fn run() {
                                         // detached == true이면 완전 독립 유지, detached == false일 때만 main 창 상대 오프셋으로 함께 이동
                                         if !attach.detached {
                                             if let Ok(os) = ov.outer_size() {
-                                                let (x, y) = if attach.has_offset {
+                                                let (raw_x, raw_y) = if attach.has_offset {
                                                     (mp.x + attach.rel_dx, mp.y + attach.rel_dy)
                                                 } else {
-                                                    let raw_x = mp.x + ((ms.width as i32 - os.width as i32) / 2);
                                                     (
-                                                        raw_x.max(mp.x).min(mp.x + (ms.width as i32 - os.width as i32).max(0)),
+                                                        mp.x + ((ms.width as i32 - os.width as i32) / 2),
                                                         mp.y + (36.0 * scale) as i32,
                                                     )
                                                 };
+                                                let (x, y) = clamp_ai_overlay_to_main(mp, ms, os, scale, raw_x, raw_y);
                                                 #[cfg(windows)]
                                                 if let (Ok(main_hwnd), Ok(ov_hwnd)) = (window.hwnd(), ov.hwnd()) {
                                                     use windows_sys::Win32::UI::WindowsAndMessaging::{
@@ -820,11 +820,18 @@ pub fn run() {
                                     .unwrap_or_default();
                                 if !attach.detached {
                                     let scale = main_win.scale_factor().unwrap_or(1.0);
-                                    let raw_x = mp.x + ((ms.width as i32 - os.width as i32) / 2);
-                                    let x = raw_x.max(mp.x).min(mp.x + (ms.width as i32 - os.width as i32).max(0));
-                                    let y = mp.y + (36.0 * scale) as i32;
-                                    let _ = window.set_position(tauri::PhysicalPosition::new(x, y));
-                                    clients::webview::reset_ai_overlay_attach_state(x - mp.x, y - mp.y);
+                                    let (raw_x, raw_y) = if attach.has_offset {
+                                        (mp.x + attach.rel_dx, mp.y + attach.rel_dy)
+                                    } else {
+                                        (
+                                            mp.x + ((ms.width as i32 - os.width as i32) / 2),
+                                            mp.y + (36.0 * scale) as i32,
+                                        )
+                                    };
+                                    let (x, y) = clamp_ai_overlay_to_main(mp, ms, os, scale, raw_x, raw_y);
+                                    if op.x != x || op.y != y {
+                                        let _ = window.set_position(tauri::PhysicalPosition::new(x, y));
+                                    }
                                 }
                             }
                         }
@@ -877,6 +884,24 @@ pub fn run() {
 
 /// 순수 Win32 물리 픽셀(`GetClientRect` + `ClientToScreen` + `GetWindowRect`) 기준으로 `dock` 창을 `main` 하단 중앙에 배치하고,
 /// 모니터 경계 이동 중 DPI 변경으로 크기가 변하면 `SetWindowRgn`과 위치를 1회 더 보정한다.
+/// `ai_overlay`의 사방 56px 투명 그림자 패딩을 제외한 실제 카드 영역이 `main` 창 내부를 벗어나지 않도록 좌표를 클램핑한다.
+fn clamp_ai_overlay_to_main(
+    mp: tauri::PhysicalPosition<i32>,
+    ms: tauri::PhysicalSize<u32>,
+    os: tauri::PhysicalSize<u32>,
+    scale: f64,
+    desired_x: i32,
+    desired_y: i32,
+) -> (i32, i32) {
+    let pad_px = (56.0 * scale).round() as i32;
+    let header_px = (28.0 * scale).round() as i32;
+    let min_x = mp.x - pad_px;
+    let max_x = (mp.x + ms.width as i32 - os.width as i32 + pad_px).max(min_x);
+    let min_y = mp.y + header_px - pad_px;
+    let max_y = (mp.y + ms.height as i32 - os.height as i32 + pad_px).max(min_y);
+    (desired_x.clamp(min_x, max_x), desired_y.clamp(min_y, max_y))
+}
+
 #[cfg(windows)]
 fn sync_dock_physical_win32(main_raw: isize, dock_raw: isize, fallback_scale: f64) {
     use windows_sys::Win32::Foundation::{POINT, RECT};

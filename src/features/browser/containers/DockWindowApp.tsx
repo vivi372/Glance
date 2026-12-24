@@ -217,8 +217,34 @@ export function DockWindowApp() {
         logFrontend('INFO', 'lifecycle::dock', 'event=browser:dock_focus_find');
         setDockMoreOpen(false);
         setDockExpanded(false);
-        setFindBarOpen(true);
-        void getCurrentWindow().setFocus().catch(() => {});
+        setFindBarOpen((prev) => {
+          const next = !prev;
+          if (next) {
+            void getCurrentWindow().setFocus().catch(() => {});
+          } else {
+            setDockState((st) => ({ ...st, findResult: null }));
+            if (activeTabIdRef.current) {
+              void browserApi
+                .findInPage(activeTabIdRef.current, '', true, { suppressAutoFeedback: true })
+                .catch(() => {});
+            }
+          }
+          return next;
+        });
+      });
+      const uCloseFind = await listen('browser:close_find_bar', () => {
+        if (cancelled) return;
+        setFindBarOpen(false);
+        setDockState((st) => ({ ...st, findResult: null }));
+        if (activeTabIdRef.current) {
+          void browserApi
+            .findInPage(activeTabIdRef.current, '', true, { suppressAutoFeedback: true })
+            .catch(() => {});
+        }
+      });
+      const uFindRes = await listenEvent<BrowserFindResultPayload>('browser:find_result', (payload) => {
+        if (cancelled || !payload) return;
+        setDockState((prev) => ({ ...prev, findResult: payload }));
       });
       const u4 = await listenEvent<{ mode?: string }>('ai:overlay_mode_changed', (payload) => {
         if (cancelled) return;
@@ -257,6 +283,8 @@ export function DockWindowApp() {
         uSnap();
         u2();
         u3();
+        uCloseFind();
+        uFindRes();
         u4();
         u5();
         u6();
@@ -264,7 +292,7 @@ export function DockWindowApp() {
         u8();
         return;
       }
-      unlisteners.push(u1, uSnap, u2, u3, u4, u5, u6, u7, u8);
+      unlisteners.push(u1, uSnap, u2, u3, uCloseFind, uFindRes, u4, u5, u6, u7, u8);
       setDockReady(true);
       void emitTo('main', 'browser:dock_ready', {}).catch(() => {});
 
@@ -421,6 +449,21 @@ export function DockWindowApp() {
     dockState.toasts?.length,
   ]);
 
+  const activeTabIdRef = useRef(dockState.activeTabId);
+  activeTabIdRef.current = dockState.activeTabId;
+
+  useEffect(() => {
+    void emitTo('main', 'browser:find_bar_state', { open: findBarOpen }).catch(() => {});
+    if (!findBarOpen) {
+      setDockState((prev) => (prev.findResult ? { ...prev, findResult: null } : prev));
+      if (activeTabIdRef.current) {
+        void browserApi
+          .findInPage(activeTabIdRef.current, '', true, { suppressAutoFeedback: true })
+          .catch(() => {});
+      }
+    }
+  }, [findBarOpen]);
+
   // dock 창에 포커스가 있을 때 전역 단축키를 main 창 또는 로컬 상태로 라우팅 (7단계 Esc 우선순위 준수)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -470,7 +513,7 @@ export function DockWindowApp() {
         }
         if (lower === 'f') {
           e.preventDefault();
-          setFindBarOpen(true);
+          setFindBarOpen((prev) => !prev);
           return;
         }
         if (['k', 't', 'w', 'j', 'r', 'tab'].includes(lower)) {

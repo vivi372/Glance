@@ -110,6 +110,7 @@ pub struct TauriWebviewController {
     pending_html_collect: Arc<RwLock<HashMap<String, tokio::sync::oneshot::Sender<String>>>>,
     pending_dom_actions: Arc<RwLock<HashMap<String, tokio::sync::oneshot::Sender<DomActionResult>>>>,
     pending_dom_diffs: Arc<RwLock<HashMap<String, tokio::sync::oneshot::Sender<DomDiffSummary>>>>,
+    pending_find_results: Arc<RwLock<HashMap<String, tokio::sync::oneshot::Sender<(u32, u32)>>>>,
     resolved_theme: Arc<RwLock<String>>,
     webview_create_lock: tokio::sync::Mutex<()>,
 }
@@ -127,6 +128,7 @@ impl TauriWebviewController {
             pending_html_collect: Arc::new(RwLock::new(HashMap::new())),
             pending_dom_actions: Arc::new(RwLock::new(HashMap::new())),
             pending_dom_diffs: Arc::new(RwLock::new(HashMap::new())),
+            pending_find_results: Arc::new(RwLock::new(HashMap::new())),
             resolved_theme: Arc::new(RwLock::new("light".to_string())),
             webview_create_lock: tokio::sync::Mutex::new(()),
         }
@@ -320,6 +322,7 @@ impl WebviewController for TauriWebviewController {
         let ctx_token_for_req = ctx_token.clone();
         let ctx_token_for_wv2 = ctx_token.clone();
         let pending_html_for_wv2 = Arc::clone(&self.pending_html_collect);
+        let pending_find_for_wv2 = Arc::clone(&self.pending_find_results);
         let hooks_for_dl = Arc::clone(&self.hooks);
         let tab_for_dl = webview_id.to_string();
         let initial_bg = if self.current_theme() == "dark" {
@@ -976,6 +979,7 @@ impl WebviewController for TauriWebviewController {
                     }
                     let mut wm_token: i64 = 0;
                     let pending_html_wm = Arc::clone(&pending_html_for_wv2);
+                    let pending_find_wm = Arc::clone(&pending_find_for_wv2);
                     let ctx_tok_wm = ctx_token_for_wv2.clone();
                     let wm_handler = WebMessageReceivedEventHandler::create(Box::new(
                         move |_sender, args: Option<ICoreWebView2WebMessageReceivedEventArgs>| {
@@ -986,11 +990,10 @@ impl WebviewController for TauriWebviewController {
                             if args.TryGetWebMessageAsString(&mut ptr).is_ok() {
                                 let raw = take_pwstr(ptr);
                                 if let Ok(v) = serde_json::from_str::<serde_json::Value>(&raw) {
-                                    if v.get("type").and_then(|x| x.as_str())
-                                        == Some("glance-html-collected")
-                                        && v.get("token").and_then(|x| x.as_str())
-                                            == Some(ctx_tok_wm.as_str())
-                                    {
+                                    let msg_type = v.get("type").and_then(|x| x.as_str());
+                                    let tok_ok = v.get("token").and_then(|x| x.as_str())
+                                        == Some(ctx_tok_wm.as_str());
+                                    if tok_ok && msg_type == Some("glance-html-collected") {
                                         if let (Some(req_id), Some(html)) = (
                                             v.get("requestId").and_then(|x| x.as_str()),
                                             v.get("html").and_then(|x| x.as_str()),
@@ -998,6 +1001,26 @@ impl WebviewController for TauriWebviewController {
                                             if let Ok(mut guard) = pending_html_wm.write() {
                                                 if let Some(tx) = guard.remove(req_id) {
                                                     let _ = tx.send(html.to_string());
+                                                }
+                                            }
+                                        }
+                                    } else if tok_ok && msg_type == Some("glance-find-result") {
+                                        if let Some(req_id) =
+                                            v.get("requestId").and_then(|x| x.as_str())
+                                        {
+                                            let active = v
+                                                .get("activeMatch")
+                                                .and_then(|x| x.as_u64())
+                                                .unwrap_or(0)
+                                                as u32;
+                                            let total = v
+                                                .get("totalMatches")
+                                                .and_then(|x| x.as_u64())
+                                                .unwrap_or(0)
+                                                as u32;
+                                            if let Ok(mut guard) = pending_find_wm.write() {
+                                                if let Some(tx) = guard.remove(req_id) {
+                                                    let _ = tx.send((active, total));
                                                 }
                                             }
                                         }
@@ -1196,6 +1219,29 @@ impl WebviewController for TauriWebviewController {
             .map_err(|_| AppError::internal_toast("항상 위 고정 상태를 변경할 수 없습니다."))
     }
 
+    async fn focus_main_window(&self) {
+        if let Some(main_win) = self.app_handle.get_webview_window("main") {
+            #[cfg(windows)]
+            {
+                let raw_opt = main_win.hwnd().ok().map(|h| h.0 as isize);
+                if let Some(raw) = raw_opt {
+                    let (tx, rx) = tokio::sync::oneshot::channel::<()>();
+                    let _ = self.app_handle.run_on_main_thread(move || {
+                        unsafe {
+                            let _ = windows_sys::Win32::UI::WindowsAndMessaging::SetForegroundWindow(
+                                raw as _,
+                            );
+                        }
+                        let _ = tx.send(());
+                    });
+                    let _ = rx.await;
+                }
+            }
+            let _ = main_win.set_focus();
+            let _ = main_win.eval("window.focus();");
+        }
+    }
+
     async fn set_overlay_window(&self, mode: OverlayMode, opacity: Option<f64>) -> AppResult<()> {
         let Some(overlay) = self.app_handle.get_webview_window("ai_overlay") else {
             log_warn(
@@ -1336,6 +1382,26 @@ impl WebviewController for TauriWebviewController {
         overlay
             .show()
             .map_err(|_| AppError::internal_toast("오버레이 창을 표시할 수 없습니다."))?;
+        if !click_through {
+            #[cfg(windows)]
+            {
+                let ov_raw_opt = overlay.hwnd().ok().map(|h| h.0 as isize);
+                if let Some(ov_raw) = ov_raw_opt {
+                    let (tx, rx) = tokio::sync::oneshot::channel::<()>();
+                    let _ = self.app_handle.run_on_main_thread(move || {
+                        unsafe {
+                            let _ = windows_sys::Win32::UI::WindowsAndMessaging::SetForegroundWindow(
+                                ov_raw as _,
+                            );
+                        }
+                        let _ = tx.send(());
+                    });
+                    let _ = rx.await;
+                }
+            }
+            let _ = overlay.set_focus();
+            let _ = overlay.eval("window.focus();");
+        }
         let mode_str = match mode {
             OverlayMode::Hidden => "hidden",
             OverlayMode::CommandBar => "command_bar",
@@ -1349,9 +1415,6 @@ impl WebviewController for TauriWebviewController {
                 "opacity": opacity.unwrap_or(0.92),
             }),
         );
-        if !click_through {
-            let _ = overlay.set_focus();
-        }
         let _ = overlay.emit(
             "ai:overlay_mode_changed",
             serde_json::json!({
@@ -1725,13 +1788,94 @@ impl WebviewController for TauriWebviewController {
         query: &str,
         forward: bool,
     ) -> AppResult<(u32, u32)> {
-        if let Some(webview) = self.child_webview(webview_id) {
-            let escaped = serde_json::to_string(query).unwrap_or_else(|_| "\"\"".to_string());
-            let backwards = !forward;
-            let script = format!("window.find({escaped}, false, {backwards}, true);");
-            let _ = webview.eval(&script);
+        let Some(webview) = self.child_webview(webview_id) else {
+            return Ok((0, 0));
+        };
+        let Some(ctx_token) = self
+            .tab_ctx_tokens
+            .read()
+            .ok()
+            .and_then(|g| g.get(webview_id).cloned())
+        else {
+            return Ok((0, 0));
+        };
+        let req_id = Uuid::new_v4().to_string();
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        if let Ok(mut guard) = self.pending_find_results.write() {
+            guard.insert(req_id.clone(), tx);
         }
-        Ok((0, 0))
+        let escaped_q = serde_json::to_string(query).unwrap_or_else(|_| "\"\"".to_string());
+        let escaped_req = serde_json::to_string(&req_id).unwrap_or_else(|_| "\"\"".to_string());
+        let escaped_tok = serde_json::to_string(&ctx_token).unwrap_or_else(|_| "\"\"".to_string());
+        let backwards = !forward;
+        let script = format!(
+            r#"(() => {{
+  const q = {escaped_q};
+  const reqId = {escaped_req};
+  const tok = {escaped_tok};
+  let activeMatch = 0;
+  let totalMatches = 0;
+  try {{
+    const trimmed = q;
+    if (!trimmed) {{
+      window.getSelection()?.removeAllRanges();
+    }} else {{
+      const lowerQ = trimmed.toLowerCase();
+      const positions = [];
+      const walker = document.createTreeWalker(document.body || document.documentElement, NodeFilter.SHOW_TEXT);
+      let node;
+      while ((node = walker.nextNode())) {{
+        const parent = node.parentElement;
+        if (parent) {{
+          const tag = parent.tagName;
+          if (tag === 'SCRIPT' || tag === 'STYLE' || tag === 'NOSCRIPT') continue;
+          const st = window.getComputedStyle(parent);
+          if (st.display === 'none' || st.visibility === 'hidden') continue;
+        }}
+        const text = (node.nodeValue || '').toLowerCase();
+        let idx = 0;
+        while (idx <= text.length - lowerQ.length) {{
+          const hit = text.indexOf(lowerQ, idx);
+          if (hit === -1) break;
+          positions.push([node, hit]);
+          idx = hit + Math.max(1, lowerQ.length);
+        }}
+      }}
+      totalMatches = positions.length;
+      const found = window.find(trimmed, false, {backwards}, true);
+      if (totalMatches > 0 && found) {{
+        const sel = window.getSelection();
+        if (sel && sel.rangeCount > 0) {{
+          const range = sel.getRangeAt(0);
+          for (let i = 0; i < positions.length; i++) {{
+            const [n, off] = positions[i];
+            if (n === range.startContainer && Math.abs(off - range.startOffset) <= 1) {{
+              activeMatch = i + 1;
+              break;
+            }}
+          }}
+          if (activeMatch === 0) {{
+            activeMatch = 1;
+          }}
+        }}
+      }}
+    }}
+  }} catch {{}}
+  window.chrome?.webview?.postMessage?.(JSON.stringify({{
+    type: 'glance-find-result',
+    token: tok,
+    requestId: reqId,
+    activeMatch,
+    totalMatches,
+  }}));
+}})();"#
+        );
+        let _ = webview.eval(&script);
+        let res = tokio::time::timeout(std::time::Duration::from_millis(450), rx).await;
+        if let Ok(mut guard) = self.pending_find_results.write() {
+            guard.remove(&req_id);
+        }
+        Ok(res.ok().and_then(|r| r.ok()).unwrap_or((0, 0)))
     }
 
     async fn print_page(&self, webview_id: &str) -> AppResult<()> {

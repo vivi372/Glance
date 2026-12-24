@@ -207,6 +207,7 @@ pub trait WebviewController: Send + Sync {
     async fn set_zoom(&self, webview_id: &str, zoom_factor: f64) -> AppResult<()>;
     async fn history_action(&self, webview_id: &str, action: HistoryAction) -> AppResult<()>;
     async fn set_always_on_top(&self, pinned: bool) -> AppResult<()>;
+    async fn focus_main_window(&self) {}
     async fn set_overlay_window(&self, mode: OverlayMode, opacity: Option<f64>) -> AppResult<()>;
     async fn sync_dock_window(&self, _width: f64, _height: f64, _visible: bool) -> AppResult<()> {
         Ok(())
@@ -271,7 +272,7 @@ mod tauri_impl;
 pub use tauri_impl::is_overlay_active;
 #[cfg(windows)]
 pub(crate) use tauri_impl::apply_dock_rgn_for_scale;
-pub(crate) use tauri_impl::{reset_ai_overlay_attach_state, AI_OVERLAY_ATTACH_STATE};
+pub(crate) use tauri_impl::AI_OVERLAY_ATTACH_STATE;
 
 pub use mock::{MockWebviewController, MockWebviewEntry};
 pub use tauri_impl::{crop_region_to_base64, TauriWebviewController};

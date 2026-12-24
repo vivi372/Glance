@@ -814,4 +814,72 @@ describe('browser lifecycle & AppShell DOM integration', () => {
       vi.useRealTimers();
     }
   });
+
+  it('FloatingDock은 findBarOpen이 true가 되면 페이지 내 찾기 입력란에 자동으로 포커스한다', async () => {
+    vi.useFakeTimers();
+    try {
+      const baseProps = {
+        activeDownload: null,
+        activeTab: { id: 'tab-1', title: '테스트', url: 'https://example.com', domain: 'example.com', type: 'web' },
+        activeTabId: 'tab-1',
+        addressDraft: '',
+        addressInputRef: { current: null },
+        assignActivePaneTab: vi.fn(),
+        autocompleteData: { list: [], ghostSuffix: '' },
+        bindings: {
+          findResult: { tabId: 'tab-1', activeMatch: 2, totalMatches: 5 },
+          onFindInPage: vi.fn(),
+        },
+        dockExpanded: false,
+        dockMoreOpen: false,
+        dockVisible: true,
+        domainHovered: false,
+        findBarOpen: true,
+        findQuery: 'hello',
+        handleNewTab: vi.fn(),
+        handleRefresh: vi.fn(),
+        handleReopenClosedTab: vi.fn(),
+        handleToggleSplitMode: vi.fn(),
+        handleToggleTranslate: vi.fn(),
+        isLoadingPage: false,
+        navigateToUrl: vi.fn(),
+        onToggleReaderMode: vi.fn(),
+        openInternalTab: vi.fn(),
+        pinned: false,
+        revealDockNow: vi.fn(),
+        scheduleDockHide: vi.fn(),
+        setAddressDraft: vi.fn(),
+        setAiStage: vi.fn(),
+        setCmdAiMode: vi.fn(),
+        setDockExpanded: vi.fn(),
+        setDockMoreOpen: vi.fn(),
+        setDomainHovered: vi.fn(),
+        setFindBarOpen: vi.fn(),
+        setFindQuery: vi.fn(),
+        setIsLoadingPage: vi.fn(),
+        setPinned: vi.fn(),
+        setSuggestionIdx: vi.fn(),
+        setSwitcherViaCtrlTab: vi.fn(),
+        setTabSwitcherOpen: vi.fn(),
+        showToast: vi.fn(),
+        splitTabId: null,
+        suggestionIdx: -1,
+        tabs: [{ id: 'tab-1' }],
+      };
+
+      await act(async () => {
+        root.render(<FloatingDock {...baseProps} />);
+      });
+      await act(async () => {
+        vi.advanceTimersByTime(30);
+      });
+
+      const findInput = container.querySelector('[data-testid="find-in-page-bar"] input');
+      expect(findInput).not.toBeNull();
+      expect(document.activeElement).toBe(findInput);
+      expect(container.textContent).toContain('2/5');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

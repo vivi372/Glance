@@ -1214,15 +1214,20 @@ impl BrowserService {
 
     /// 리더 모드 점유 탭 ID(`Some(tab_id)` / `None`)를 원자적으로 갱신하고 가시성을 동기화한다.
     pub async fn set_reader_open(&self, tab_id: Option<String>) -> AppResult<bool> {
-        {
+        let is_opening = {
             let mut guard = self
                 .state
                 .lock()
                 .map_err(|_| AppError::internal_toast("리더 모드 상태를 갱신할 수 없습니다."))?;
+            let opening = tab_id.is_some();
             guard.reader_tab_id = tab_id;
             guard.webview_visible = guard.effective_webview_visible();
-        }
+            opening
+        };
         let res = self.sync_active_webview_visibility().await;
+        if is_opening {
+            self.webview.focus_main_window().await;
+        }
         self.broadcast_state_snapshot().await;
         res
     }

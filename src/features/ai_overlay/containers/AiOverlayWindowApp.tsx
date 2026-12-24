@@ -166,6 +166,25 @@ export function AiOverlayWindowApp() {
     return () => window.removeEventListener('keydown', onKeyDown, true);
   }, [aiOverlayState]);
 
+  useEffect(() => {
+    if (aiStage === 'closed') return;
+    const applyFocus = () => {
+      window.focus();
+      const inputEl = aiContainerRef.current?.querySelector(
+        'input, [contenteditable="true"]',
+      ) as HTMLElement | null;
+      inputEl?.focus();
+    };
+    const raf = requestAnimationFrame(applyFocus);
+    const t1 = window.setTimeout(applyFocus, 40);
+    const t2 = window.setTimeout(applyFocus, 110);
+    return () => {
+      cancelAnimationFrame(raf);
+      window.clearTimeout(t1);
+      window.clearTimeout(t2);
+    };
+  }, [aiStage, cmdAiMode]);
+
   const handleDragAiStart = useCallback((e: React.MouseEvent) => {
     if (e.button !== 0) return;
     const target = e.target as HTMLElement | null;

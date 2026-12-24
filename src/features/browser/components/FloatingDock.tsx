@@ -1,3 +1,4 @@
+import React, { useEffect, useRef } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
@@ -67,6 +68,18 @@ export function FloatingDock({
   suggestionIdx,
   tabs,
 }: any) {
+  const findInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (!findBarOpen) return;
+    const id = window.setTimeout(() => {
+      window.focus();
+      findInputRef.current?.focus();
+      findInputRef.current?.select();
+    }, 20);
+    return () => window.clearTimeout(id);
+  }, [findBarOpen]);
+
   const handleAddressKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if ((e.key === 'Tab' || e.key === 'ArrowRight') && autocompleteData.ghostSuffix) {
       e.preventDefault();
@@ -297,12 +310,21 @@ export function FloatingDock({
               }`}
             >
               <input
+                ref={findInputRef}
                 type="text"
                 value={findQuery}
                 onChange={(e) => {
                   const q = e.target.value;
                   setFindQuery(q);
-                  if (q.trim()) void bindings?.onFindInPage?.(activeTabId, q, true);
+                  void bindings?.onFindInPage?.(activeTabId, q, true);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    if (findQuery.trim()) {
+                      void bindings?.onFindInPage?.(activeTabId, findQuery, !e.shiftKey);
+                    }
+                  }
                 }}
                 placeholder="페이지 내 찾기..."
                 className="w-40 bg-transparent text-xs text-[var(--text-primary)] outline-none placeholder:text-[var(--text-muted)]"

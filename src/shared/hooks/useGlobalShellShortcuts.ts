@@ -55,6 +55,25 @@ interface UseGlobalShellShortcutsOptions {
 export function useGlobalShellShortcuts(opts: UseGlobalShellShortcutsOptions): void {
   const optsRef = useRef(opts);
   optsRef.current = opts;
+  const dockFindBarOpenRef = useRef(false);
+
+  useEffect(() => {
+    if (!opts.bindings?.isTauri) return;
+    let cancelled = false;
+    let unlistenFindState: (() => void) | undefined;
+    void listenEvent<{ open?: boolean }>('browser:find_bar_state', (payload) => {
+      if (!cancelled) {
+        dockFindBarOpenRef.current = Boolean(payload?.open);
+      }
+    }).then((fn) => {
+      if (cancelled) fn();
+      else unlistenFindState = fn;
+    });
+    return () => {
+      cancelled = true;
+      unlistenFindState?.();
+    };
+  }, [opts.bindings?.isTauri]);
 
   useEffect(() => {
     if (!opts.bindings?.isTauri) return;
@@ -188,8 +207,12 @@ export function useGlobalShellShortcuts(opts: UseGlobalShellShortcutsOptions): v
           return;
         }
         // 3. 찾기 바
-        if (findBarOpen) {
+        if (findBarOpen || dockFindBarOpenRef.current) {
           setFindBarOpen(false);
+          if (dockFindBarOpenRef.current) {
+            dockFindBarOpenRef.current = false;
+            void emitTo('dock', 'browser:close_find_bar', {}).catch(() => {});
+          }
           return;
         }
         // 4. 비주얼 탭 스위처 (TabSwitcherOverlay가 스택 접기 -> 스위처 닫기 처리)
