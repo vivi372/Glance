@@ -307,8 +307,8 @@ export function AiOverlayWindowApp() {
     const syncSize = () => {
       const rect = el.getBoundingClientRect();
       if (rect.width <= 0 || rect.height <= 0) return;
-      const targetW = Math.ceil(rect.width + 24);
-      const targetH = Math.ceil(rect.height + 24);
+      const targetW = Math.ceil(rect.width + 112);
+      const targetH = Math.ceil(rect.height + 112);
       void getCurrentWindow()
         .setSize(new LogicalSize(targetW, targetH))
         .catch(() => {});

@@ -334,8 +334,8 @@ export function DockWindowApp() {
       const hasToasts = Boolean(dockState.toasts && dockState.toasts.length > 0);
       const visible = dockState.dockVisible || dockExpanded || dockMoreOpen || findBarOpen || hasToasts;
       const effectiveVisible = visible || dockState.dockAutoHide;
-      const w = Math.max(220, Math.ceil(rect.width + 16));
-      const h = visible ? Math.max(48, Math.ceil(rect.height + 16)) : 12;
+      const w = Math.max(300, Math.ceil(rect.width + 96));
+      const h = visible ? Math.max(100, Math.ceil(rect.height + 80)) : 12;
       const prev = lastDockSyncRef.current;
       if (prev && prev.w === w && prev.h === h && prev.visible === effectiveVisible) {
         return;
@@ -595,7 +595,7 @@ export function DockWindowApp() {
       onPointerDown={() => {
         void emit('ui:dismiss_ephemeral', { source: 'dock' }).catch(() => {});
       }}
-      className="w-screen h-screen flex items-end justify-center pb-3 bg-transparent text-[var(--text-primary)] overflow-hidden select-none"
+      className="w-screen h-screen flex items-end justify-center pb-8 bg-transparent text-[var(--text-primary)] overflow-hidden select-none"
     >
       <div
         ref={dockMeasureRef}
