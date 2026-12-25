@@ -415,24 +415,55 @@ pub(super) async fn run_task_pipeline(
         || req.text.to_ascii_lowercase().contains("@plan")
         || should_auto_plan(&req.text);
     if is_plan {
-        let mut steps = vec![
-            AiPlanStepDto {
-                id: "step-1".to_string(),
-                order: 1,
-                title: "현재 화면 맥락 분석".to_string(),
-                description: None,
-                target_tab_id: Some(req.tab_id.clone()),
-                included: true,
-            },
-            AiPlanStepDto {
-                id: "step-2".to_string(),
-                order: 2,
-                title: "요청 작업 단계 실행 및 결과 정리".to_string(),
-                description: None,
-                target_tab_id: Some(req.tab_id.clone()),
-                included: true,
-            },
-        ];
+        let (plan_provider, plan_model, plan_api_key) = match deps.settings.get_all().await {
+            Ok(all_cfg) => {
+                let p = all_cfg.default_provider.provider_type;
+                let m = if all_cfg.default_provider.model.trim().is_empty() {
+                    if all_cfg.settings.active_model.trim().is_empty() {
+                        p.default_model().to_string()
+                    } else {
+                        all_cfg.settings.active_model.clone()
+                    }
+                } else {
+                    all_cfg.default_provider.model.clone()
+                };
+                let k = match deps.settings.get_slot_secret(ProviderRole::Default, p).await {
+                    Ok(Some(secret)) if !secret.trim().is_empty() => Some(secret),
+                    _ => deps
+                        .keyring
+                        .get_secret(&provider_keyring_account(p))
+                        .await
+                        .ok()
+                        .flatten()
+                        .filter(|s| !s.trim().is_empty()),
+                };
+                (p, m, k)
+            }
+            Err(_) => (
+                ProviderType::Google,
+                ProviderType::Google.default_model().to_string(),
+                None,
+            ),
+        };
+        let plan_context_prompt = build_sanitized_context_prompt(
+            &deps.security,
+            &collected_contexts,
+            req.quote_text.as_deref(),
+            false,
+        );
+        let mut steps = generate_llm_plan_steps(
+            &deps,
+            plan_provider,
+            &plan_model,
+            plan_api_key.clone(),
+            &req.text,
+            &plan_context_prompt,
+            &req.tab_id,
+            None,
+            None,
+            cancel_rx.clone(),
+        )
+        .await;
 
         loop {
             emit_status(
@@ -501,16 +532,22 @@ pub(super) async fn run_task_pipeline(
                     return;
                 }
                 "revise" => {
-                    if steps.len() < MAX_PLAN_STEPS {
-                        if let Some(ref rev) = resolution.revision_prompt {
-                            steps.push(AiPlanStepDto {
-                                id: format!("step-{}", steps.len() + 1),
-                                order: (steps.len() + 1) as u32,
-                                title: rev.trim().to_string(),
-                                description: None,
-                                target_tab_id: Some(req.tab_id.clone()),
-                                included: true,
-                            });
+                    if let Some(ref rev) = resolution.revision_prompt {
+                        let rev_trimmed = rev.trim();
+                        if !rev_trimmed.is_empty() {
+                            steps = generate_llm_plan_steps(
+                                &deps,
+                                plan_provider,
+                                &plan_model,
+                                plan_api_key.clone(),
+                                &req.text,
+                                &plan_context_prompt,
+                                &req.tab_id,
+                                Some(&steps),
+                                Some(rev_trimmed),
+                                cancel_rx.clone(),
+                            )
+                            .await;
                         }
                     }
                     continue;
@@ -953,7 +990,28 @@ pub(super) async fn run_task_pipeline(
             req.quote_text.as_deref(),
             compressed,
         );
-        let user_prompt = format!("{}{}{}", req.text.trim(), interview_summary, context_prompt);
+        let plan_summary = if active_plan_steps.is_empty() {
+            String::new()
+        } else {
+            let lines: Vec<String> = active_plan_steps
+                .iter()
+                .enumerate()
+                .map(|(i, s)| match &s.description {
+                    Some(desc) if !desc.trim().is_empty() => {
+                        format!("{}. {} — {}", i + 1, s.title, desc.trim())
+                    }
+                    _ => format!("{}. {}", i + 1, s.title),
+                })
+                .collect();
+            format!("\n\n[확정된 실행 계획]\n{}", lines.join("\n"))
+        };
+        let user_prompt = format!(
+            "{}{}{}{}",
+            req.text.trim(),
+            interview_summary,
+            plan_summary,
+            context_prompt
+        );
 
         let mut messages: Vec<ChatPromptMessage> = prior_messages
             .iter()
@@ -992,6 +1050,9 @@ pub(super) async fn run_task_pipeline(
         let tab_for_delta = req.tab_id.clone();
         let mid = assistant_msg.id.clone();
         let first_token = Arc::new(AtomicBool::new(false));
+        let first_token_cb = Arc::clone(&first_token);
+        let stream_filter = Arc::new(Mutex::new(StreamOutputFilter::default()));
+        let stream_filter_cb = Arc::clone(&stream_filter);
         let switched_for_delta = switched_info.clone();
         let cancel_check = cancel_rx.clone();
 
@@ -999,7 +1060,17 @@ pub(super) async fn run_task_pipeline(
             if *cancel_check.borrow() {
                 return;
             }
-            if !first_token.swap(true, Ordering::SeqCst) {
+            if let Ok(mut acc) = acc_ref.lock() {
+                acc.push_str(delta);
+            }
+            let emit_piece = stream_filter_cb
+                .lock()
+                .ok()
+                .and_then(|mut f| f.push(delta));
+            let Some(piece) = emit_piece else {
+                return;
+            };
+            if !first_token_cb.swap(true, Ordering::SeqCst) {
                 emit_status(
                     &emitter_for_delta,
                     &tid,
@@ -1011,12 +1082,9 @@ pub(super) async fn run_task_pipeline(
                     switched_for_delta.clone(),
                 );
             }
-            if let Ok(mut acc) = acc_ref.lock() {
-                acc.push_str(delta);
-            }
-            let should_flush_newline = delta.contains('\n');
+            let should_flush_newline = piece.contains('\n');
             if let Ok(mut buf) = buf_ref.lock() {
-                buf.push_str(delta);
+                buf.push_str(&piece);
                 if should_flush_newline {
                     let text = std::mem::take(&mut *buf);
                     if !text.is_empty() {
@@ -1211,13 +1279,33 @@ pub(super) async fn run_task_pipeline(
                                     });
                                 }
                             }
+                            // 도구 실행 후 최신 화면 요소가 다음 턴 프롬프트에 반영되도록 현재 탭 DOM 요소 요약을 첨부
+                            let mut fresh_dom_hint = String::new();
+                            if let Some(meta) = find_tab_meta(&deps.browser, &current_tab_id).await.ok().flatten() {
+                                if !deps.security.peek_url_collection_gate(&meta.id, &meta.url).await.ok().flatten().is_some() {
+                                    let fresh_ctx = deps.context.collect_tab_context(&meta.id, &meta.url, &meta.title, meta.is_sleeping).await;
+                                    if !fresh_ctx.elements.is_empty() {
+                                        let elems: Vec<String> = fresh_ctx
+                                            .elements
+                                            .iter()
+                                            .take(80)
+                                            .map(|e| format!("{}<{}>({})", e.ai_id, e.tag, e.label.as_deref().unwrap_or("")))
+                                            .collect();
+                                        fresh_dom_hint = format!(
+                                            "\n[최신 화면 ({}) 상호작용 요소]: {}",
+                                            meta.url,
+                                            deps.security.sanitize_context_text(&elems.join(", "))
+                                        );
+                                    }
+                                }
+                            }
                             extra_tool_turns.push(ChatPromptMessage {
                                 role: "assistant".to_string(),
                                 content: final_text,
                             });
                             extra_tool_turns.push(ChatPromptMessage {
                                 role: "user".to_string(),
-                                content: format!("[도구 실행 결과]: {obs}"),
+                                content: format!("[도구 실행 결과]: {obs}{fresh_dom_hint}"),
                             });
                             continue;
                         }
@@ -1424,6 +1512,29 @@ pub(super) async fn run_task_pipeline(
                             return;
                         }
                     }
+                }
+
+                let was_suppressed = stream_filter
+                    .lock()
+                    .map(|f| f.was_suppressed())
+                    .unwrap_or(false);
+                if was_suppressed && !final_text.trim().is_empty() {
+                    emit_status(
+                        &deps.emitter,
+                        &task_id,
+                        &req.session_id,
+                        &req.tab_id,
+                        "StreamingOverlay",
+                        "Idle",
+                        None,
+                        switched_info.clone(),
+                    );
+                    deps.emitter.emit_stream_chunk(AiStreamChunkEvent {
+                        task_id: task_id.clone(),
+                        session_id: req.session_id.clone(),
+                        message_id: assistant_msg.id.clone(),
+                        delta: final_text.clone(),
+                    });
                 }
 
                 for rem_step in active_plan_steps.iter().skip(plan_step_idx) {
@@ -1656,5 +1767,208 @@ pub(super) async fn wait_cancel(cancel_rx: &mut watch::Receiver<bool>) {
             std::future::pending::<()>().await;
         }
     }
+}
+
+/// LLM 스트리밍 출력이 도구 호출 JSON(`{` 또는 ```` ```json ````)일 때 날것 JSON이 마크다운 오버레이로 노출되지 않도록 억제하고,
+/// 일반 한국어 텍스트는 첫 토큰 즉시 스트리밍한다.
+#[derive(Default)]
+pub(super) struct StreamOutputFilter {
+    raw_prefix: String,
+    decided: Option<bool>,
+}
+
+impl StreamOutputFilter {
+    pub(super) fn push(&mut self, delta: &str) -> Option<String> {
+        if let Some(allow_stream) = self.decided {
+            return if allow_stream {
+                Some(delta.to_string())
+            } else {
+                None
+            };
+        }
+        self.raw_prefix.push_str(delta);
+        let trimmed = self.raw_prefix.trim_start();
+        if trimmed.is_empty() {
+            return None;
+        }
+        if trimmed.starts_with('{') {
+            self.decided = Some(false);
+            return None;
+        }
+        if let Some(after_fence) = trimmed.strip_prefix("```") {
+            let lower = after_fence.to_ascii_lowercase();
+            if lower.starts_with("json") || after_fence.starts_with('{') {
+                self.decided = Some(false);
+                return None;
+            }
+            if lower.is_empty() || "json".starts_with(&lower) {
+                return None;
+            }
+            if after_fence.starts_with('\n') || after_fence.starts_with('\r') {
+                let inner = after_fence.trim_start();
+                if inner.is_empty() {
+                    return None;
+                }
+                if inner.starts_with('{') {
+                    self.decided = Some(false);
+                    return None;
+                }
+                self.decided = Some(true);
+                return Some(std::mem::take(&mut self.raw_prefix));
+            }
+            self.decided = Some(true);
+            return Some(std::mem::take(&mut self.raw_prefix));
+        }
+        self.decided = Some(true);
+        Some(std::mem::take(&mut self.raw_prefix))
+    }
+
+    pub(super) fn was_suppressed(&self) -> bool {
+        self.decided == Some(false)
+    }
+}
+
+#[derive(serde::Deserialize)]
+struct RawPlanStep {
+    title: String,
+    #[serde(default)]
+    description: Option<String>,
+}
+
+/// LLM이 출력한 JSON 배열(순수 JSON 또는 코드펜스 JSON)에서 2~6단계 실행 계획을 파싱한다.
+pub(super) fn parse_plan_steps_from_text(
+    text: &str,
+    tab_id: &str,
+) -> Option<Vec<AiPlanStepDto>> {
+    let trimmed = text.trim();
+    let start = trimmed.find('[')?;
+    let end = trimmed.rfind(']')?;
+    if end <= start {
+        return None;
+    }
+    let parsed: Vec<RawPlanStep> = serde_json::from_str(&trimmed[start..=end]).ok()?;
+    let steps: Vec<AiPlanStepDto> = parsed
+        .into_iter()
+        .filter(|s| !s.title.trim().is_empty())
+        .take(MAX_PLAN_STEPS)
+        .enumerate()
+        .map(|(i, s)| AiPlanStepDto {
+            id: format!("step-{}", i + 1),
+            order: (i + 1) as u32,
+            title: s.title.trim().to_string(),
+            description: s
+                .description
+                .map(|d| d.trim().to_string())
+                .filter(|d| !d.is_empty()),
+            target_tab_id: Some(tab_id.to_string()),
+            included: true,
+        })
+        .collect();
+    if steps.is_empty() {
+        None
+    } else {
+        Some(steps)
+    }
+}
+
+fn default_fallback_plan_steps(tab_id: &str) -> Vec<AiPlanStepDto> {
+    vec![
+        AiPlanStepDto {
+            id: "step-1".to_string(),
+            order: 1,
+            title: "현재 화면 맥락 분석".to_string(),
+            description: None,
+            target_tab_id: Some(tab_id.to_string()),
+            included: true,
+        },
+        AiPlanStepDto {
+            id: "step-2".to_string(),
+            order: 2,
+            title: "요청 작업 단계 실행 및 결과 정리".to_string(),
+            description: None,
+            target_tab_id: Some(tab_id.to_string()),
+            included: true,
+        },
+    ]
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn generate_llm_plan_steps(
+    deps: &PipelineDeps,
+    provider_type: ProviderType,
+    model: &str,
+    api_key: Option<String>,
+    user_text: &str,
+    context_prompt: &str,
+    tab_id: &str,
+    existing_steps: Option<&[AiPlanStepDto]>,
+    revision_prompt: Option<&str>,
+    cancel_rx: watch::Receiver<bool>,
+) -> Vec<AiPlanStepDto> {
+    let plan_system = "당신은 Glance 브라우저의 작업 계획 수립기입니다. 사용자의 요청과 현재 페이지 컨텍스트를 바탕으로 실제 브라우저에서 수행할 2~6단계 실행 계획을 순수 JSON 배열로만 출력하세요. 형식: [{\"title\":\"단계 제목\",\"description\":\"구체적 실행 방법\"}]. 마크다운 코드펜스나 부가 설명 없이 JSON 배열만 출력하세요.";
+    let user_content = match (existing_steps, revision_prompt) {
+        (Some(prev), Some(rev)) => {
+            let prev_lines: Vec<String> = prev
+                .iter()
+                .map(|s| format!("{}. {}", s.order, s.title))
+                .collect();
+            format!(
+                "[원래 요청]: {}\n\n[기존 계획]:\n{}\n\n[사용자 수정 요청]: {}\n\n위 수정 요청을 반영해 전체 실행 계획을 2~6단계 JSON 배열로 재구성하세요.{}",
+                user_text.trim(),
+                prev_lines.join("\n"),
+                rev,
+                context_prompt
+            )
+        }
+        _ => format!(
+            "[사용자 요청]: {}\n\n위 요청을 현재 페이지에서 수행하기 위한 2~6단계 실행 계획을 JSON 배열로 작성하세요.{}",
+            user_text.trim(),
+            context_prompt
+        ),
+    };
+    let input = StreamChatInput {
+        provider_type,
+        model: model.to_string(),
+        api_key,
+        system_prefix: plan_system.to_string(),
+        messages: vec![ChatPromptMessage {
+            role: "user".to_string(),
+            content: user_content,
+        }],
+        vision_jpeg_base64: None,
+    };
+    let acc = Arc::new(Mutex::new(String::new()));
+    let acc_cb = Arc::clone(&acc);
+    let cb = Arc::new(move |delta: &str| {
+        if let Ok(mut g) = acc_cb.lock() {
+            g.push_str(delta);
+        }
+    });
+    let res = tokio::time::timeout(
+        Duration::from_secs(25),
+        deps.llm.stream_chat(&input, cancel_rx, cb),
+    )
+    .await;
+    if matches!(res, Ok(Ok(StreamFinishReason::Completed))) {
+        let raw = acc.lock().map(|g| g.clone()).unwrap_or_default();
+        if let Some(parsed) = parse_plan_steps_from_text(&raw, tab_id) {
+            return parsed;
+        }
+    }
+    if let (Some(prev), Some(rev)) = (existing_steps, revision_prompt) {
+        let mut fallback = prev.to_vec();
+        if fallback.len() < MAX_PLAN_STEPS {
+            fallback.push(AiPlanStepDto {
+                id: format!("step-{}", fallback.len() + 1),
+                order: (fallback.len() + 1) as u32,
+                title: rev.to_string(),
+                description: None,
+                target_tab_id: Some(tab_id.to_string()),
+                included: true,
+            });
+        }
+        return fallback;
+    }
+    default_fallback_plan_steps(tab_id)
 }
 
