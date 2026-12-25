@@ -201,6 +201,7 @@ export function AiOverlayWindowApp() {
           aiStageRef.current === 'plan' ||
           aiStageRef.current === 'interview' ||
           aiStageRef.current === 'result' ||
+          overlayStateRef.current === 'Protected' ||
           overlayStateRef.current === 'ErrorOrAborted' ||
           overlayStateRef.current === 'StreamingOverlay'
         ) {
