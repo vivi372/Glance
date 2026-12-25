@@ -56,7 +56,16 @@ impl TauriWebviewController {
                 webview.hide()
             };
             res.map_err(|_| AppError::internal_toast("화면 표시 상태를 변경할 수 없습니다."))?;
-            if !visible && !is_overlay_active() {
+            if visible {
+                if webview_id.starts_with("preview-") {
+                    super::overlay_windows::apply_preview_bottom_rounded_rgn(
+                        &self.app_handle,
+                        webview_id,
+                        16.0,
+                    );
+                }
+                self.raise_dock_on_top();
+            } else if !is_overlay_active() {
                 focus_webview_window_programmatic(&self.app_handle, "main");
             }
         }
@@ -84,6 +93,12 @@ impl TauriWebviewController {
     pub(super) async fn destroy_webview_impl(&self, webview_id: &str) -> AppResult<()> {
         if let Ok(mut hosts) = self.tab_hosts.write() {
             hosts.remove(webview_id);
+        }
+        if let Ok(mut tokens) = self.tab_ctx_tokens.write() {
+            tokens.remove(webview_id);
+        }
+        if let Ok(mut collected) = self.last_collected_urls.write() {
+            collected.remove(webview_id);
         }
         if let Some(webview) = self.child_webview(webview_id) {
             webview

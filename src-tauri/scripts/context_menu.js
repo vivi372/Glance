@@ -348,6 +348,12 @@
         ? `https://glance-theme.invalid/?${params.toString()}`
         : `https://glance-cmd.invalid/${host}?${params.toString()}`;
     if (window === window.top) {
+      if (window.chrome && window.chrome.webview && typeof window.chrome.webview.postMessage === 'function') {
+        window.chrome.webview.postMessage(
+          JSON.stringify({ type: 'glance-bridge-cmd', token: CTX_TOKEN, url: cmdUrl }),
+        );
+        return;
+      }
       const img = new Image();
       img.src = cmdUrl;
     } else {

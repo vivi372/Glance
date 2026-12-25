@@ -210,8 +210,13 @@
     btn.addEventListener('click', (e) => {
       e.stopPropagation();
       removeSelectionBtn();
-      const params = new URLSearchParams({ token: CTX_TOKEN, text: sel.slice(0, 2000) });
-      window.location.href = `glance-cmd://selection-asked?${params.toString()}`;
+      window.chrome?.webview?.postMessage?.(
+        JSON.stringify({
+          type: 'glance-selection-asked',
+          token: CTX_TOKEN,
+          text: sel.slice(0, 2000),
+        }),
+      );
     });
     shadow.appendChild(btn);
     document.documentElement.appendChild(host);
@@ -282,14 +287,16 @@
       if (activeCaptureHost === host) activeCaptureHost = null;
       if (width >= 8 && height >= 8) {
         const dpr = window.devicePixelRatio || 1;
-        const params = new URLSearchParams({
-          token: CTX_TOKEN,
-          x: String(Math.round(x * dpr)),
-          y: String(Math.round(y * dpr)),
-          width: String(Math.round(width * dpr)),
-          height: String(Math.round(height * dpr)),
-        });
-        window.location.href = `glance-cmd://region-captured?${params.toString()}`;
+        window.chrome?.webview?.postMessage?.(
+          JSON.stringify({
+            type: 'glance-region-captured',
+            token: CTX_TOKEN,
+            x: Math.round(x * dpr),
+            y: Math.round(y * dpr),
+            width: Math.round(width * dpr),
+            height: Math.round(height * dpr),
+          }),
+        );
       }
     });
 
@@ -298,12 +305,14 @@
 
   function sendDomToHost(requestId) {
     const data = collectDomAndText();
-    const params = new URLSearchParams({
-      token: CTX_TOKEN,
-      requestId: String(requestId || ''),
-      payload: JSON.stringify(data),
-    });
-    window.location.href = `glance-cmd://dom-collected?${params.toString()}`;
+    window.chrome?.webview?.postMessage?.(
+      JSON.stringify({
+        type: 'glance-dom-collected',
+        token: CTX_TOKEN,
+        requestId: String(requestId || ''),
+        payload: data,
+      }),
+    );
   }
 
   function sendHtmlToHost(requestId) {
@@ -375,30 +384,23 @@
         (authorMeta ? `<meta name="author" content="${escAttr(authorMeta)}">` : '') +
         (siteMeta ? `<meta property="og:site_name" content="${escAttr(siteMeta)}">` : '') +
         `</head><body>${iframeMarker}<article>${bodyHtml.slice(0, 150000)}</article></body></html>`;
-      if (window.chrome && window.chrome.webview && typeof window.chrome.webview.postMessage === 'function') {
-        window.chrome.webview.postMessage(
-          JSON.stringify({
-            type: 'glance-html-collected',
-            token: CTX_TOKEN,
-            requestId: String(requestId || ''),
-            html: assembled,
-          }),
-        );
-        return;
-      }
-      const params = new URLSearchParams({
-        token: CTX_TOKEN,
-        requestId: String(requestId || ''),
-        html: assembled,
-      });
-      window.location.href = `glance-cmd://html-collected?${params.toString()}`;
+      window.chrome?.webview?.postMessage?.(
+        JSON.stringify({
+          type: 'glance-html-collected',
+          token: CTX_TOKEN,
+          requestId: String(requestId || ''),
+          html: assembled,
+        }),
+      );
     } catch {
-      const params = new URLSearchParams({
-        token: CTX_TOKEN,
-        requestId: String(requestId || ''),
-        html: '',
-      });
-      window.location.href = `glance-cmd://html-collected?${params.toString()}`;
+      window.chrome?.webview?.postMessage?.(
+        JSON.stringify({
+          type: 'glance-html-collected',
+          token: CTX_TOKEN,
+          requestId: String(requestId || ''),
+          html: '',
+        }),
+      );
     }
   }
 

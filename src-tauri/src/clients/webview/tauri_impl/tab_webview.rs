@@ -3,6 +3,7 @@ use tauri::webview::PageLoadEvent;
 use tauri::{Emitter, LogicalPosition, LogicalSize, Manager, Url, WebviewBuilder, WebviewUrl};
 use uuid::Uuid;
 
+use super::capture::{capture_webview_png_with_mask, crop_region_to_base64};
 use super::scripts::{
     build_boost_injection_script, AGENT_CURSOR_HITL_SCRIPT_TEMPLATE,
     CONTEXT_COLLECT_SCRIPT_TEMPLATE, CONTEXT_MENU_SCRIPT_TEMPLATE,
@@ -10,7 +11,7 @@ use super::scripts::{
 };
 use super::tab_requests::{handle_glance_cmd_navigation, handle_web_resource_request, NavCmdContext};
 use super::{offset_below_header, TauriWebviewController};
-use crate::clients::webview::ViewportBounds;
+use crate::clients::webview::{RawDomContext, ViewportBounds};
 use crate::shared::error::{AppError, AppResult};
 
 pub(crate) fn is_allowed_new_window_scheme(url: &str) -> bool {
@@ -91,6 +92,7 @@ impl TauriWebviewController {
             pending_diffs: Arc::clone(&self.pending_dom_diffs),
         });
         let nav_ctx_for_req = Arc::clone(&nav_ctx);
+        let nav_ctx_for_wm = Arc::clone(&nav_ctx);
         let hosts_for_nav = Arc::clone(&self.tab_hosts);
 
         let hooks_for_load = Arc::clone(&self.hooks);
@@ -101,6 +103,11 @@ impl TauriWebviewController {
         let hosts_for_req = Arc::clone(&self.tab_hosts);
         let ctx_token_for_wm = ctx_token;
         let pending_find_for_wm = Arc::clone(&self.pending_find_results);
+        let pending_html_for_wm = Arc::clone(&self.pending_html_collect);
+        let pending_dom_for_wm = Arc::clone(&self.pending_dom_collect);
+        let hooks_for_wm = Arc::clone(&self.hooks);
+        let app_for_wm = self.app_handle.clone();
+        let tab_for_wm = webview_id.to_string();
         let app_wv2 = self.app_handle.clone();
         let tab_wv2 = webview_id.to_string();
         let hooks_for_dl = Arc::clone(&self.hooks);
@@ -254,29 +261,175 @@ impl TauriWebviewController {
                             if args.TryGetWebMessageAsString(&mut msg_ptr).is_ok() {
                                 let msg = take_pwstr(msg_ptr);
                                 if let Ok(v) = serde_json::from_str::<serde_json::Value>(&msg) {
-                                    if v.get("type").and_then(|t| t.as_str())
-                                        == Some("glance-find-result")
-                                        && v.get("token").and_then(|t| t.as_str())
-                                            == Some(ctx_token_for_wm.as_str())
+                                    if v.get("token").and_then(|t| t.as_str())
+                                        == Some(ctx_token_for_wm.as_str())
                                     {
-                                        if let Some(req_id) =
-                                            v.get("requestId").and_then(|r| r.as_str())
-                                        {
-                                            let active = v
-                                                .get("activeMatch")
-                                                .and_then(|n| n.as_u64())
-                                                .unwrap_or(0)
-                                                as u32;
-                                            let total = v
-                                                .get("totalMatches")
-                                                .and_then(|n| n.as_u64())
-                                                .unwrap_or(0)
-                                                as u32;
-                                            if let Ok(mut guard) = pending_find_for_wm.write() {
-                                                if let Some(tx) = guard.remove(req_id) {
-                                                    let _ = tx.send((active, total));
+                                        match v.get("type").and_then(|t| t.as_str()) {
+                                            Some("glance-bridge-cmd") => {
+                                                if let Some(cmd_url_str) =
+                                                    v.get("url").and_then(|u| u.as_str())
+                                                {
+                                                    if let Ok(parsed_req) = Url::parse(cmd_url_str)
+                                                    {
+                                                        if parsed_req.host_str()
+                                                            == Some("glance-cmd.invalid")
+                                                        {
+                                                            handle_glance_cmd_navigation(
+                                                                &parsed_req,
+                                                                &nav_ctx_for_wm,
+                                                            );
+                                                        } else if parsed_req.host_str()
+                                                            == Some("glance-theme.invalid")
+                                                        {
+                                                            let mut color = String::new();
+                                                            for (k, val) in
+                                                                parsed_req.query_pairs()
+                                                            {
+                                                                if k == "color" {
+                                                                    color = val.into_owned();
+                                                                }
+                                                            }
+                                                            let _ = app_for_wm.emit(
+                                                                "browser:theme_color_changed",
+                                                                serde_json::json!({
+                                                                    "tabId": tab_for_wm,
+                                                                    "themeColor": color,
+                                                                }),
+                                                            );
+                                                        }
+                                                    }
                                                 }
                                             }
+                                            Some("glance-find-result") => {
+                                                if let Some(req_id) =
+                                                    v.get("requestId").and_then(|r| r.as_str())
+                                                {
+                                                    let active = v
+                                                        .get("activeMatch")
+                                                        .and_then(|n| n.as_u64())
+                                                        .unwrap_or(0)
+                                                        as u32;
+                                                    let total = v
+                                                        .get("totalMatches")
+                                                        .and_then(|n| n.as_u64())
+                                                        .unwrap_or(0)
+                                                        as u32;
+                                                    if let Ok(mut guard) =
+                                                        pending_find_for_wm.write()
+                                                    {
+                                                        if let Some(tx) = guard.remove(req_id) {
+                                                            let _ = tx.send((active, total));
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                            Some("glance-html-collected") => {
+                                                if let Some(req_id) =
+                                                    v.get("requestId").and_then(|r| r.as_str())
+                                                {
+                                                    let html = v
+                                                        .get("html")
+                                                        .and_then(|h| h.as_str())
+                                                        .unwrap_or("")
+                                                        .to_string();
+                                                    if let Ok(mut guard) =
+                                                        pending_html_for_wm.write()
+                                                    {
+                                                        if let Some(tx) = guard.remove(req_id) {
+                                                            let _ = tx.send(html);
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                            Some("glance-dom-collected") => {
+                                                if let Some(req_id) =
+                                                    v.get("requestId").and_then(|r| r.as_str())
+                                                {
+                                                    if let Some(payload) = v.get("payload") {
+                                                        if let Ok(parsed) =
+                                                            serde_json::from_value::<RawDomContext>(
+                                                                payload.clone(),
+                                                            )
+                                                        {
+                                                            if let Ok(mut guard) =
+                                                                pending_dom_for_wm.write()
+                                                            {
+                                                                if let Some(tx) =
+                                                                    guard.remove(req_id)
+                                                                {
+                                                                    let _ = tx.send(parsed);
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                            Some("glance-selection-asked") => {
+                                                if let Some(text) =
+                                                    v.get("text").and_then(|t| t.as_str())
+                                                {
+                                                    if let Ok(guard) = hooks_for_wm.read() {
+                                                        if let Some(hooks) = guard.as_ref() {
+                                                            hooks.on_selection_asked(
+                                                                &tab_for_wm,
+                                                                text,
+                                                            );
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                            Some("glance-region-captured") => {
+                                                let x = v
+                                                    .get("x")
+                                                    .and_then(|n| n.as_u64())
+                                                    .unwrap_or(0)
+                                                    as u32;
+                                                let y = v
+                                                    .get("y")
+                                                    .and_then(|n| n.as_u64())
+                                                    .unwrap_or(0)
+                                                    as u32;
+                                                let width = v
+                                                    .get("width")
+                                                    .and_then(|n| n.as_u64())
+                                                    .unwrap_or(0)
+                                                    as u32;
+                                                let height = v
+                                                    .get("height")
+                                                    .and_then(|n| n.as_u64())
+                                                    .unwrap_or(0)
+                                                    as u32;
+                                                if width > 0 && height > 0 {
+                                                    let app_clone = app_for_wm.clone();
+                                                    let tab_clone = tab_for_wm.clone();
+                                                    let hooks_clone = Arc::clone(&hooks_for_wm);
+                                                    tauri::async_runtime::spawn(async move {
+                                                        let png_bytes =
+                                                            capture_webview_png_with_mask(
+                                                                &app_clone,
+                                                                &tab_clone,
+                                                                true,
+                                                            )
+                                                            .await;
+                                                        let b64 = if png_bytes.is_empty() {
+                                                            String::new()
+                                                        } else {
+                                                            crop_region_to_base64(
+                                                                &png_bytes, x, y, width, height,
+                                                            )
+                                                            .unwrap_or_default()
+                                                        };
+                                                        if let Ok(guard) = hooks_clone.read() {
+                                                            if let Some(hooks) = guard.as_ref() {
+                                                                hooks.on_region_captured(
+                                                                    &tab_clone, &b64, width, height,
+                                                                );
+                                                            }
+                                                        }
+                                                    });
+                                                }
+                                            }
+                                            _ => {}
                                         }
                                     }
                                 }

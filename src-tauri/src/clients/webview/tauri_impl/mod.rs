@@ -99,6 +99,8 @@ pub struct TauriWebviewController {
         Arc<RwLock<HashMap<String, tokio::sync::oneshot::Sender<DomDiffSummary>>>>,
     pub(super) pending_find_results:
         Arc<RwLock<HashMap<String, tokio::sync::oneshot::Sender<(u32, u32)>>>>,
+    pub(super) pending_html_collect:
+        Arc<RwLock<HashMap<String, tokio::sync::oneshot::Sender<String>>>>,
     pub(super) tab_ctx_tokens: Arc<RwLock<HashMap<String, String>>>,
     pub(super) resolved_theme: Arc<RwLock<String>>,
     pub(super) webview_create_lock: tokio::sync::Mutex<()>,
@@ -116,6 +118,7 @@ impl TauriWebviewController {
             pending_dom_actions: Arc::new(RwLock::new(HashMap::new())),
             pending_dom_diffs: Arc::new(RwLock::new(HashMap::new())),
             pending_find_results: Arc::new(RwLock::new(HashMap::new())),
+            pending_html_collect: Arc::new(RwLock::new(HashMap::new())),
             tab_ctx_tokens: Arc::new(RwLock::new(HashMap::new())),
             resolved_theme: Arc::new(RwLock::new("light".to_string())),
             webview_create_lock: tokio::sync::Mutex::new(()),
@@ -233,6 +236,20 @@ impl WebviewController for TauriWebviewController {
         self.set_always_on_top_impl(pinned).await
     }
 
+    async fn focus_main_window(&self) {
+        focus_webview_window_programmatic(&self.app_handle, "main");
+        // dock/우클릭 메뉴 닫힘 및 본문 추출 완료 타이밍 이후에도 main WebView2 포커스가 유지되도록 보강
+        let app_clone = self.app_handle.clone();
+        tauri::async_runtime::spawn(async move {
+            for ms in [60u64, 160] {
+                tokio::time::sleep(std::time::Duration::from_millis(ms)).await;
+                if !is_overlay_active() {
+                    focus_webview_window_programmatic(&app_clone, "main");
+                }
+            }
+        });
+    }
+
     async fn set_overlay_window(&self, mode: OverlayMode, opacity: Option<f64>) -> AppResult<()> {
         self.set_overlay_window_impl(mode, opacity).await
     }
@@ -294,7 +311,114 @@ impl WebviewController for TauriWebviewController {
         self.sync_boost_scripts_impl(boosts).await
     }
 
-    async fn get_page_html(&self, _webview_id: &str) -> AppResult<String> {
+    async fn get_page_html(&self, webview_id: &str) -> AppResult<String> {
+        if let Some(wv) = self.child_webview(webview_id) {
+            let req_id = uuid::Uuid::new_v4().to_string();
+            let (tx, rx) = tokio::sync::oneshot::channel();
+            if let Ok(mut guard) = self.pending_html_collect.write() {
+                guard.insert(req_id.clone(), tx);
+            }
+            let ctx_tok = self
+                .tab_ctx_tokens
+                .read()
+                .ok()
+                .and_then(|g| g.get(webview_id).cloned())
+                .unwrap_or_default();
+            let script = format!(
+                r#"(() => {{
+  if (window.__GLANCE_COLLECT_API__ && window.__GLANCE_COLLECT_API__.sendHtmlToHost) {{
+    window.__GLANCE_COLLECT_API__.sendHtmlToHost({req_id:?});
+    return;
+  }}
+  try {{
+    let targetDoc = document;
+    let fallbackIframeSrc = '';
+    const topTextLen = (document.body?.innerText || '').trim().length;
+    const frames = Array.from(document.querySelectorAll('iframe'));
+    let bestFrame = null;
+    let bestArea = 0;
+    for (const f of frames) {{
+      const r = f.getBoundingClientRect();
+      const area = r.width * r.height;
+      if (r.width >= 300 && r.height >= 240 && area > bestArea) {{
+        bestArea = area;
+        bestFrame = f;
+      }}
+    }}
+    if (bestFrame) {{
+      try {{
+        if (bestFrame.contentDocument && bestFrame.contentDocument.body) {{
+          const frameTextLen = (bestFrame.contentDocument.body.innerText || '').trim().length;
+          if (frameTextLen > topTextLen || topTextLen < 300) {{
+            targetDoc = bestFrame.contentDocument;
+          }}
+        }}
+      }} catch {{
+        if (topTextLen < 300 && bestFrame.src && /^https?:\/\//i.test(bestFrame.src)) {{
+          fallbackIframeSrc = bestFrame.src;
+        }}
+      }}
+    }}
+    const titleText = (targetDoc.title || document.title || '').trim();
+    const authorMeta = targetDoc.querySelector('meta[name="author"]')?.getAttribute('content') || document.querySelector('meta[name="author"]')?.getAttribute('content') || '';
+    const siteMeta = targetDoc.querySelector('meta[property="og:site_name"]')?.getAttribute('content') || document.querySelector('meta[property="og:site_name"]')?.getAttribute('content') || '';
+    const rootEl = targetDoc.querySelector('article') || targetDoc.querySelector('main') || targetDoc.body || targetDoc.documentElement;
+    const clone = rootEl ? rootEl.cloneNode(true) : null;
+    if (clone && typeof clone.querySelectorAll === 'function') {{
+      clone.querySelectorAll('script, style, noscript, svg, iframe, template').forEach((n) => n.remove());
+    }}
+    const bodyHtml = clone && 'innerHTML' in clone ? String(clone.innerHTML || '') : '';
+    const esc = (s) => String(s || '').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    const iframeMarker = fallbackIframeSrc ? '<glance-iframe-src data-src="' + esc(fallbackIframeSrc) + '"></glance-iframe-src>' : '';
+    const assembled = '<!doctype html><html><head><title>' + esc(titleText) + '</title>' +
+      (authorMeta ? '<meta name="author" content="' + esc(authorMeta) + '">' : '') +
+      (siteMeta ? '<meta property="og:site_name" content="' + esc(siteMeta) + '">' : '') +
+      '</head><body>' + iframeMarker + '<article>' + bodyHtml.slice(0, 150000) + '</article></body></html>';
+    window.chrome?.webview?.postMessage?.(JSON.stringify({{
+      type: 'glance-html-collected',
+      token: {ctx_tok:?},
+      requestId: {req_id:?},
+      html: assembled,
+    }}));
+  }} catch {{}}
+}})();"#,
+                req_id = req_id,
+                ctx_tok = ctx_tok
+            );
+            if wv.eval(&script).is_ok() {
+                if let Ok(Ok(html)) =
+                    tokio::time::timeout(std::time::Duration::from_millis(800), rx).await
+                {
+                    // 크로스 오리진 대형 iframe(예: 블로그 본문 프레임)만 존재할 경우 src를 fetch해 보강
+                    if let Some(start) = html.find("<glance-iframe-src data-src=\"") {
+                        let rest = &html[start + "<glance-iframe-src data-src=\"".len()..];
+                        if let Some(end) = rest.find('"') {
+                            let iframe_url = rest[..end]
+                                .replace("&amp;", "&")
+                                .replace("&quot;", "\"");
+                            if iframe_url.starts_with("http://") || iframe_url.starts_with("https://") {
+                                if let Ok(client) = reqwest::Client::builder()
+                                    .timeout(std::time::Duration::from_millis(2000))
+                                    .build()
+                                {
+                                    if let Ok(resp) = client.get(&iframe_url).send().await {
+                                        if let Ok(fetched) = resp.text().await {
+                                            if !fetched.trim().is_empty() {
+                                                return Ok(fetched);
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    return Ok(html);
+                }
+            }
+            if let Ok(mut guard) = self.pending_html_collect.write() {
+                guard.remove(&req_id);
+            }
+        }
         Ok(String::new())
     }
 

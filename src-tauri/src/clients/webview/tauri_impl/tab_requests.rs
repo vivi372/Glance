@@ -57,7 +57,7 @@ fn dispatch_context_menu_from_query(
     }
 }
 
-/// `glance-cmd://` 및 `https://glance-cmd.invalid/` 내부 브리지 URL을 파싱해 해당 런타임 훅 및 비동기 대기 채널로 라우팅한다.
+/// `https://glance-cmd.invalid/` 내부 브리지 URL을 파싱해 해당 런타임 훅 및 비동기 대기 채널로 라우팅한다.
 pub(super) fn handle_glance_cmd_navigation(nav_url: &Url, ctx: &NavCmdContext) {
     let cmd = if nav_url.host_str() == Some("glance-cmd.invalid") {
         nav_url.path().trim_start_matches('/')
