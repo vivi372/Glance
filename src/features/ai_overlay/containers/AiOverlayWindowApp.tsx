@@ -11,7 +11,10 @@ import { aiOverlayApi } from '../api/aiOverlayApi';
 import { AiFloatingOverlay } from '../components/AiFloatingOverlay';
 import { useAiCommandBar } from '../hooks/useAiCommandBar';
 import { useAiLauncher } from '../hooks/useAiLauncher';
-import type { LauncherSearchItem } from '../helpers/launcherHelpers';
+import {
+  cancelAttachedRegionCapture,
+  type LauncherSearchItem,
+} from '../helpers/launcherHelpers';
 import { useAiOverlayActions } from '../hooks/useAiOverlayActions';
 import { useAiOverlaySync } from '../hooks/useAiOverlaySync';
 import { useAiPlanAndInterview } from '../hooks/useAiPlanAndInterview';
@@ -116,6 +119,19 @@ export function AiOverlayWindowApp() {
   hasAiReportOrProgressRef.current = hasAiReportOrProgress;
   const resultFocusedRef = useRef<boolean>(resultFocused);
   resultFocusedRef.current = resultFocused;
+  const startingRegionCaptureRef = useRef<boolean>(false);
+  const activeTabIdRef = useRef<string>('');
+  const richEditorElRef = useRef<HTMLDivElement | null>(null);
+  const syncEditorStateRef = useRef<(() => void) | undefined>(undefined);
+
+  const cancelCaptureOnClose = useCallback(() => {
+    cancelAttachedRegionCapture({
+      tabId: activeTabIdRef.current || undefined,
+      richEditorEl: richEditorElRef.current,
+      setCapturedClip,
+      syncEditorState: () => syncEditorStateRef.current?.(),
+    });
+  }, []);
 
   const clearTimers = useCallback(() => {
     timersRef.current.forEach((id) => clearTimeout(id));
@@ -226,6 +242,10 @@ export function AiOverlayWindowApp() {
         setCmdQuery('');
         setAiSweepKey((k) => k + 1);
       } else if (payload?.mode === 'hidden') {
+        if (!startingRegionCaptureRef.current) {
+          cancelCaptureOnClose();
+        }
+        startingRegionCaptureRef.current = false;
         aiOverlayState.setOverlayFocused(true);
         aiOverlayState.setOverlayState('Idle');
       }
@@ -270,6 +290,7 @@ export function AiOverlayWindowApp() {
 
     void listenEvent('browser:region_captured', () => {
       if (!cancelled) {
+        startingRegionCaptureRef.current = false;
         setCmdAiMode(true);
         void aiOverlayApi
           .setOverlayWindow({ mode: 'command_bar', opacity: 0.85 }, { suppressAutoFeedback: true })
@@ -306,6 +327,7 @@ export function AiOverlayWindowApp() {
       if (e.key === 'Escape' || isCtrlK) {
         e.preventDefault();
         e.stopPropagation();
+        cancelCaptureOnClose();
         aiOverlayState.setOverlayFocused(true);
         aiOverlayState.setOverlayState('Idle');
         void aiOverlayApi
@@ -355,6 +377,7 @@ export function AiOverlayWindowApp() {
         aiOverlayState.setOverlayFocused(false);
         return;
       }
+      cancelCaptureOnClose();
       aiOverlayState.setOverlayFocused(true);
       aiOverlayState.setOverlayState('Idle');
       void aiOverlayApi
@@ -379,6 +402,7 @@ export function AiOverlayWindowApp() {
     };
   }, [tabs, pageProtection.isSensitive, pageProtection.isBlockedDomain]);
   const activeTabId = activeTab.id;
+  activeTabIdRef.current = activeTabId;
 
   useEffect(() => {
     void refreshPageProtection(activeTab.id, activeTab.url);
@@ -398,6 +422,10 @@ export function AiOverlayWindowApp() {
   });
 
   const handleStartRegionCapture = useCallback(() => {
+    startingRegionCaptureRef.current = true;
+    window.setTimeout(() => {
+      startingRegionCaptureRef.current = false;
+    }, 600);
     aiOverlayState.setOverlayFocused(true);
     aiOverlayState.setOverlayState('Idle');
     void aiOverlayApi
@@ -451,6 +479,9 @@ export function AiOverlayWindowApp() {
         onRetryLastMessage: () => void aiCommandBar.retryLastMessage(),
         onOpenSettings: () => void launcher.openInternalTab('settings'),
         onSetOverlayState: (state) => {
+          if (state === 'Idle') {
+            cancelCaptureOnClose();
+          }
           aiOverlayState.setOverlayState(state);
           if (state === 'Idle') {
             void aiOverlayApi
@@ -488,6 +519,8 @@ export function AiOverlayWindowApp() {
       }
     },
   });
+  richEditorElRef.current = richEditor.richEditorRef.current;
+  syncEditorStateRef.current = richEditor.syncEditorState;
 
   useAiOverlaySync({
     bindings,

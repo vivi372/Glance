@@ -5,6 +5,7 @@ import { aiOverlayApi } from '../api/aiOverlayApi';
 import { launcherApi } from '../../../shared/api/launcherApi';
 import {
   buildLauncherSearchItems,
+  cancelAttachedRegionCapture,
   extractHostname,
   isInternalBrowserUrl,
 } from '../helpers/launcherHelpers';
@@ -434,5 +435,34 @@ describe('ai_overlay feature: API, window mode & store', () => {
       outcome: 'aborted',
     });
     expect(useAiOverlayStore.getState().overlayState).toBe('ErrorOrAborted');
+  });
+
+  it('커맨드 바 닫힘 시 cancelAttachedRegionCapture가 첨부 캡처와 칩, 잔류 강조를 함께 초기화한다', () => {
+    const store = useAiOverlayStore.getState();
+    store.reset();
+    store.setRegionCropBase64('base64-img-data');
+
+    const removeSpy = vi.fn();
+    const editor = {
+      querySelectorAll: vi.fn(() => [{ remove: removeSpy }]),
+    } as unknown as HTMLElement;
+
+    const setCapturedClip = vi.fn();
+    const syncEditorState = vi.fn();
+    const clearHighlight = vi.fn().mockResolvedValue(true);
+
+    cancelAttachedRegionCapture({
+      tabId: 'tab-42',
+      richEditorEl: editor,
+      setCapturedClip,
+      syncEditorState,
+      clearHighlight,
+    });
+
+    expect(useAiOverlayStore.getState().regionCropBase64).toBeNull();
+    expect(setCapturedClip).toHaveBeenCalledWith(null);
+    expect(removeSpy).toHaveBeenCalledTimes(1);
+    expect(syncEditorState).toHaveBeenCalledTimes(1);
+    expect(clearHighlight).toHaveBeenCalledWith('tab-42');
   });
 });

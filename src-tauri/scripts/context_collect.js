@@ -272,7 +272,14 @@
     backdrop.style.position = 'fixed';
     backdrop.style.inset = '0';
     backdrop.style.background = 'rgba(15, 23, 42, 0.28)';
-    backdrop.style.cursor = 'crosshair';
+    const cursorSvg =
+      "<svg xmlns='http://www.w3.org/2000/svg' width='28' height='28' viewBox='0 0 28 28'>" +
+      "<path d='M14 2v8M14 18v8M2 14h8M18 14h8' stroke='%230f172a' stroke-width='4' stroke-linecap='round'/>" +
+      "<path d='M14 2v8M14 18v8M2 14h8M18 14h8' stroke='%23ffffff' stroke-width='2' stroke-linecap='round'/>" +
+      "<path d='M14 4v5M14 19v5M4 14h5M19 14h5' stroke='%2338bdf8' stroke-width='1.2' stroke-linecap='round'/>" +
+      "<circle cx='14' cy='14' r='2.5' fill='%2338bdf8' stroke='%230f172a' stroke-width='1.2'/>" +
+      '</svg>';
+    backdrop.style.cursor = `url("data:image/svg+xml,${cursorSvg}") 14 14, crosshair`;
 
     const box = document.createElement('div');
     box.style.position = 'fixed';

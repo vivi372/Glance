@@ -1,4 +1,6 @@
 import type { BookmarkDto, HistoryDto } from '../../../shared/types/ipc';
+import { launcherApi } from '../../../shared/api/launcherApi';
+import { useAiOverlayStore } from '../store/aiOverlayStore';
 
 export type LauncherActionId =
   | 'reader'
@@ -222,4 +224,34 @@ export function buildLauncherSearchItems({
     ...bookmarkItemsMapped.slice(0, 4),
     ...historyItemsMapped.slice(0, 4),
   ];
+}
+
+/**
+ * 커맨드 바가 명시적으로 닫힐 때 첨부된 영역 캡처 데이터·인라인 칩 및 웹뷰 잔류 강조 프레임을 초기화한다.
+ */
+export function cancelAttachedRegionCapture(params: {
+  tabId?: string;
+  richEditorEl?: HTMLElement | null;
+  setCapturedClip: (v: unknown) => void;
+  syncEditorState?: () => void;
+  clearHighlight?: (tabId?: string) => Promise<unknown>;
+}): void {
+  const store = useAiOverlayStore.getState();
+  const hadCapture = Boolean(store.regionCropBase64);
+  store.setRegionCropBase64(null);
+  params.setCapturedClip(null);
+  if (params.richEditorEl) {
+    const chips = params.richEditorEl.querySelectorAll('[data-inline-chip="capture"]');
+    for (const chip of Array.from(chips)) {
+      chip.remove();
+    }
+    params.syncEditorState?.();
+  }
+  if (hadCapture) {
+    const clearFn =
+      params.clearHighlight ??
+      ((id?: string) =>
+        launcherApi.clearCapturedRegionHighlight(id, { suppressAutoFeedback: true }));
+    void clearFn(params.tabId).catch(() => {});
+  }
 }
