@@ -343,6 +343,35 @@ pub(super) fn handle_web_resource_request(
         *resp.body_mut() = std::borrow::Cow::Borrowed(&[]);
         return;
     }
+    if req_url.starts_with("https://glance-title.invalid/") {
+        if let Ok(parsed_req) = Url::parse(req_url) {
+            let mut token: Option<String> = None;
+            let mut title: Option<String> = None;
+            let mut page_url: Option<String> = None;
+            for (k, v) in parsed_req.query_pairs() {
+                match k.as_ref() {
+                    "token" => token = Some(v.into_owned()),
+                    "title" => title = Some(v.into_owned()),
+                    "url" => page_url = Some(v.into_owned()),
+                    _ => {}
+                }
+            }
+            if token.as_deref() == Some(ctx_token) {
+                if let (Some(t), Ok(guard)) = (title, hooks_lock.read()) {
+                    if let Some(hooks) = guard.as_ref() {
+                        hooks.on_page_title_updated(
+                            tab_id,
+                            page_url.as_deref().unwrap_or(""),
+                            &t,
+                        );
+                    }
+                }
+            }
+        }
+        *resp.status_mut() = tauri::http::StatusCode::NO_CONTENT;
+        *resp.body_mut() = std::borrow::Cow::Borrowed(&[]);
+        return;
+    }
     if req_url.starts_with("https://glance-gesture.invalid/") {
         if let Ok(parsed_req) = Url::parse(req_url) {
             let valid_tok = parsed_req

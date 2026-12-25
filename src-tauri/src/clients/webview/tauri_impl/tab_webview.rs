@@ -155,7 +155,8 @@ impl TauriWebviewController {
     if (window.__GLANCE_LAST_TITLE__ === t && window.__GLANCE_LAST_URL__ === window.location.href) return;
     window.__GLANCE_LAST_TITLE__ = t;
     window.__GLANCE_LAST_URL__ = window.location.href;
-    window.location.href = 'glance-cmd://page-title?token=' + encodeURIComponent(tok) + '&title=' + encodeURIComponent(t) + '&url=' + encodeURIComponent(window.location.href);
+    var img = new Image();
+    img.src = 'https://glance-title.invalid/?token=' + encodeURIComponent(tok) + '&title=' + encodeURIComponent(t) + '&url=' + encodeURIComponent(window.location.href);
   }};
   send();
   if (!window.__GLANCE_TITLE_OBS__) {{

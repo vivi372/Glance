@@ -311,6 +311,11 @@
   }
 
   function sendGlanceCmd(host, params) {
+    if (host === 'theme-color') {
+      const img = new Image();
+      img.src = `https://glance-theme.invalid/?${params.toString()}`;
+      return;
+    }
     window.location.href = `glance-cmd://${host}?${params.toString()}`;
   }
 

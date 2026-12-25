@@ -128,5 +128,9 @@ describe('settings feature', () => {
     const tabItem = allItems.find((i) => i.keys.join('+') === 'Tab');
     expect(bookmarkItem?.label).toBe('북마크 추가 / 해제');
     expect(tabItem?.label).toBe('커맨드 바 모드 전환 (일반 ↔ AI)');
+    expect(allItems.find((i) => i.keys.join('+') === '>')?.label).toBe('커맨드 바에서 명령만 검색');
+    expect(allItems.find((i) => i.keys.join('+') === '*')?.label).toBe('커맨드 바에서 북마크만 검색');
+    expect(allItems.find((i) => i.keys.join('+') === '#')?.label).toBe('커맨드 바에서 열린 탭만 검색');
+    expect(allItems.find((i) => i.keys.join('+') === '!')?.label).toBe('커맨드 바에서 방문기록만 검색');
   });
 });

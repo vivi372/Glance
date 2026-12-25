@@ -59,7 +59,10 @@ export function extractHostname(url?: string | null): string {
 }
 
 /**
- * `Ctrl+K` 일반 모드(런처)에서 표시할 브라우저 액션 6종 및 열린 탭·북마크·방문기록 검색 결과를 생성한다.
+ * `Ctrl+K` 일반 모드(런처)에서 표시할 브라우저 액션 및 열린 탭·북마크·방문기록 검색 결과를 생성한다.
+ * - 빈 검색어: 열린 탭(최대 4) + 핵심 브라우저 명령(최대 4)만 노출
+ * - 접두사 필터(`>`: 명령, `*`: 북마크, `#`: 열린 탭, `!`: 방문기록): 해당 카테고리만 최대 20개 노출
+ * - 일반 검색어: 열린 탭 → 브라우저 명령 → 북마크 → 방문기록 순으로 각 최대 4개 노출
  */
 export function buildLauncherSearchItems({
   query,
@@ -70,11 +73,25 @@ export function buildLauncherSearchItems({
   historyItems,
   bookmarkItems,
 }: BuildLauncherSearchItemsParams): LauncherSearchItem[] {
-  const q = query.trim().toLowerCase();
+  const rawTrimmed = query.trim();
   // 일반 모드에서 '?'로 시작하는 입력은 AI 모드 전환 의도이므로 검색 결과를 비워 하단 전환 힌트를 노출한다.
-  if (q.startsWith('?')) {
+  if (rawTrimmed.startsWith('?')) {
     return [];
   }
+
+  const firstChar = rawTrimmed[0];
+  const prefixMode: 'action' | 'bookmark' | 'tab' | 'history' | null =
+    firstChar === '>'
+      ? 'action'
+      : firstChar === '*'
+        ? 'bookmark'
+        : firstChar === '#'
+          ? 'tab'
+          : firstChar === '!'
+            ? 'history'
+            : null;
+  const q = (prefixMode ? rawTrimmed.slice(1).trim() : rawTrimmed).toLowerCase();
+
   const activeUrl = activeTab?.url ?? '';
   const isInternal = isInternalBrowserUrl(activeUrl);
   const activeDomain = extractHostname(activeUrl);
@@ -113,17 +130,17 @@ export function buildLauncherSearchItems({
       visible: !isInternal,
     },
     {
-      id: 'save_page',
-      label: '페이지 저장',
-      sub: '현재 웹 페이지를 파일로 저장',
-      keywords: 'save page 페이지 저장',
-      visible: !isInternal,
-    },
-    {
       id: 'open_external',
       label: '외부 브라우저로 열기',
       sub: activeDomain || '기본 브라우저에서 열기',
       keywords: 'external browser 외부 브라우저',
+      visible: !isInternal,
+    },
+    {
+      id: 'save_page',
+      label: '페이지 저장',
+      sub: '현재 웹 페이지를 파일로 저장',
+      keywords: 'save page 페이지 저장',
       visible: !isInternal,
     },
     {
@@ -190,18 +207,18 @@ export function buildLauncherSearchItems({
       badge: '방문 기록',
     }));
 
+  if (prefixMode === 'action') return actionItems.slice(0, 20);
+  if (prefixMode === 'bookmark') return bookmarkItemsMapped.slice(0, 20);
+  if (prefixMode === 'tab') return tabItems.slice(0, 20);
+  if (prefixMode === 'history') return historyItemsMapped.slice(0, 20);
+
   if (!q) {
-    return [
-      ...actionItems.slice(0, 7),
-      ...tabItems.slice(0, 3),
-      ...bookmarkItemsMapped.slice(0, 3),
-      ...historyItemsMapped.slice(0, 3),
-    ];
+    return [...tabItems.slice(0, 4), ...actionItems.slice(0, 4)];
   }
 
   return [
-    ...actionItems.slice(0, 4),
     ...tabItems.slice(0, 4),
+    ...actionItems.slice(0, 4),
     ...bookmarkItemsMapped.slice(0, 4),
     ...historyItemsMapped.slice(0, 4),
   ];

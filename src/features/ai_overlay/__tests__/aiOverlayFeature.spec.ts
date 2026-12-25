@@ -153,7 +153,7 @@ describe('ai_overlay feature: API, window mode & store', () => {
       domain: 'news.naver.com',
       isActive: true,
     };
-    const items = buildLauncherSearchItems({
+    const emptyItems = buildLauncherSearchItems({
       query: '',
       tabs: [externalTab],
       activeTab: externalTab,
@@ -167,14 +167,113 @@ describe('ai_overlay feature: API, window mode & store', () => {
       ],
     });
 
-    const readerAction = items.find((i) => i.actionId === 'reader');
-    const adblockAction = items.find((i) => i.actionId === 'adblock_exception');
-    expect(readerAction?.label).toBe('리더 모드 끄기');
-    expect(adblockAction?.label).toBe('광고 차단 예외 해제');
-    expect(items.some((i) => i.actionId === 'boosts')).toBe(true);
-    expect(items.some((i) => i.kind === 'tab' && i.tabId === 't1')).toBe(true);
-    expect(items.some((i) => i.kind === 'bookmark' && i.url === 'https://react.dev')).toBe(true);
-    expect(items.some((i) => i.kind === 'history' && i.url === 'https://example.org/docs')).toBe(true);
+    // 빈 화면: 열린 탭(최대 4) + 핵심 브라우저 명령(최대 4)만 노출, 북마크·방문기록 미노출
+    expect(emptyItems.find((i) => i.actionId === 'reader')?.label).toBe('리더 모드 끄기');
+    expect(emptyItems.some((i) => i.kind === 'tab' && i.tabId === 't1')).toBe(true);
+    expect(emptyItems.some((i) => i.kind === 'bookmark')).toBe(false);
+    expect(emptyItems.some((i) => i.kind === 'history')).toBe(false);
+    expect(emptyItems.filter((i) => i.kind === 'action').length).toBeLessThanOrEqual(4);
+
+    // 일반 검색어: 열린 탭 -> 브라우저 명령 -> 북마크 -> 방문기록 순, 각 최대 4개
+    const manyTabs = Array.from({ length: 6 }, (_, i) => ({
+      id: `tab-${i}`,
+      title: `Item Tab ${i}`,
+      url: `https://item-${i}.com`,
+      domain: `item-${i}.com`,
+    }));
+    const manyBookmarks = Array.from({ length: 6 }, (_, i) => ({
+      id: `bm-${i}`,
+      url: `https://bm-${i}.com`,
+      title: `Item BM ${i}`,
+      createdAt: '',
+    }));
+    const manyHistory = Array.from({ length: 6 }, (_, i) => ({
+      id: `h-${i}`,
+      url: `https://hist-${i}.com`,
+      title: `Item Hist ${i}`,
+      lastVisitedAt: '',
+      visitCount: 1,
+    }));
+    const generalItems = buildLauncherSearchItems({
+      query: 'item',
+      tabs: manyTabs,
+      activeTab: externalTab,
+      readerTabId: null,
+      adblockExceptions: [],
+      historyItems: manyHistory,
+      bookmarkItems: manyBookmarks,
+    });
+    expect(generalItems.filter((i) => i.kind === 'tab')).toHaveLength(4);
+    expect(generalItems.filter((i) => i.kind === 'bookmark')).toHaveLength(4);
+    expect(generalItems.filter((i) => i.kind === 'history')).toHaveLength(4);
+    const firstBmIdx = generalItems.findIndex((i) => i.kind === 'bookmark');
+    const firstHistIdx = generalItems.findIndex((i) => i.kind === 'history');
+    expect(firstBmIdx).toBeGreaterThan(0);
+    expect(firstHistIdx).toBeGreaterThan(firstBmIdx);
+
+    // 4종 접두사 필터(>, *, #, !) 단독 및 검색어 조합 (최대 20개)
+    const manyBookmarks25 = Array.from({ length: 25 }, (_, i) => ({
+      id: `bm25-${i}`,
+      url: `https://b${i}.dev`,
+      title: `Bookmark ${i}`,
+      createdAt: '',
+    }));
+    const bmPrefixAll = buildLauncherSearchItems({
+      query: '*',
+      tabs: manyTabs,
+      activeTab: externalTab,
+      readerTabId: null,
+      adblockExceptions: [],
+      historyItems: manyHistory,
+      bookmarkItems: manyBookmarks25,
+    });
+    expect(bmPrefixAll).toHaveLength(20);
+    expect(bmPrefixAll.every((i) => i.kind === 'bookmark')).toBe(true);
+
+    const cmdPrefixNoSpace = buildLauncherSearchItems({
+      query: '>인쇄',
+      tabs: manyTabs,
+      activeTab: externalTab,
+      readerTabId: null,
+      adblockExceptions: [],
+      historyItems: manyHistory,
+      bookmarkItems: manyBookmarks,
+    });
+    const cmdPrefixWithSpace = buildLauncherSearchItems({
+      query: '> 인쇄',
+      tabs: manyTabs,
+      activeTab: externalTab,
+      readerTabId: null,
+      adblockExceptions: [],
+      historyItems: manyHistory,
+      bookmarkItems: manyBookmarks,
+    });
+    expect(cmdPrefixNoSpace.map((i) => i.actionId)).toEqual(['print']);
+    expect(cmdPrefixWithSpace.map((i) => i.actionId)).toEqual(['print']);
+
+    const tabPrefix = buildLauncherSearchItems({
+      query: '#',
+      tabs: manyTabs,
+      activeTab: externalTab,
+      readerTabId: null,
+      adblockExceptions: [],
+      historyItems: manyHistory,
+      bookmarkItems: manyBookmarks,
+    });
+    expect(tabPrefix).toHaveLength(6);
+    expect(tabPrefix.every((i) => i.kind === 'tab')).toBe(true);
+
+    const histPrefix = buildLauncherSearchItems({
+      query: '!',
+      tabs: manyTabs,
+      activeTab: externalTab,
+      readerTabId: null,
+      adblockExceptions: [],
+      historyItems: manyHistory,
+      bookmarkItems: manyBookmarks,
+    });
+    expect(histPrefix).toHaveLength(6);
+    expect(histPrefix.every((i) => i.kind === 'history')).toBe(true);
 
     // 내부 페이지(glance://settings)에서는 외부 전용 액션 4종+광고차단예외를 숨기고 Boosts만 노출
     const internalTab = {

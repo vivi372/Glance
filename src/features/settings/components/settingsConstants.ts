@@ -59,6 +59,10 @@ export const SHORTCUT_GROUPS = [
     items: [
       { label: '플로팅 커맨드 바 호출', keys: ['Ctrl', 'K'] },
       { label: '커맨드 바 모드 전환 (일반 ↔ AI)', keys: ['Tab'] },
+      { label: '커맨드 바에서 명령만 검색', keys: ['>'] },
+      { label: '커맨드 바에서 북마크만 검색', keys: ['*'] },
+      { label: '커맨드 바에서 열린 탭만 검색', keys: ['#'] },
+      { label: '커맨드 바에서 방문기록만 검색', keys: ['!'] },
       { label: 'AI 에디터 줄바꿈', keys: ['Ctrl', 'Enter'] },
       { label: '오버레이 · 작업 즉시 중단', keys: ['Esc'] },
     ],
