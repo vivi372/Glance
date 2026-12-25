@@ -210,8 +210,7 @@
       }
       popoverHost = null;
       activeHitlTaskId = null;
-      const img = new Image();
-      img.src = `https://glance-cmd.invalid/hitl-resolve?${params.toString()}`;
+      postBridgeCmd('hitl-resolve', params);
     };
 
     const approveBtn = document.createElement('button');
@@ -258,6 +257,22 @@
     document.documentElement.appendChild(popoverHost);
   }
 
+  function postBridgeCmd(cmd, params) {
+    const cmdUrl = `https://glance-cmd.invalid/${cmd}?${params.toString()}`;
+    if (
+      window.chrome &&
+      window.chrome.webview &&
+      typeof window.chrome.webview.postMessage === 'function'
+    ) {
+      window.chrome.webview.postMessage(
+        JSON.stringify({ type: 'glance-bridge-cmd', token: CTX_TOKEN, url: cmdUrl }),
+      );
+      return;
+    }
+    const img = new Image();
+    img.src = cmdUrl;
+  }
+
   function triggerAbort(trigger) {
     if (!activeHitlTaskId) return;
     const tid = activeHitlTaskId;
@@ -267,8 +282,7 @@
       taskId: tid,
       trigger,
     });
-    const img = new Image();
-    img.src = `https://glance-cmd.invalid/hitl-aborted?${params.toString()}`;
+    postBridgeCmd('hitl-aborted', params);
   }
 
   function isInsidePopover(event) {
@@ -454,8 +468,7 @@
       requestId: String(requestId || ''),
       payload: JSON.stringify(result),
     });
-    const img = new Image();
-    img.src = `https://glance-cmd.invalid/dom-action-result?${params.toString()}`;
+    postBridgeCmd('dom-action-result', params);
   }
 
   function evaluateDomDiff(requestId, prevJson) {
@@ -491,8 +504,7 @@
       requestId: String(requestId || ''),
       payload: JSON.stringify({ urlChanged, newAlerts, focusChanged, summary }),
     });
-    const img = new Image();
-    img.src = `https://glance-cmd.invalid/dom-diff-result?${params.toString()}`;
+    postBridgeCmd('dom-diff-result', params);
   }
 
   window.__GLANCE_AGENT_API__ = {
