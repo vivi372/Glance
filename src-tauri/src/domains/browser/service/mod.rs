@@ -9,7 +9,7 @@ use uuid::Uuid;
 use crate::clients::download::{DownloadClient, MockDownloadClient};
 use crate::clients::webview::{HistoryAction, ViewportBounds, WebviewController, WebviewRuntimeHooks};
 use crate::domains::browser::adblock::AdblockConfigStore;
-use crate::domains::browser::repository::{BrowserRepository, DownloadDto, TabDto};
+use crate::domains::browser::repository::{BrowserRepository, DownloadDto, TabDto, TabGroupDto};
 use crate::domains::context::service::ContextReaderService;
 use crate::shared::error::{AppError, AppResult};
 
@@ -81,6 +81,10 @@ pub struct ContextMenuActionEvent {
     pub link_url: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub image_url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub origin_x: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub origin_y: Option<f64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -131,6 +135,26 @@ pub struct ThumbnailUpdatedEvent {
     pub data_url: Option<String>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct PreviewSnapshotDto {
+    pub preview_id: String,
+    pub url: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BrowserStateSnapshotEvent {
+    pub tabs: Vec<TabDto>,
+    pub groups: Vec<TabGroupDto>,
+    pub active_tab_id: Option<String>,
+    pub split_state: SplitStateDto,
+    pub reader_tab_id: Option<String>,
+    pub preview: Option<PreviewSnapshotDto>,
+    pub can_go_back_by_tab: HashMap<String, bool>,
+    pub can_go_forward_by_tab: HashMap<String, bool>,
+}
+
 pub trait BrowserEventEmitter: Send + Sync {
     fn emit_navigation_updated(&self, payload: NavigationUpdatedEvent);
     fn emit_tab_state_changed(&self, payload: TabStateChangedEvent);
@@ -144,6 +168,7 @@ pub trait BrowserEventEmitter: Send + Sync {
     fn emit_tab_ready_to_reveal(&self, _tab_id: &str) {}
     fn emit_reader_state_changed(&self, _reader_tab_id: Option<String>) {}
     fn emit_bookmarks_changed(&self) {}
+    fn emit_state_snapshot(&self, _payload: BrowserStateSnapshotEvent) {}
 }
 
 #[derive(Default)]
@@ -319,10 +344,17 @@ struct BrowserRuntimeState {
     split_ratio: f64,
     viewport_bounds: ViewportBounds,
     webview_visible: bool,
+    reader_tab_id: Option<String>,
+    modal_overlay_open: bool,
     split_bars_suppressed: bool,
     preview: Option<PreviewSession>,
     translated_originals: HashMap<String, String>,
-    reader_tab_id: Option<String>,
+}
+
+impl BrowserRuntimeState {
+    fn effective_webview_visible(&self) -> bool {
+        self.reader_tab_id.is_none() && self.preview.is_none() && !self.modal_overlay_open
+    }
 }
 
 impl Default for BrowserRuntimeState {
@@ -340,10 +372,11 @@ impl Default for BrowserRuntimeState {
                 height: 720.0,
             },
             webview_visible: true,
+            reader_tab_id: None,
+            modal_overlay_open: false,
             split_bars_suppressed: false,
             preview: None,
             translated_originals: HashMap::new(),
-            reader_tab_id: None,
         }
     }
 }
@@ -550,6 +583,7 @@ impl BrowserService {
                     let _ = self.webview.hide_all_webviews_except(&[]).await;
                 }
                 let _ = self.refresh_split_bars_position().await;
+                self.broadcast_state_snapshot().await;
                 Ok(created)
             } else {
                 self.activate_tab(&created.id).await
@@ -564,6 +598,7 @@ impl BrowserService {
                 is_audible: false,
                 focused_pane: None,
             });
+            self.broadcast_state_snapshot().await;
             Ok(created)
         }
     }
@@ -659,20 +694,6 @@ impl BrowserService {
         self.state.lock().ok().and_then(|g| g.reader_tab_id.clone())
     }
 
-    /// 리더 모드 활성 탭 상태를 갱신하고 모든 창(`main`, `ai_overlay` 등)에 브로드캐스트한다.
-    pub fn set_reader_open(&self, tab_id: Option<String>) -> AppResult<Option<String>> {
-        let next = {
-            let mut guard = self
-                .state
-                .lock()
-                .map_err(|_| AppError::internal_toast("리더 모드 상태를 갱신할 수 없습니다."))?;
-            guard.reader_tab_id = tab_id.filter(|id| !id.trim().is_empty());
-            guard.reader_tab_id.clone()
-        };
-        self.emitter.emit_reader_state_changed(next.clone());
-        Ok(next)
-    }
-
     pub async fn activate_tab(&self, tab_id: &str) -> AppResult<TabDto> {
         // 다른 탭으로 전환되면 이전 파생 탭의 뒤늦은 show()/커튼 해제를 차단한다.
         let prev_pending = self
@@ -723,7 +744,11 @@ impl BrowserService {
                 guard.split_tab_id = None;
                 guard.focused_pane = FocusedPane::Left;
             }
+            if guard.reader_tab_id.as_deref() != Some(tab.id.as_str()) {
+                guard.reader_tab_id = None;
+            }
             guard.active_tab_id = Some(tab.id.clone());
+            guard.webview_visible = guard.effective_webview_visible();
             let is_split =
                 guard.split_enabled && guard.viewport_bounds.width >= MIN_PANE_WIDTH * 2.0;
             let (l_bounds, r_bounds) = if is_split {
@@ -783,6 +808,7 @@ impl BrowserService {
             is_audible: false,
             focused_pane: Some(focused_pane),
         });
+        self.broadcast_state_snapshot().await;
 
         Ok(tab)
     }
@@ -814,9 +840,13 @@ impl BrowserService {
                 .lock()
                 .map_err(|_| AppError::internal_toast("브라우저 상태를 갱신할 수 없습니다."))?;
             guard.translated_originals.remove(tab_id);
+            if guard.reader_tab_id.as_deref() == Some(tab_id) {
+                guard.reader_tab_id = None;
+            }
             if guard.active_tab_id.is_none() {
                 guard.active_tab_id = Some(tab_id.to_string());
             }
+            guard.webview_visible = guard.effective_webview_visible();
             let can_split = guard.split_enabled && guard.viewport_bounds.width >= MIN_PANE_WIDTH * 2.0;
             let is_left_active = guard.active_tab_id.as_deref() == Some(tab_id);
             let is_right_split = can_split && guard.split_tab_id.as_deref() == Some(tab_id);
@@ -845,6 +875,9 @@ impl BrowserService {
             self.schedule_navigation_timeout(tab_id, &resolved_url, NAVIGATION_TIMEOUT_SECS);
         }
 
+        // 내부 페이지(glance://*) <-> 외부 URL 전환 포함 모든 이동 직후 단일 가시성 제어기로 bounds·show/hide 원자 동기화
+        let _ = self.sync_active_webview_visibility().await;
+
         self.emitter.emit_navigation_updated(NavigationUpdatedEvent {
             tab_id: tab_id.to_string(),
             url: resolved_url.clone(),
@@ -855,6 +888,7 @@ impl BrowserService {
             is_translated: Some(false),
             error_message: None,
         });
+        self.broadcast_state_snapshot().await;
 
         Ok(resolved_url)
     }
@@ -1177,20 +1211,68 @@ impl BrowserService {
         Ok(mode != crate::clients::webview::FxOverlayMode::Hidden)
     }
 
-    pub async fn set_webview_visibility(&self, visible: bool) -> AppResult<bool> {
+    /// 백엔드 단일 진실(tabs/groups/activeTab/splitState/readerTabId/preview/history) 스냅샷을 `main`·`dock`에 직접 브로드캐스트한다.
+    pub async fn broadcast_state_snapshot(&self) {
+        emit_state_snapshot_from_parts(
+            &self.repo,
+            &self.state,
+            &self.nav_history,
+            self.emitter.as_ref(),
+        )
+        .await;
+    }
+
+    /// 프론트 전용 모달 오버레이(탭 스위처·컨텍스트 메뉴 등) 점유 상태를 갱신하고 가시성을 동기화한다.
+    pub async fn set_modal_overlay_open(&self, open: bool) -> AppResult<bool> {
+        {
+            let mut guard = self
+                .state
+                .lock()
+                .map_err(|_| AppError::internal_toast("모달 오버레이 상태를 갱신할 수 없습니다."))?;
+            guard.modal_overlay_open = open;
+            guard.webview_visible = guard.effective_webview_visible();
+        }
+        self.sync_active_webview_visibility().await
+    }
+
+    /// 리더 모드 점유 탭 ID(`Some(tab_id)` / `None`)를 원자적으로 갱신하고 가시성을 동기화한다.
+    pub async fn set_reader_open(&self, tab_id: Option<String>) -> AppResult<bool> {
+        let (is_opening, next_id) = {
+            let mut guard = self
+                .state
+                .lock()
+                .map_err(|_| AppError::internal_toast("리더 모드 상태를 갱신할 수 없습니다."))?;
+            let normalized = tab_id.filter(|id| !id.trim().is_empty());
+            let opening = normalized.is_some();
+            guard.reader_tab_id = normalized.clone();
+            guard.webview_visible = guard.effective_webview_visible();
+            (opening, normalized)
+        };
+        let res = self.sync_active_webview_visibility().await;
+        if is_opening {
+            self.webview.focus_main_window().await;
+        }
+        self.emitter.emit_reader_state_changed(next_id);
+        self.broadcast_state_snapshot().await;
+        res
+    }
+
+    /// `reader_tab_id`, `preview`, `modal_overlay_open`, 내부 페이지(`glance://*`) 상태를 종합해 WebView2 `show/hide`를 원자적으로 동기화한다.
+    pub async fn sync_active_webview_visibility(&self) -> AppResult<bool> {
         let my_seq = self
             .visibility_seq
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
             + 1;
+        let (visible, active_preview) = {
+            let mut guard = self
+                .state
+                .lock()
+                .map_err(|_| AppError::internal_toast("웹뷰 표시 상태를 갱신할 수 없습니다."))?;
+            let vis = guard.effective_webview_visible();
+            guard.webview_visible = vis;
+            (vis, guard.preview.as_ref().map(|p| p.preview_id.clone()))
+        };
         if !visible {
-            let active_preview = {
-                let mut guard = self
-                    .state
-                    .lock()
-                    .map_err(|_| AppError::internal_toast("웹뷰 표시 상태를 갱신할 수 없습니다."))?;
-                guard.webview_visible = false;
-                guard.preview.as_ref().map(|p| p.preview_id.clone())
-            };
             if let Some(pid) = active_preview {
                 self.webview.hide_all_webviews_except(&[pid]).await?;
             } else {
@@ -1201,11 +1283,10 @@ impl BrowserService {
         }
 
         let (left_id, right_id, preview_id, left_bounds, right_bounds) = {
-            let mut guard = self
+            let guard = self
                 .state
                 .lock()
-                .map_err(|_| AppError::internal_toast("웹뷰 표시 상태를 갱신할 수 없습니다."))?;
-            guard.webview_visible = true;
+                .map_err(|_| AppError::internal_toast("웹뷰 표시 상태를 읽을 수 없습니다."))?;
             let is_split =
                 guard.split_enabled && guard.viewport_bounds.width >= MIN_PANE_WIDTH * 2.0;
             let (l_bounds, r_bounds) = if is_split {
@@ -1326,18 +1407,54 @@ impl BrowserService {
                 preview_id: preview_id.clone(),
                 url: resolved.clone(),
             });
+            guard.webview_visible = guard.effective_webview_visible();
             (old, pb)
         };
 
         if let Some(old) = old_preview {
             let _ = self.webview.destroy_webview(&old.preview_id).await;
         }
+        if let Ok(mut hist) = self.nav_history.lock() {
+            hist.insert(preview_id.clone(), NavHistoryState::with_initial(&resolved));
+        }
 
         self.webview
             .ensure_tab_webview(&preview_id, &resolved, preview_bounds, true)
             .await?;
+        let _ = self.sync_active_webview_visibility().await;
+        self.broadcast_state_snapshot().await;
 
         Ok((preview_id, resolved))
+    }
+
+    pub async fn preview_history_back(&self) -> AppResult<bool> {
+        let preview_id = {
+            let guard = self
+                .state
+                .lock()
+                .map_err(|_| AppError::internal_toast("프리뷰 상태를 읽을 수 없습니다."))?;
+            guard.preview.as_ref().map(|p| p.preview_id.clone())
+        };
+        let Some(pid) = preview_id else {
+            return Ok(false);
+        };
+        let can_go_back = self
+            .nav_history
+            .lock()
+            .ok()
+            .and_then(|g| g.get(&pid).map(NavHistoryState::can_go_back))
+            .unwrap_or(false);
+        if can_go_back {
+            if let Ok(mut hist) = self.nav_history.lock() {
+                if let Some(entry) = hist.get_mut(&pid) {
+                    entry.pending = Some(HistoryAction::Back);
+                }
+            }
+            let _ = self.webview.history_action(&pid, HistoryAction::Back).await;
+            return Ok(true);
+        }
+        let _ = self.close_preview().await;
+        Ok(false)
     }
 
     pub async fn close_preview(&self) -> AppResult<bool> {
@@ -1346,26 +1463,47 @@ impl BrowserService {
                 .state
                 .lock()
                 .map_err(|_| AppError::internal_toast("프리뷰 상태를 갱신할 수 없습니다."))?;
-            guard.preview.take()
+            let prev = guard.preview.take();
+            guard.webview_visible = guard.effective_webview_visible();
+            prev
         };
 
         if let Some(session) = existing {
             self.webview.destroy_webview(&session.preview_id).await?;
+            let _ = self.sync_active_webview_visibility().await;
+            self.broadcast_state_snapshot().await;
             Ok(true)
         } else {
             Ok(false)
         }
     }
 
+    pub async fn hide_preview(&self) -> AppResult<bool> {
+        let preview_id = {
+            let guard = self
+                .state
+                .lock()
+                .map_err(|_| AppError::internal_toast("프리뷰 상태를 읽을 수 없습니다."))?;
+            guard.preview.as_ref().map(|p| p.preview_id.clone())
+        };
+        if let Some(pid) = preview_id {
+            let _ = self.webview.set_webview_visible(&pid, false).await;
+            return Ok(true);
+        }
+        Ok(false)
+    }
+
     pub async fn promote_preview(&self) -> AppResult<TabDto> {
-        let session = {
+        let (session, parent_tab_id) = {
             let mut guard = self
                 .state
                 .lock()
                 .map_err(|_| AppError::internal_toast("프리뷰 상태를 갱신할 수 없습니다."))?;
-            guard.preview.take().ok_or_else(|| {
+            let parent_id = guard.active_tab_id.clone();
+            let sess = guard.preview.take().ok_or_else(|| {
                 AppError::browser_validation_failed("승격할 미니 프리뷰가 열려 있지 않습니다.")
-            })?
+            })?;
+            (sess, parent_id)
         };
 
         let _ = self.webview.destroy_webview(&session.preview_id).await;
@@ -1373,6 +1511,14 @@ impl BrowserService {
             .repo
             .create_tab(&session.url, &session.url, true)
             .await?;
+        if !is_internal_glance_url(&tab.url) {
+            if let Ok(mut hist) = self.nav_history.lock() {
+                hist.insert(tab.id.clone(), NavHistoryState::with_initial(&tab.url));
+            }
+        }
+        if let Some(ref pid) = parent_tab_id {
+            self.record_opener_tab(&tab.id, pid);
+        }
         self.activate_tab(&tab.id).await
     }
 
@@ -1714,11 +1860,39 @@ impl WebviewRuntimeHooks for BrowserService {
         } else {
             (false, false)
         };
+        if tab_id.starts_with("preview-") {
+            if url.starts_with("http://") || url.starts_with("https://") {
+                if let Ok(mut hist) = self.nav_history.lock() {
+                    let entry = hist
+                        .entry(tab_id.to_string())
+                        .or_insert_with(|| NavHistoryState::with_initial(url));
+                    entry.record_navigation_finished(url);
+                }
+                if let Ok(mut guard) = self.state.lock() {
+                    if let Some(ref mut pv) = guard.preview {
+                        if pv.preview_id == tab_id {
+                            pv.url = url.to_string();
+                        }
+                    }
+                }
+            }
+            return;
+        }
         let repo = self.repo.clone();
         let tid = tab_id.to_string();
         let url_owned = url.to_string();
+        let state_snap = Arc::clone(&self.state);
+        let nav_snap = snapshot_nav_maps(&self.nav_history);
+        let emitter_snap = Arc::clone(&self.emitter);
         tauri::async_runtime::spawn(async move {
             let _ = repo.update_tab_url_and_title(&tid, &url_owned, None).await;
+            emit_state_snapshot_from_parts_with_nav(
+                &repo,
+                &state_snap,
+                nav_snap,
+                emitter_snap.as_ref(),
+            )
+            .await;
         });
         if !is_internal_glance_url(url) && url != "about:blank" {
             if let Ok(mut statuses) = self.thumbnail_statuses.lock() {
@@ -1824,6 +1998,9 @@ impl WebviewRuntimeHooks for BrowserService {
         let tid = tab_id.to_string();
         let url_owned = url.to_string();
         let title_owned = trimmed_title.to_string();
+        let state_snap = Arc::clone(&self.state);
+        let nav_snap = snapshot_nav_maps(&self.nav_history);
+        let emitter_snap = Arc::clone(&self.emitter);
         tauri::async_runtime::spawn(async move {
             if url_owned.is_empty() {
                 let _ = repo.update_tab_title(&tid, &title_owned).await;
@@ -1832,6 +2009,13 @@ impl WebviewRuntimeHooks for BrowserService {
                     .update_tab_url_and_title(&tid, &url_owned, Some(&title_owned))
                     .await;
             }
+            emit_state_snapshot_from_parts_with_nav(
+                &repo,
+                &state_snap,
+                nav_snap,
+                emitter_snap.as_ref(),
+            )
+            .await;
         });
         self.emitter.emit_navigation_updated(NavigationUpdatedEvent {
             tab_id: tab_id.to_string(),
@@ -1853,6 +2037,25 @@ impl WebviewRuntimeHooks for BrowserService {
         image_url: Option<String>,
     ) {
         let _ = self.dispatch_context_menu_action(Some(tab_id), action, link_url, image_url);
+    }
+
+    fn on_context_menu_action_with_origin(
+        &self,
+        tab_id: &str,
+        action: &str,
+        link_url: Option<String>,
+        image_url: Option<String>,
+        origin_x: Option<f64>,
+        origin_y: Option<f64>,
+    ) {
+        let _ = self.dispatch_context_menu_action_with_origin(
+            Some(tab_id),
+            action,
+            link_url,
+            image_url,
+            origin_x,
+            origin_y,
+        );
     }
 
     fn on_webview_crash(&self, tab_id: &str, reason: &str) {
@@ -2039,6 +2242,72 @@ fn load_thumbnail_from_disk(dir: &std::path::Path, tab_id: &str) -> Option<Strin
     }
     use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
     Some(format!("data:image/jpeg;base64,{}", BASE64.encode(bytes)))
+}
+
+fn snapshot_nav_maps(
+    nav_history: &Mutex<HashMap<String, NavHistoryState>>,
+) -> (HashMap<String, bool>, HashMap<String, bool>) {
+    let mut back_map = HashMap::new();
+    let mut fwd_map = HashMap::new();
+    if let Ok(hist) = nav_history.lock() {
+        for (id, entry) in hist.iter() {
+            back_map.insert(id.clone(), entry.can_go_back());
+            fwd_map.insert(id.clone(), entry.can_go_forward());
+        }
+    }
+    (back_map, fwd_map)
+}
+
+async fn emit_state_snapshot_from_parts(
+    repo: &BrowserRepository,
+    state: &Mutex<BrowserRuntimeState>,
+    nav_history: &Mutex<HashMap<String, NavHistoryState>>,
+    emitter: &dyn BrowserEventEmitter,
+) {
+    let nav_snap = snapshot_nav_maps(nav_history);
+    emit_state_snapshot_from_parts_with_nav(repo, state, nav_snap, emitter).await;
+}
+
+async fn emit_state_snapshot_from_parts_with_nav(
+    repo: &BrowserRepository,
+    state: &Mutex<BrowserRuntimeState>,
+    (can_go_back_by_tab, can_go_forward_by_tab): (HashMap<String, bool>, HashMap<String, bool>),
+    emitter: &dyn BrowserEventEmitter,
+) {
+    let Ok(tabs) = repo.list_tabs().await else {
+        return;
+    };
+    let groups = repo.list_tab_groups().await.unwrap_or_default();
+    let (active_tab_id, split_state, reader_tab_id, preview) = {
+        let Ok(guard) = state.lock() else {
+            return;
+        };
+        (
+            guard.active_tab_id.clone(),
+            SplitStateDto {
+                enabled: guard.split_enabled,
+                active_tab_id: guard.active_tab_id.clone(),
+                split_tab_id: guard.split_tab_id.clone(),
+                focused_pane: guard.focused_pane,
+                split_ratio: guard.split_ratio,
+            },
+            guard.reader_tab_id.clone(),
+            guard.preview.as_ref().map(|p| PreviewSnapshotDto {
+                preview_id: p.preview_id.clone(),
+                url: p.url.clone(),
+            }),
+        )
+    };
+    emitter.emit_state_snapshot(BrowserStateSnapshotEvent {
+        tabs,
+        groups,
+        active_tab_id,
+        split_state,
+        reader_tab_id,
+        preview,
+        can_go_back_by_tab,
+        can_go_forward_by_tab,
+    });
 }
 
 mod features;

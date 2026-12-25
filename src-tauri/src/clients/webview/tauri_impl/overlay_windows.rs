@@ -7,6 +7,103 @@ use crate::clients::webview::{FxOverlayMode, OverlayMode, ViewportBounds};
 use crate::shared::error::{AppError, AppResult};
 use crate::shared::logger::{log_info, log_warn};
 
+#[derive(Clone, Copy, Default)]
+pub(crate) struct AiOverlayAttachState {
+    pub detached: bool,
+    pub rel_dx: i32,
+    pub rel_dy: i32,
+    pub has_offset: bool,
+    pub last_programmatic_pos: Option<(i32, i32)>,
+    pub prev_main_pos: Option<(i32, i32)>,
+}
+
+pub(crate) static AI_OVERLAY_ATTACH_STATE: std::sync::Mutex<AiOverlayAttachState> =
+    std::sync::Mutex::new(AiOverlayAttachState {
+        detached: false,
+        rel_dx: 0,
+        rel_dy: 0,
+        has_offset: false,
+        last_programmatic_pos: None,
+        prev_main_pos: None,
+    });
+
+static LAST_DOCK_LOGICAL_SIZE: std::sync::Mutex<(f64, f64)> =
+    std::sync::Mutex::new((360.0, 104.0));
+
+#[cfg(test)]
+pub(crate) fn reset_ai_overlay_attach_state(rel_dx: i32, rel_dy: i32) {
+    if let Ok(mut guard) = AI_OVERLAY_ATTACH_STATE.lock() {
+        *guard = AiOverlayAttachState {
+            detached: false,
+            rel_dx,
+            rel_dy,
+            has_offset: true,
+            last_programmatic_pos: None,
+            prev_main_pos: None,
+        };
+    }
+}
+
+fn init_ai_overlay_attach_state(
+    rel_dx: i32,
+    rel_dy: i32,
+    main_x: i32,
+    main_y: i32,
+    ov_x: i32,
+    ov_y: i32,
+) {
+    if let Ok(mut guard) = AI_OVERLAY_ATTACH_STATE.lock() {
+        *guard = AiOverlayAttachState {
+            detached: false,
+            rel_dx,
+            rel_dy,
+            has_offset: true,
+            last_programmatic_pos: Some((ov_x, ov_y)),
+            prev_main_pos: Some((main_x, main_y)),
+        };
+    }
+}
+
+/// 현재 `scale_factor` 물리 픽셀 기준으로 `dock` 창의 `SetWindowRgn`을 재계산·적용한다.
+#[cfg(windows)]
+pub(crate) fn apply_dock_rgn_for_scale(dock_raw: isize, scale: f64) {
+    const DOCK_CANVAS_W: f64 = 640.0;
+    const DOCK_CANVAS_H: f64 = 520.0;
+    const RGN_PAD: f64 = 32.0;
+
+    let (width, height) = LAST_DOCK_LOGICAL_SIZE
+        .lock()
+        .map(|g| *g)
+        .unwrap_or((360.0, 104.0));
+    let safe_w = (width + RGN_PAD * 2.0).max(160.0).min(DOCK_CANVAS_W);
+    let safe_h = (height + RGN_PAD).max(24.0).min(DOCK_CANVAS_H);
+
+    let canvas_pw = (DOCK_CANVAS_W * scale).round() as i32;
+    let canvas_ph = (DOCK_CANVAS_H * scale).round() as i32;
+    let rgn_w = (safe_w * scale).round() as i32;
+    let rgn_h = (safe_h * scale).round() as i32;
+    let rgn_left = ((canvas_pw - rgn_w) / 2).max(0);
+    let rgn_right = (rgn_left + rgn_w).min(canvas_pw);
+    let rgn_top = (canvas_ph - rgn_h).max(0);
+    let rgn_bottom = canvas_ph;
+    let rgn_radius = (36.0 * scale).round() as i32;
+
+    use windows_sys::Win32::Graphics::Gdi::{CreateRoundRectRgn, SetWindowRgn};
+    unsafe {
+        let hrgn = CreateRoundRectRgn(
+            rgn_left,
+            rgn_top,
+            rgn_right,
+            rgn_bottom,
+            rgn_radius,
+            rgn_radius,
+        );
+        if !hrgn.is_null() {
+            SetWindowRgn(dock_raw as _, hrgn, 1);
+        }
+    }
+}
+
 impl TauriWebviewController {
     pub(super) async fn set_always_on_top_impl(&self, pinned: bool) -> AppResult<()> {
         let win = self.main_window()?;
@@ -61,6 +158,14 @@ impl TauriWebviewController {
                 ) {
                     let x = main_pos.x + ((main_size.width as i32 - ov_size.width as i32) / 2);
                     let y = main_pos.y + (64.0 * scale) as i32;
+                    init_ai_overlay_attach_state(
+                        x - main_pos.x,
+                        y - main_pos.y,
+                        main_pos.x,
+                        main_pos.y,
+                        x,
+                        y,
+                    );
                     let _ = overlay.set_position(tauri::PhysicalPosition::new(x, y));
                 }
             }

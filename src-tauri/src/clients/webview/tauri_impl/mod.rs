@@ -6,6 +6,14 @@ mod tab_controls;
 mod tab_requests;
 mod tab_webview;
 
+#[cfg(windows)]
+pub(crate) use self::overlay_windows::apply_dock_rgn_for_scale;
+#[cfg(test)]
+pub(crate) use self::overlay_windows::reset_ai_overlay_attach_state;
+pub(crate) use self::overlay_windows::AI_OVERLAY_ATTACH_STATE;
+#[cfg(test)]
+pub(crate) use self::tab_webview::is_allowed_new_window_scheme;
+
 use async_trait::async_trait;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -47,6 +55,13 @@ pub(super) fn focus_webview_window_programmatic(app_handle: &AppHandle, label: &
     }
     if let Some(wv) = app_handle.get_webview(label) {
         let _ = wv.set_focus();
+        #[cfg(windows)]
+        let _ = wv.with_webview(|platform_wv| unsafe {
+            use webview2_com::Microsoft::Web::WebView2::Win32::COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC;
+            let _ = platform_wv
+                .controller()
+                .MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
+        });
         let _ = wv.eval("window.focus();");
     }
 }
@@ -82,6 +97,9 @@ pub struct TauriWebviewController {
         Arc<RwLock<HashMap<String, tokio::sync::oneshot::Sender<DomActionResult>>>>,
     pub(super) pending_dom_diffs:
         Arc<RwLock<HashMap<String, tokio::sync::oneshot::Sender<DomDiffSummary>>>>,
+    pub(super) pending_find_results:
+        Arc<RwLock<HashMap<String, tokio::sync::oneshot::Sender<(u32, u32)>>>>,
+    pub(super) tab_ctx_tokens: Arc<RwLock<HashMap<String, String>>>,
     pub(super) resolved_theme: Arc<RwLock<String>>,
     pub(super) webview_create_lock: tokio::sync::Mutex<()>,
 }
@@ -97,6 +115,8 @@ impl TauriWebviewController {
             pending_dom_collect: Arc::new(RwLock::new(HashMap::new())),
             pending_dom_actions: Arc::new(RwLock::new(HashMap::new())),
             pending_dom_diffs: Arc::new(RwLock::new(HashMap::new())),
+            pending_find_results: Arc::new(RwLock::new(HashMap::new())),
+            tab_ctx_tokens: Arc::new(RwLock::new(HashMap::new())),
             resolved_theme: Arc::new(RwLock::new("light".to_string())),
             webview_create_lock: tokio::sync::Mutex::new(()),
         }

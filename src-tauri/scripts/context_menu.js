@@ -11,6 +11,7 @@
   window.__GLANCE_CONTEXT_MENU_INSTALLED__ = true;
 
   const CTX_TOKEN = '__GLANCE_CTX_TOKEN__';
+  const FRAME_ID = Math.random().toString(36).slice(2);
   window.__GLANCE_RESOLVED_THEME__ = '__GLANCE_THEME__' === 'dark' ? 'dark' : 'light';
   window.__GLANCE_THEME_LISTENERS__ = window.__GLANCE_THEME_LISTENERS__ || [];
 
@@ -140,7 +141,6 @@
       // 화면 분할(2-Pane) 임시 비활성화 (추후 재개 시 복원)
     ],
     [
-      { action: 'reader_mode', label: '리더 모드', icon: 'bookOpen' },
       { action: 'ask_ai', label: 'AI에게 묻기', icon: 'messageSquare', requiresSelection: true },
       { action: 'region_capture', label: '영역 캡처해서 AI에게 묻기', icon: 'crop' },
     ],
@@ -221,7 +221,22 @@
       flex-direction: column;
       gap: 2px;
     }
+    .sliding-highlight {
+      position: absolute;
+      left: 6px;
+      right: 6px;
+      top: 0;
+      height: 28px;
+      border-radius: 8px;
+      background: var(--bg-subtle);
+      pointer-events: none;
+      opacity: 0;
+      z-index: 0;
+      transition: transform 140ms cubic-bezier(0.22, 1, 0.36, 1), height 140ms cubic-bezier(0.22, 1, 0.36, 1), opacity 100ms ease;
+    }
     .item-btn {
+      position: relative;
+      z-index: 1;
       width: 100%;
       height: 28px;
       padding: 0 10px;
@@ -238,9 +253,6 @@
       cursor: pointer;
       box-sizing: border-box;
       text-align: left;
-    }
-    .item-btn:hover {
-      background: var(--bg-subtle);
     }
     .item-left {
       display: inline-flex;
@@ -283,7 +295,7 @@
     return typeof e.composedPath === 'function' && e.composedPath().includes(hostEl);
   };
 
-  function dispatchAction(action, linkUrl, imageUrl, selectedText) {
+  function dispatchAction(action, linkUrl, imageUrl, selectedText, originX, originY) {
     removeMenu();
     if (action === 'region_capture') {
       if (window.__GLANCE_COLLECT_API__ && window.__GLANCE_COLLECT_API__.startRegionCapture) {
@@ -298,12 +310,32 @@
 
     const params = new URLSearchParams({ token: CTX_TOKEN, action });
     if (action === 'new_tab') {
-      // 링크 위면 해당 링크로 새 탭, 빈 공간이면 현재 URL 탭 복제(A4)
-      params.set('linkUrl', linkUrl || window.location.href);
+      // 링크 위면 해당 링크로 새 탭, 빈 공간이면 최상위 탭 URL 기준(서브 iframe URL 단독 열기 차단)
+      let targetUrl = linkUrl;
+      if (!targetUrl) {
+        if (window === window.top) {
+          targetUrl = window.location.href;
+        } else {
+          try {
+            targetUrl = window.top.location.href;
+          } catch {
+            targetUrl = undefined;
+          }
+        }
+      }
+      if (targetUrl) {
+        params.set('linkUrl', targetUrl);
+      }
     } else if (linkUrl) {
       params.set('linkUrl', linkUrl);
     }
     if (imageUrl) params.set('imageUrl', imageUrl);
+    if (typeof originX === 'number' && Number.isFinite(originX)) {
+      params.set('originX', String(Math.round(originX)));
+    }
+    if (typeof originY === 'number' && Number.isFinite(originY)) {
+      params.set('originY', String(Math.round(originY)));
+    }
     if (action === 'ask_ai' && selectedText) {
       params.set('selectedText', selectedText.slice(0, 500));
     }
@@ -311,20 +343,56 @@
   }
 
   function sendGlanceCmd(host, params) {
-    if (host === 'theme-color') {
+    const cmdUrl =
+      host === 'theme-color'
+        ? `https://glance-theme.invalid/?${params.toString()}`
+        : `https://glance-cmd.invalid/${host}?${params.toString()}`;
+    if (window === window.top) {
       const img = new Image();
-      img.src = `https://glance-theme.invalid/?${params.toString()}`;
-      return;
+      img.src = cmdUrl;
+    } else {
+      try { window.top.postMessage({ __glanceCmdUrl: cmdUrl }, '*'); } catch {}
     }
-    window.location.href = `glance-cmd://${host}?${params.toString()}`;
   }
+
+  function broadcastDismissMenus(sourceId) {
+    try {
+      window.top.postMessage({ __glanceDismissMenus: true, sourceId }, '*');
+    } catch {}
+  }
+
+  window.addEventListener('message', (ev) => {
+    const data = ev && ev.data;
+    if (!data || data.__glanceDismissMenus !== true) return;
+    if (data.sourceId !== FRAME_ID) {
+      removeMenu();
+    }
+    if (window === window.top) {
+      try {
+        const frames = document.querySelectorAll('iframe');
+        for (const frame of frames) {
+          try {
+            if (frame.contentWindow && frame.contentWindow !== ev.source) {
+              frame.contentWindow.postMessage(
+                { __glanceDismissMenus: true, sourceId: data.sourceId },
+                '*',
+              );
+            }
+          } catch {}
+        }
+      } catch {}
+    }
+  });
 
   function runQuickAction(kind, linkUrl) {
     removeMenu();
-    if (kind === 'back') window.history.back();
-    else if (kind === 'forward') window.history.forward();
-    else if (kind === 'reload') window.location.reload();
-    else if (kind === 'copy_link' && navigator.clipboard) {
+    if (kind === 'back') {
+      dispatchAction('history_back');
+    } else if (kind === 'forward') {
+      dispatchAction('history_forward');
+    } else if (kind === 'reload') {
+      dispatchAction('reload');
+    } else if (kind === 'copy_link' && navigator.clipboard) {
       navigator.clipboard.writeText(linkUrl || window.location.href).catch(() => {});
     }
   }
@@ -337,6 +405,7 @@
       }
       event.preventDefault();
       removeMenu();
+      broadcastDismissMenus(FRAME_ID);
 
       const target = event.target instanceof Element ? event.target : null;
       const anchor = target ? target.closest('a[href]') : null;
@@ -362,6 +431,15 @@
       panel.className = 'panel';
       panel.style.left = `${Math.max(8, Math.min(event.clientX, window.innerWidth - 236))}px`;
       panel.style.top = `${Math.max(8, Math.min(event.clientY, window.innerHeight - 420))}px`;
+      const menuOriginX = event.clientX;
+      const menuOriginY = event.clientY;
+
+      const slidingHighlight = document.createElement('div');
+      slidingHighlight.className = 'sliding-highlight';
+      panel.appendChild(slidingHighlight);
+      panel.addEventListener('mouseleave', () => {
+        slidingHighlight.style.opacity = '0';
+      });
 
       const quickRow = document.createElement('div');
       quickRow.className = 'quick-row';
@@ -419,9 +497,15 @@
             btn.appendChild(sc);
           }
 
+          btn.addEventListener('mouseenter', () => {
+            const topOffset = btn.offsetTop;
+            slidingHighlight.style.height = `${btn.offsetHeight}px`;
+            slidingHighlight.style.transform = `translateY(${topOffset}px)`;
+            slidingHighlight.style.opacity = '1';
+          });
           btn.addEventListener('click', (e) => {
             e.stopPropagation();
-            dispatchAction(item.action, linkUrl, imageUrl, selectedText);
+            dispatchAction(item.action, linkUrl, imageUrl, selectedText, menuOriginX, menuOriginY);
           });
           section.appendChild(btn);
         }
@@ -434,16 +518,15 @@
     true,
   );
 
-  window.addEventListener(
-    'click',
-    (e) => {
-      if (hostEl && typeof e.composedPath === 'function' && e.composedPath().includes(hostEl)) {
-        return;
-      }
-      removeMenu();
-    },
-    true,
-  );
+  const dismissOutsideMenu = (e) => {
+    if (hostEl && typeof e.composedPath === 'function' && e.composedPath().includes(hostEl)) {
+      return;
+    }
+    removeMenu();
+    broadcastDismissMenus('pointer');
+  };
+  window.addEventListener('pointerdown', dismissOutsideMenu, true);
+  window.addEventListener('click', dismissOutsideMenu, true);
 
   // 사용자 주도 탐색(클릭/Enter/submit) 신호를 백엔드에 전달해 리다이렉트와 구분 (on_web_resource_request에서 204로 로컬 처리)
   let lastGesturePingAt = 0;
@@ -478,11 +561,18 @@
       }
       const target = e.target instanceof Element ? e.target : null;
       const anchor = target ? target.closest('a[href]') : null;
-      if (!anchor || !anchor.href) return;
-      if (!/^https?:\/\//i.test(anchor.href)) return;
+      const dataEl = !anchor && target ? target.closest('[data-url], [data-href], [data-link]') : null;
+      const targetUrl =
+        anchor?.href ||
+        dataEl?.getAttribute('data-url') ||
+        dataEl?.getAttribute('data-href') ||
+        dataEl?.getAttribute('data-link') ||
+        '';
+      if (!targetUrl || !/^https?:\/\//i.test(targetUrl)) return;
       e.preventDefault();
       e.stopPropagation();
-      dispatchAction('preview', anchor.href);
+      e.stopImmediatePropagation();
+      dispatchAction('preview', targetUrl, undefined, undefined, e.clientX, e.clientY);
     },
     true,
   );
@@ -490,23 +580,47 @@
   // <meta name="theme-color"> (media 다크/라이트 대응) 초기 조회 및 SPA MutationObserver 추적 -> 28px 앱 헤더 동기화
   let lastThemeColor = null;
   let lastThemeSentAt = 0;
+  function parseOpaqueCssColor(raw) {
+    const val = String(raw || '').trim();
+    if (!val || val === 'transparent') return '';
+    const rgba = val.match(/^rgba?\(\s*([\d.]+)\s*[,\s]\s*([\d.]+)\s*[,\s]\s*([\d.]+)(?:\s*[,/]\s*([\d.]+))?\s*\)$/i);
+    if (rgba) {
+      const alpha = rgba[4] !== undefined ? parseFloat(rgba[4]) : 1;
+      if (!Number.isFinite(alpha) || alpha < 0.85) return '';
+      const r = Math.max(0, Math.min(255, Math.round(parseFloat(rgba[1]))));
+      const g = Math.max(0, Math.min(255, Math.round(parseFloat(rgba[2]))));
+      const b = Math.max(0, Math.min(255, Math.round(parseFloat(rgba[3]))));
+      return `rgb(${r}, ${g}, ${b})`;
+    }
+    return '';
+  }
+
   function pickActiveThemeColor() {
     const metas = Array.from(document.querySelectorAll('meta[name="theme-color"]'));
-    if (metas.length === 0) return '';
     for (const meta of metas) {
       const media = meta.getAttribute('media');
       if (media && typeof window.matchMedia === 'function') {
         try {
           if (window.matchMedia(media).matches) {
-            return (meta.getAttribute('content') || '').trim();
+            const c = (meta.getAttribute('content') || '').trim();
+            if (c) return c;
           }
         } catch {
           // 잘못된 media 쿼리는 건너뜀
         }
       }
     }
-    const fallback = metas.find((m) => !m.getAttribute('media')) || metas[0];
-    return fallback ? (fallback.getAttribute('content') || '').trim() : '';
+    const fallbackMeta = metas.find((m) => !m.getAttribute('media')) || metas[0];
+    const metaColor = fallbackMeta ? (fallbackMeta.getAttribute('content') || '').trim() : '';
+    if (metaColor) return metaColor;
+
+    // 2순위: 페이지 실제 배경색(body -> documentElement, 알파 >= 0.85)
+    for (const el of [document.body, document.documentElement]) {
+      if (!el || typeof window.getComputedStyle !== 'function') continue;
+      const parsed = parseOpaqueCssColor(window.getComputedStyle(el).backgroundColor);
+      if (parsed) return parsed;
+    }
+    return '';
   }
   function reportThemeColor(force) {
     try {
@@ -517,45 +631,48 @@
       lastThemeColor = raw;
       lastThemeSentAt = now;
       const params = new URLSearchParams({ token: CTX_TOKEN, color: raw, t: String(now) });
-      sendGlanceCmd('theme-color', params);
+      const img = new Image();
+      img.src = `https://glance-theme.invalid/?${params.toString()}`;
     } catch {
       // 테마 메타 읽기 실패 시 기본 헤더 톤 유지
     }
   }
   window.__GLANCE_REPORT_THEME_COLOR__ = reportThemeColor;
-  if (typeof window.matchMedia === 'function') {
-    const mq = window.matchMedia('(prefers-color-scheme: dark)');
-    if (typeof mq.addEventListener === 'function') {
-      mq.addEventListener('change', () => reportThemeColor());
+  if (window === window.top) {
+    if (typeof window.matchMedia === 'function') {
+      const mq = window.matchMedia('(prefers-color-scheme: dark)');
+      if (typeof mq.addEventListener === 'function') {
+        mq.addEventListener('change', () => reportThemeColor());
+      }
     }
-  }
-  if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', reportThemeColor, { once: true });
-  } else {
-    reportThemeColor();
-  }
-  const headObserver = new MutationObserver(() => reportThemeColor());
-  if (document.head) {
-    headObserver.observe(document.head, {
-      childList: true,
-      subtree: true,
-      attributes: true,
-      attributeFilter: ['content', 'name'],
-    });
-  } else {
-    document.addEventListener(
-      'DOMContentLoaded',
-      () => {
-        if (document.head) {
-          headObserver.observe(document.head, {
-            childList: true,
-            subtree: true,
-            attributes: true,
-            attributeFilter: ['content', 'name'],
-          });
-        }
-      },
-      { once: true },
-    );
+    if (document.readyState === 'loading') {
+      document.addEventListener('DOMContentLoaded', reportThemeColor, { once: true });
+    } else {
+      reportThemeColor();
+    }
+    const headObserver = new MutationObserver(() => reportThemeColor());
+    if (document.head) {
+      headObserver.observe(document.head, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        attributeFilter: ['content', 'name'],
+      });
+    } else {
+      document.addEventListener(
+        'DOMContentLoaded',
+        () => {
+          if (document.head) {
+            headObserver.observe(document.head, {
+              childList: true,
+              subtree: true,
+              attributes: true,
+              attributeFilter: ['content', 'name'],
+            });
+          }
+        },
+        { once: true },
+      );
+    }
   }
 })();

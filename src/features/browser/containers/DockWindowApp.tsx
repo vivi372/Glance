@@ -4,7 +4,10 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
 import { getThemeVars } from '../../../shared/constants/designTokens';
 import { logFrontend } from '../../../shared/utils/frontendLogger';
 import { invokeCommand, listenEvent } from '../../../shared/api/tauriClient';
-import type { BrowserFindResultPayload } from '../../../shared/types/ipc';
+import type {
+  BrowserFindResultPayload,
+  BrowserStateSnapshotPayload,
+} from '../../../shared/types/ipc';
 import type { Unit6PublishingBindings } from '../../../shared/types/publishingBindings';
 import { browserApi } from '../api/browserApi';
 import { FloatingDock } from '../components/FloatingDock';
@@ -28,10 +31,11 @@ export interface DockActiveTabSummary {
 }
 
 export interface DockSyncPayload {
-  tabCount: number;
-  activeTabId: string;
-  activeTab: DockActiveTabSummary;
-  splitTabId: string | null;
+  tabCount?: number;
+  activeTabId?: string;
+  activeTab?: DockActiveTabSummary;
+  readerTabId?: string | null;
+  splitTabId?: string | null;
   pinned: boolean;
   darkMode: boolean;
   dockAutoHide: boolean;
@@ -120,7 +124,7 @@ export function DockWindowApp() {
 
   const activeTab = dockState.activeTab ?? EMPTY_ACTIVE_TAB;
   const tabCountProxy = useMemo(
-    () => Array.from({ length: Math.max(0, dockState.tabCount) }),
+    () => Array.from({ length: Math.max(0, dockState.tabCount ?? 0) }),
     [dockState.tabCount],
   );
 
@@ -140,11 +144,58 @@ export function DockWindowApp() {
     const unlisteners: Array<() => void> = [];
 
     const setup = async () => {
-      const u1 = await listen<DockSyncPayload>('browser:dock_state', (event) => {
+      const u1 = await listen<Partial<DockSyncPayload>>('browser:dock_state', (event) => {
         if (!cancelled && event.payload) {
-          setDockState(event.payload);
+          setDockState((prev) => ({
+            ...prev,
+            ...event.payload,
+          }));
         }
       });
+      const uSnap = await listenEvent<BrowserStateSnapshotPayload>(
+        'browser:state_snapshot',
+        (snap) => {
+          if (cancelled || !snap) return;
+          const active =
+            snap.tabs.find((t) => t.id === snap.activeTabId) ??
+            snap.tabs.find((t) => t.isActive) ??
+            snap.tabs[0];
+          const url = active?.url ?? 'about:blank';
+          let domain = '';
+          try {
+            domain = url.startsWith('http') ? new URL(url).hostname.replace(/^www\./, '') : '';
+          } catch {
+            domain = '';
+          }
+          const tabType =
+            url === 'glance://settings'
+              ? 'settings'
+              : url === 'glance://downloads'
+                ? 'downloads'
+                : !url || url === 'about:blank'
+                  ? 'newtab'
+                  : 'web';
+          setDockState((prev) => ({
+            ...prev,
+            tabCount: snap.tabs.length,
+            activeTabId: active?.id ?? '',
+            readerTabId: snap.readerTabId ?? null,
+            splitTabId: snap.splitState?.enabled ? snap.splitState.splitTabId ?? null : null,
+            activeTab: active
+              ? {
+                  id: active.id,
+                  title: active.title || '새 탭',
+                  url,
+                  domain,
+                  type: tabType,
+                  translated: Boolean(prev.translatedByTab?.[active.id]),
+                  canGoBack: Boolean(snap.canGoBackByTab?.[active.id]),
+                  canGoForward: Boolean(snap.canGoForwardByTab?.[active.id]),
+                }
+              : EMPTY_ACTIVE_TAB,
+          }));
+        },
+      );
       const u2 = await listen('browser:dock_focus_address', () => {
         if (cancelled) return;
         logFrontend('INFO', 'lifecycle::dock', 'event=browser:dock_focus_address');
@@ -167,8 +218,34 @@ export function DockWindowApp() {
         logFrontend('INFO', 'lifecycle::dock', 'event=browser:dock_focus_find');
         setDockMoreOpen(false);
         setDockExpanded(false);
-        setFindBarOpen(true);
-        void getCurrentWindow().setFocus().catch(() => {});
+        setFindBarOpen((prev) => {
+          const next = !prev;
+          if (next) {
+            void getCurrentWindow().setFocus().catch(() => {});
+          } else {
+            setDockState((st) => ({ ...st, findResult: null }));
+            if (activeTabIdRef.current) {
+              void browserApi
+                .findInPage(activeTabIdRef.current, '', true, { suppressAutoFeedback: true })
+                .catch(() => {});
+            }
+          }
+          return next;
+        });
+      });
+      const uCloseFind = await listen('browser:close_find_bar', () => {
+        if (cancelled) return;
+        setFindBarOpen(false);
+        setDockState((st) => ({ ...st, findResult: null }));
+        if (activeTabIdRef.current) {
+          void browserApi
+            .findInPage(activeTabIdRef.current, '', true, { suppressAutoFeedback: true })
+            .catch(() => {});
+        }
+      });
+      const uFindRes = await listenEvent<BrowserFindResultPayload>('browser:find_result', (payload) => {
+        if (cancelled || !payload) return;
+        setDockState((prev) => ({ ...prev, findResult: payload }));
       });
       const u4 = await listenEvent<{ mode?: string }>('ai:overlay_mode_changed', (payload) => {
         if (cancelled) return;
@@ -218,8 +295,11 @@ export function DockWindowApp() {
       );
       if (cancelled) {
         u1();
+        uSnap();
         u2();
         u3();
+        uCloseFind();
+        uFindRes();
         u4();
         u5();
         u6();
@@ -228,7 +308,7 @@ export function DockWindowApp() {
         u9();
         return;
       }
-      unlisteners.push(u1, u2, u3, u4, u5, u6, u7, u8, u9);
+      unlisteners.push(u1, uSnap, u2, u3, uCloseFind, uFindRes, u4, u5, u6, u7, u8, u9);
       setDockReady(true);
       void emitTo('main', 'browser:dock_ready', {}).catch(() => {});
 
@@ -237,7 +317,7 @@ export function DockWindowApp() {
         if (!cancelled && initialTabs && Array.isArray(initialTabs.tabs) && initialTabs.tabs.length > 0) {
           const active = initialTabs.tabs.find((t: any) => t.isActive) ?? initialTabs.tabs[0];
           setDockState((prev) => {
-            if (prev.tabCount > 0) return prev;
+            if ((prev.tabCount ?? 0) > 0) return prev;
             const url = active?.url ?? 'about:blank';
             let domain = '';
             try {
@@ -385,14 +465,27 @@ export function DockWindowApp() {
     dockState.toasts?.length,
   ]);
 
-  // dock 창에 포커스가 있을 때 전역 단축키를 main 창 또는 로컬 상태로 라우팅
+  const activeTabIdRef = useRef(dockState.activeTabId);
+  activeTabIdRef.current = dockState.activeTabId;
+
+  useEffect(() => {
+    void emitTo('main', 'browser:find_bar_state', { open: findBarOpen }).catch(() => {});
+    if (!findBarOpen) {
+      setDockState((prev) => (prev.findResult ? { ...prev, findResult: null } : prev));
+      if (activeTabIdRef.current) {
+        void browserApi
+          .findInPage(activeTabIdRef.current, '', true, { suppressAutoFeedback: true })
+          .catch(() => {});
+      }
+    }
+  }, [findBarOpen]);
+
+  // dock 창에 포커스가 있을 때 전역 단축키를 main 창 또는 로컬 상태로 라우팅 (7단계 Esc 우선순위 준수)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        if (findBarOpen) {
-          setFindBarOpen(false);
-          return;
-        }
+        e.preventDefault();
+        // 1. 독 팝오버 (더보기/주소창)
         if (dockMoreOpen) {
           setDockMoreOpen(false);
           return;
@@ -401,6 +494,21 @@ export function DockWindowApp() {
           setDockExpanded(false);
           return;
         }
+        // 2. AI 커맨드바(ai_overlay)가 열려 있으면 찾기 바보다 먼저 닫기
+        if (dockState.overlayState && dockState.overlayState !== 'Idle') {
+          void invokeCommand(
+            'ai_set_overlay_window',
+            { mode: 'hidden', opacity: 0 },
+            { suppressAutoFeedback: true },
+          ).catch(() => {});
+          return;
+        }
+        // 3. 찾기 바
+        if (findBarOpen) {
+          setFindBarOpen(false);
+          return;
+        }
+        // 4~6. 탭 스위처 · 미니 프리뷰 · 리더 모드는 main 창 라우터로 전달
         void emitTo('main', 'browser:shortcut_forwarded', {
           key: 'Escape',
           ctrlKey: false,
@@ -421,7 +529,7 @@ export function DockWindowApp() {
         }
         if (lower === 'f') {
           e.preventDefault();
-          setFindBarOpen(true);
+          setFindBarOpen((prev) => !prev);
           return;
         }
         if (['k', 't', 'w', 'j', 'r', 'd', 'tab'].includes(lower)) {
@@ -434,11 +542,11 @@ export function DockWindowApp() {
         }
       }
     };
-    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keydown', onKeyDown, true);
     return () => {
-      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keydown', onKeyDown, true);
     };
-  }, [dockExpanded, dockMoreOpen, findBarOpen]);
+  }, [dockExpanded, dockMoreOpen, dockState.overlayState, findBarOpen]);
 
   const sendMainCommand = useCallback((type: string, payload?: unknown) => {
     void emitTo('main', 'browser:dock_command', { type, payload }).catch(() => {});
@@ -584,60 +692,133 @@ export function DockWindowApp() {
     }
   }, [dockState.dockAutoHide, dockState.dockVisible, dockExpanded, dockMoreOpen, findBarOpen, sendMainCommand]);
 
+  const prevToastsRef = useRef<DockToastItem[]>([]);
+  const [exitingToasts, setExitingToasts] = useState<DockToastItem[]>([]);
+  const exitTimersRef = useRef<Map<string, number>>(new Map());
+
+  useEffect(() => {
+    const timers = exitTimersRef.current;
+    return () => {
+      timers.forEach((id) => window.clearTimeout(id));
+      timers.clear();
+    };
+  }, []);
+
+  useEffect(() => {
+    const curr = dockState.toasts ?? [];
+    const currIds = new Set(curr.map((t) => t.id));
+    // 다시 활성화된 토스트가 있으면 퇴장 목록/타이머에서 제거
+    curr.forEach((t) => {
+      const tid = exitTimersRef.current.get(t.id);
+      if (tid !== undefined) {
+        window.clearTimeout(tid);
+        exitTimersRef.current.delete(t.id);
+      }
+    });
+    const removed = prevToastsRef.current.filter((t) => !currIds.has(t.id));
+    prevToastsRef.current = curr;
+    if (removed.length === 0) return;
+
+    setExitingToasts((prev) => {
+      const existingIds = new Set(prev.map((t) => t.id));
+      return [...prev, ...removed.filter((t) => !existingIds.has(t.id))];
+    });
+    for (const item of removed) {
+      if (exitTimersRef.current.has(item.id)) continue;
+      const timerId = window.setTimeout(() => {
+        exitTimersRef.current.delete(item.id);
+        setExitingToasts((prev) => prev.filter((t) => t.id !== item.id));
+      }, 180);
+      exitTimersRef.current.set(item.id, timerId);
+    }
+  }, [dockState.toasts]);
+
   const themeVars = getThemeVars(dockState.darkMode);
   const activeToasts = dockState.toasts ?? [];
+  const renderedToasts = [
+    ...activeToasts.map((t) => ({ item: t, exiting: false })),
+    ...exitingToasts
+      .filter((t) => !activeToasts.some((a) => a.id === t.id))
+      .map((t) => ({ item: t, exiting: true })),
+  ];
   const dockBarShown = dockState.dockVisible || dockExpanded || dockMoreOpen || findBarOpen;
+  const toastStackReservePx = renderedToasts.length > 0 ? renderedToasts.length * 46 + 12 : 8;
 
   return (
     <div
+      data-theme={dockState.darkMode ? 'dark' : 'light'}
       style={{ ...themeVars, background: 'transparent' }}
       onMouseEnter={handleMouseEnterDock}
       onPointerDown={() => {
         void emit('ui:dismiss_ephemeral', { source: 'dock' }).catch(() => {});
       }}
-      className="w-screen h-screen flex items-end justify-center pb-8 bg-transparent text-[var(--text-primary)] overflow-hidden select-none"
+      className={`w-screen h-screen flex items-end justify-center pb-8 px-8 bg-transparent text-[var(--text-primary)] overflow-hidden select-none ${
+        dockState.darkMode ? 'dark' : ''
+      }`}
     >
       <div
         ref={dockMeasureRef}
         data-dock-ready={dockReady ? 'true' : 'false'}
-        className="w-fit max-w-[536px] flex flex-col items-center gap-2 pointer-events-none"
+        style={{ paddingTop: toastStackReservePx }}
+        className="relative w-fit max-w-[536px] flex flex-col items-center pointer-events-none"
       >
-        {activeToasts.length > 0 && (
+        {renderedToasts.length > 0 && (
           <div
             role="status"
             aria-live="polite"
-            className="pointer-events-auto flex flex-col items-center gap-1.5 max-w-[520px]"
+            style={{ bottom: dockBarShown ? 48 : 8 }}
+            className="pointer-events-auto absolute left-1/2 -translate-x-1/2 z-0 flex flex-col items-center gap-1.5 w-max max-w-[520px] transition-[bottom] duration-200 ease-out"
           >
-            {activeToasts.map((item) => (
-              <div
-                key={item.id}
-                data-testid="dock-micro-toast"
-                className="min-h-9 max-w-[520px] px-4 py-1.5 rounded-2xl glance-glass-smoke glance-toast-dock-enter text-[#F4F4F2] text-[12px] font-medium flex items-center gap-3"
-              >
-                <span className="break-words min-w-0 leading-snug">{item.message}</span>
-                {item.actionLabel && (
+            {renderedToasts.map(({ item, exiting }) => {
+              const animClass = dockBarShown
+                ? exiting
+                  ? 'glance-toast-dock-exit pointer-events-none'
+                  : 'glance-toast-dock-enter'
+                : exiting
+                  ? 'glance-toast-autohide-exit pointer-events-none'
+                  : 'glance-toast-autohide-enter';
+              return (
+                <div
+                  key={item.id}
+                  data-testid="dock-micro-toast"
+                  className={`min-h-9 max-w-[520px] px-4 py-1.5 rounded-2xl text-[12px] font-medium flex items-center gap-3 ${
+                    dockState.darkMode ? 'glance-glass-smoke' : 'glance-glass-dock-light'
+                  } ${animClass}`}
+                >
+                  <span className="break-words min-w-0 leading-snug">{item.message}</span>
+                  {item.actionLabel && (
+                    <button
+                      type="button"
+                      onClick={() => sendMainCommand('toastAction', { id: item.id, source: item.source })}
+                      className="shrink-0 underline opacity-90 hover:opacity-100"
+                    >
+                      {item.actionLabel}
+                    </button>
+                  )}
                   <button
                     type="button"
-                    onClick={() => sendMainCommand('toastAction', { id: item.id, source: item.source })}
-                    className="shrink-0 underline opacity-90 hover:opacity-100"
+                    onClick={() => sendMainCommand('dismissToast', { id: item.id, source: item.source })}
+                    className="shrink-0 text-[11px] opacity-75 hover:opacity-100"
                   >
-                    {item.actionLabel}
+                    닫기
                   </button>
-                )}
-                <button
-                  type="button"
-                  onClick={() => sendMainCommand('dismissToast', { id: item.id, source: item.source })}
-                  className="shrink-0 text-[11px] opacity-75 hover:opacity-100"
-                >
-                  닫기
-                </button>
-              </div>
-            ))}
+                </div>
+              );
+            })}
           </div>
         )}
-        <div className={dockBarShown ? 'block' : 'hidden'}>
+        <div
+          style={{
+            transform: dockBarShown ? 'translateY(0)' : 'translateY(calc(100% + 16px))',
+            opacity: dockBarShown ? 1 : 0,
+            pointerEvents: dockBarShown ? 'auto' : 'none',
+            transition: 'transform 260ms var(--ease-spring-out), opacity 180ms ease-out',
+          }}
+          className="relative z-10"
+        >
         <FloatingDock
           floatingWindowMode
+          darkMode={dockState.darkMode}
           activeDownload={dockState.activeDownload}
           activeTab={activeTab}
           activeTabId={dockState.activeTabId}
@@ -689,6 +870,7 @@ export function DockWindowApp() {
           }}
           openInternalTab={handleOpenInternalTab}
           pinned={dockState.pinned}
+          readerActive={Boolean(dockState.readerTabId && dockState.readerTabId === dockState.activeTabId)}
           revealDockNow={() => sendMainCommand('revealDock')}
           scheduleDockHide={() => sendMainCommand('scheduleDockHide')}
           setAddressDraft={setAddressDraft}

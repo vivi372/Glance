@@ -13,6 +13,31 @@ pub(super) const SHORTCUT_FORWARD_SCRIPT_TEMPLATE: &str = r#"(() => {
   if (window.__GLANCE_SHORTCUT_FORWARD_INSTALLED__) return;
   window.__GLANCE_SHORTCUT_FORWARD_INSTALLED__ = true;
   const TOKEN = "__GLANCE_CTX_TOKEN__";
+  const sendCmdBeacon = (url) => {
+    try {
+      const img = new Image();
+      img.src = url;
+    } catch {}
+  };
+  const emitGlanceCmd = (pathWithQuery) => {
+    const url = "https://glance-cmd.invalid/" + pathWithQuery;
+    if (window === window.top) {
+      sendCmdBeacon(url);
+    } else {
+      try { window.top.postMessage({ __glanceCmdUrl: url }, "*"); } catch {}
+    }
+  };
+  if (window === window.top) {
+    window.addEventListener("message", (ev) => {
+      if (
+        ev.data &&
+        typeof ev.data.__glanceCmdUrl === "string" &&
+        ev.data.__glanceCmdUrl.startsWith("https://glance-cmd.invalid/")
+      ) {
+        sendCmdBeacon(ev.data.__glanceCmdUrl);
+      }
+    });
+  }
   const FORWARDED_CTRL_KEYS = new Set(["k", "l", "t", "w", "j", "f", "r", "p", "s", "d", "\\", "=", "+", "-", "0", "tab"]);
   window.__GLANCE_CONSUME_ESCAPE__ = () => {
     if (window.__GLANCE_CONSUME_MENU_ESCAPE__ && window.__GLANCE_CONSUME_MENU_ESCAPE__()) {
@@ -24,15 +49,7 @@ pub(super) const SHORTCUT_FORWARD_SCRIPT_TEMPLATE: &str = r#"(() => {
     return false;
   };
   let lastDismissAt = 0;
-  window.addEventListener("pointerdown", (e) => {
-    if (!e.isTrusted) return;
-    if (window.__GLANCE_IS_OWN_POPUP_EVENT__ && window.__GLANCE_IS_OWN_POPUP_EVENT__(e)) return;
-    const now = Date.now();
-    if (now - lastDismissAt < 80) return;
-    lastDismissAt = now;
-    window.location.href = "glance-cmd://dismiss-ephemeral?token=" + encodeURIComponent(TOKEN);
-  }, true);
-  window.addEventListener("keydown", (e) => {
+  const handleKeyDown = (e) => {
     const key = (e.key || "").toLowerCase();
     const isCtrlShortcut = (e.ctrlKey || e.metaKey) && FORWARDED_CTRL_KEYS.has(key);
     const isSingleShortcut = !e.ctrlKey && !e.metaKey && !e.altKey && (e.key === "F5" || e.key === "Escape");
@@ -50,8 +67,60 @@ pub(super) const SHORTCUT_FORWARD_SCRIPT_TEMPLATE: &str = r#"(() => {
       ctrl: String(Boolean(e.ctrlKey || e.metaKey)),
       shift: String(Boolean(e.shiftKey)),
     });
-    window.location.href = "glance-cmd://shortcut?" + q.toString();
-  }, true);
+    emitGlanceCmd("shortcut?" + q.toString());
+  };
+  const handlePointerDown = (e) => {
+    if (!e.isTrusted) return;
+    if (window.__GLANCE_IS_OWN_POPUP_EVENT__ && window.__GLANCE_IS_OWN_POPUP_EVENT__(e)) return;
+    const now = Date.now();
+    if (now - lastDismissAt < 80) return;
+    lastDismissAt = now;
+    emitGlanceCmd("dismiss-ephemeral?token=" + encodeURIComponent(TOKEN));
+  };
+  window.addEventListener("pointerdown", handlePointerDown, true);
+  window.addEventListener("keydown", handleKeyDown, true);
+  const attachIframeShortcuts = (frame) => {
+    if (!frame || frame.__GLANCE_SHORTCUT_ATTACHED__) return;
+    frame.__GLANCE_SHORTCUT_ATTACHED__ = true;
+    const bind = () => {
+      try {
+        const fw = frame.contentWindow;
+        if (!fw || fw.__GLANCE_IFRAME_SHORTCUTS__) return;
+        fw.__GLANCE_IFRAME_SHORTCUTS__ = true;
+        fw.addEventListener("pointerdown", handlePointerDown, true);
+        fw.addEventListener("keydown", handleKeyDown, true);
+      } catch {}
+    };
+    frame.addEventListener("load", bind);
+    bind();
+  };
+  const scanIframes = () => {
+    try { document.querySelectorAll("iframe").forEach(attachIframeShortcuts); } catch {}
+  };
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", scanIframes, { once: true });
+  } else {
+    scanIframes();
+  }
+  try {
+    new MutationObserver(scanIframes).observe(document, { childList: true, subtree: true });
+  } catch {}
+  let lastMouseNavAt = 0;
+  const forwardMouseNav = (e) => {
+    if (e.button !== 3 && e.button !== 4) return;
+    e.preventDefault();
+    e.stopPropagation();
+    e.stopImmediatePropagation();
+    if (e.type === "pointerdown" || e.type === "mousedown") return;
+    const now = Date.now();
+    if (now - lastMouseNavAt < 120) return;
+    lastMouseNavAt = now;
+    const dir = e.button === 3 ? "back" : "forward";
+    emitGlanceCmd("mouse-nav?token=" + encodeURIComponent(TOKEN) + "&dir=" + dir);
+  };
+  for (const evt of ["pointerdown", "mousedown", "pointerup", "mouseup", "auxclick"]) {
+    window.addEventListener(evt, forwardMouseNav, true);
+  }
 })();"#;
 
 /// 활성화된 사이트별 Boosts CSS/JS를 웹뷰에 주입하는 실행 스크립트를 생성한다.

@@ -31,6 +31,44 @@ export function AdaptiveAppHeader({
   const [windowFocused, setWindowFocused] = useState(true);
   const [isMaximized, setIsMaximized] = useState(false);
 
+  const handleInstantButtonPointer = (
+    e: React.PointerEvent<HTMLButtonElement>,
+    action: () => void,
+  ) => {
+    if (e.button !== 0) return;
+    e.stopPropagation();
+    const btn = e.currentTarget;
+    btn.dataset.pointerTriggered = '1';
+    try {
+      btn.setPointerCapture(e.pointerId);
+    } catch {
+      // 일부 환경 미지원 시 무시
+    }
+    const onUp = (up: PointerEvent) => {
+      btn.removeEventListener('pointerup', onUp);
+      btn.removeEventListener('pointercancel', onCancel);
+      const rect = btn.getBoundingClientRect();
+      const inside =
+        up.clientX >= rect.left &&
+        up.clientX <= rect.right &&
+        up.clientY >= rect.top &&
+        up.clientY <= rect.bottom;
+      if (inside) {
+        action();
+      }
+      window.setTimeout(() => {
+        delete btn.dataset.pointerTriggered;
+      }, 250);
+    };
+    const onCancel = () => {
+      btn.removeEventListener('pointerup', onUp);
+      btn.removeEventListener('pointercancel', onCancel);
+      delete btn.dataset.pointerTriggered;
+    };
+    btn.addEventListener('pointerup', onUp);
+    btn.addEventListener('pointercancel', onCancel);
+  };
+
   useEffect(() => {
     const onFocus = () => setWindowFocused(true);
     const onBlur = () => setWindowFocused(false);
@@ -142,7 +180,11 @@ export function AdaptiveAppHeader({
             data-testid="adaptive-header-pin-btn"
             aria-label="항상 위에 고정 해제"
             title="항상 위에 고정 해제"
-            onClick={onUnpinAlwaysOnTop}
+            onPointerDown={(e) => handleInstantButtonPointer(e, onUnpinAlwaysOnTop)}
+            onClick={(e) => {
+              if (e.currentTarget.dataset.pointerTriggered === '1') return;
+              onUnpinAlwaysOnTop();
+            }}
             style={{ width: 32, height: 28, color: pinColor, marginRight: 4 }}
             className="adaptive-hdr-btn flex items-center justify-center active:scale-[0.92] transition-all duration-150 cursor-pointer"
           >
@@ -158,7 +200,11 @@ export function AdaptiveAppHeader({
           data-testid="adaptive-header-min-btn"
           aria-label="최소화"
           title="최소화"
-          onClick={handleMinimize}
+          onPointerDown={(e) => handleInstantButtonPointer(e, handleMinimize)}
+          onClick={(e) => {
+            if (e.currentTarget.dataset.pointerTriggered === '1') return;
+            handleMinimize();
+          }}
           style={{ width: 40, height: 28 }}
           className="adaptive-hdr-btn flex items-center justify-center active:scale-[0.92] transition-all duration-150 cursor-pointer"
         >
@@ -172,7 +218,11 @@ export function AdaptiveAppHeader({
           data-testid="adaptive-header-max-btn"
           aria-label={isMaximized ? '이전 크기로 복원' : '최대화'}
           title={isMaximized ? '이전 크기로 복원' : '최대화'}
-          onClick={handleToggleMaximize}
+          onPointerDown={(e) => handleInstantButtonPointer(e, handleToggleMaximize)}
+          onClick={(e) => {
+            if (e.currentTarget.dataset.pointerTriggered === '1') return;
+            handleToggleMaximize();
+          }}
           style={{ width: 40, height: 28 }}
           className="adaptive-hdr-btn flex items-center justify-center active:scale-[0.92] transition-all duration-150 cursor-pointer"
         >
@@ -193,7 +243,11 @@ export function AdaptiveAppHeader({
           data-testid="adaptive-header-close-btn"
           aria-label="닫기"
           title="닫기"
-          onClick={handleClose}
+          onPointerDown={(e) => handleInstantButtonPointer(e, handleClose)}
+          onClick={(e) => {
+            if (e.currentTarget.dataset.pointerTriggered === '1') return;
+            handleClose();
+          }}
           style={{ width: 40, height: 28 }}
           className="adaptive-hdr-close-btn flex items-center justify-center active:scale-[0.92] transition-all duration-150 cursor-pointer"
         >

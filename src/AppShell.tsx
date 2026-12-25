@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { emit, emitTo, listen } from '@tauri-apps/api/event';
+import { getCurrentWindow } from '@tauri-apps/api/window';
 import { useFeedbackStore } from './shared/api/feedbackStore';
 import { isTauriRuntime } from './shared/utils/runtime';
 import type { Unit6PublishingBindings } from './shared/types/publishingBindings';
@@ -7,216 +8,485 @@ import { ToastBanner } from './shared/components/ToastBanner';
 import { useGlobalShellShortcuts } from './shared/hooks/useGlobalShellShortcuts';
 import { TabSwitcherOverlay } from './features/browser/components/TabSwitcherOverlay';
 import { MiniPopupPreviewOverlay } from './features/browser/components/MiniPopupPreviewOverlay';
+import { browserApi } from './features/browser/api/browserApi';
 import { FloatingDock } from './features/browser/components/FloatingDock';
 import { AdaptiveAppHeader } from './features/browser/components/AdaptiveAppHeader';
-import { useBrowserShellSync } from './features/browser/hooks/useBrowserShellSync';
 import { useBrowserShellActions } from './features/browser/hooks/useBrowserShellActions';
 import { useBrowserPaneInteractions } from './features/browser/hooks/useBrowserPaneInteractions';
 import { useTabSwitcherActions } from './features/browser/hooks/useTabSwitcherActions';
 import { useBrowserStore } from './features/browser/store/browserStore';
+import {
+  buildLocalAutocomplete,
+  toShellDownload,
+  toShellGroup,
+  toShellTab,
+} from './features/browser/helpers/shellSelectors';
 import { AiFloatingOverlay } from './features/ai_overlay/components/AiFloatingOverlay';
 import { useAiRichEditor } from './features/ai_overlay/hooks/useAiRichEditor';
 import { useAiOverlaySync } from './features/ai_overlay/hooks/useAiOverlaySync';
 import { useAiOverlayActions } from './features/ai_overlay/hooks/useAiOverlayActions';
+import { useAiOverlayStore } from './features/ai_overlay/store/aiOverlayStore';
 import { HitlInlineOverlay } from './features/hitl/components/HitlInlineOverlay';
 import { useHitlSync } from './features/hitl/hooks/useHitlSync';
-import { useAppShellState } from './hooks/useAppShellState';
+import { useSettingsStore } from './features/settings/store/settingsStore';
+import { computeDockDownloadProgress, useDownloadsStore } from './features/downloads/store/downloadsStore';
 import { useAppShellSlots } from './hooks/useAppShellSlots';
 
 /**
  * Glance 최상위 UI 조립 Shell (`browser`, `downloads`, `settings`, `ai_overlay`, `hitl` 통합).
+ * 모든 도메인 상태는 각 Feature Zustand 스토어에서 단일 구독한다.
  */
 export function AppShell({ bindings }: { bindings?: Unit6PublishingBindings } = {}) {
-  const st = useAppShellState(bindings);
-  const [splitPickerTargetPane, setSplitPickerTargetPane] = useState<'left' | 'right' | null>(null);
+  // 순수 DOM 참조 및 일회성 팝오버·분할 UI 토글
+  const mainStageRef = useRef<HTMLDivElement | null>(null);
+  const leftPaneRef = useRef<HTMLElement | null>(null);
+  const rightPaneRef = useRef<HTMLElement | null>(null);
+  const addressInputRef = useRef<HTMLInputElement | null>(null);
+  const aiContainerRef = useRef<HTMLDivElement | null>(null);
+  const timersRef = useRef<any[]>([]);
+  const rafRef = useRef<number | null>(null);
+  const dockHideTimerRef = useRef<any>(null);
 
-  const handleClearCapturedClip = () => st.setCapturedClip((prev: any) => (prev ? null : prev));
+  const [splitPickerTargetPane, setSplitPickerTargetPane] = useState<'left' | 'right' | null>(null);
+  const [dockMoreOpen, setDockMoreOpen] = useState(false);
+  const [domainHovered, setDomainHovered] = useState(false);
+  const [statusChecklistOpen, setStatusChecklistOpen] = useState(false);
+  const [splitBubblePos, setSplitBubblePos] = useState<
+    Record<string, { x: number; y: number } | null>
+  >({ left: null, right: null });
+  const [draggingBubblePane, setDraggingBubblePane] = useState<string | null>(null);
+
+  // Browser Store 단일 구독
+  const storeTabs = useBrowserStore((s) => s.tabs);
+  const storeGroups = useBrowserStore((s) => s.groups);
+  const storeActiveTabId = useBrowserStore((s) => s.activeTabId);
+  const splitState = useBrowserStore((s) => s.splitState);
+  const canGoBackByTab = useBrowserStore((s) => s.canGoBackByTab);
+  const canGoForwardByTab = useBrowserStore((s) => s.canGoForwardByTab);
+  const translatedByTab = useBrowserStore((s) => s.translatedByTab);
+  const loadingByTab = useBrowserStore((s) => s.loadingByTab);
+  const findResult = useBrowserStore((s) => s.findResult);
+  const thumbnailStatusByTab = useBrowserStore((s) => s.thumbnailStatusByTab);
+  const thumbnailDataByTab = useBrowserStore((s) => s.thumbnailDataByTab);
+  const applyThumbnailUpdated = useBrowserStore((s) => s.applyThumbnailUpdated);
+  const closedTabs = useBrowserStore((s) => s.closedTabs);
+  const isSplitResizing = useBrowserStore((s) => s.isSplitResizing);
+  const readerTabId = useBrowserStore((s) => s.readerTabId);
+  const miniPreview = useBrowserStore((s) => s.miniPreview);
+  const tabSwitcherOpen = useBrowserStore((s) => s.tabSwitcherOpen);
+  const switcherViaCtrlTab = useBrowserStore((s) => s.switcherViaCtrlTab);
+  const contextMenu = useBrowserStore((s) => s.contextMenu);
+  const dockExpanded = useBrowserStore((s) => s.dockExpanded);
+  const addressDraft = useBrowserStore((s) => s.addressDraft);
+  const suggestionIdx = useBrowserStore((s) => s.suggestionIdx);
+  const findBarOpen = useBrowserStore((s) => s.findBarOpen);
+  const findQuery = useBrowserStore((s) => s.findQuery);
+  const isLoadingPage = useBrowserStore((s) => s.isLoadingPage);
+
+  const setTabs = useBrowserStore((s) => s.setTabs);
+  const setGroups = useBrowserStore((s) => s.setGroups);
+  const setClosedTabs = useBrowserStore((s) => s.setClosedTabs);
+  const setSplitState = useBrowserStore((s) => s.setSplitState);
+  const setIsSplitResizing = useBrowserStore((s) => s.setIsSplitResizing);
+  const setReaderView = useBrowserStore((s) => s.setReaderView);
+  const setMiniPreview = useBrowserStore((s) => s.setMiniPreview);
+  const setTabSwitcherOpen = useBrowserStore((s) => s.setTabSwitcherOpen);
+  const setSwitcherViaCtrlTab = useBrowserStore((s) => s.setSwitcherViaCtrlTab);
+  const setContextMenu = useBrowserStore((s) => s.setContextMenu);
+  const setSelectionPopup = useBrowserStore((s) => s.setSelectionPopup);
+  const setDockExpanded = useBrowserStore((s) => s.setDockExpanded);
+  const setDockRevealed = useBrowserStore((s) => s.setDockRevealed);
+  const setAddressDraft = useBrowserStore((s) => s.setAddressDraft);
+  const setSuggestionIdx = useBrowserStore((s) => s.setSuggestionIdx);
+  const setFindBarOpen = useBrowserStore((s) => s.setFindBarOpen);
+  const setFindQuery = useBrowserStore((s) => s.setFindQuery);
+  const setIsLoadingPage = useBrowserStore((s) => s.setIsLoadingPage);
+  const setAlwaysOnTop = useBrowserStore((s) => s.setAlwaysOnTop);
+  const setInternalModalOpen = useBrowserStore((s) => s.setInternalModalOpen);
+
+  // Settings / Downloads / Feedback Store 단일 구독
+  const settings = useSettingsStore((s) => s.settings);
+  const resolvedTheme = useSettingsStore((s) => s.resolvedTheme);
+  const defaultProvider = useSettingsStore((s) => s.defaultProvider);
+  const applySettingsUpdate = useSettingsStore((s) => s.applySettingsUpdate);
+  const setResolvedTheme = useSettingsStore((s) => s.setResolvedTheme);
+
+  const downloadItems = useDownloadsStore((s) => s.items);
+  const dockDownloadProgress = useMemo(() => computeDockDownloadProgress(downloadItems), [downloadItems]);
+  const hasUnreadCompletedDownload = useDownloadsStore((s) => s.hasUnreadCompleted);
+  const clearUnreadCompleted = useDownloadsStore((s) => s.clearUnreadCompleted);
+
+  const shellToast = useFeedbackStore((s) => s.shellToast);
+  const showToast = useFeedbackStore((s) => s.showShellToast);
+  const dismissShellToast = useFeedbackStore((s) => s.dismissShellToast);
+  const feedbackToasts = useFeedbackStore((s) => s.toasts);
+  const dismissFeedbackToast = useFeedbackStore((s) => s.dismissToast);
+
+  // AI Overlay Store 단일 구독
+  const overlayState = useAiOverlayStore((s) => s.overlayState);
+  const aiStage = useAiOverlayStore((s) => s.aiStage);
+  const cmdAiMode = useAiOverlayStore((s) => s.cmdAiMode);
+  const aiSweepKey = useAiOverlayStore((s) => s.aiSweepKey);
+  const cmdQuery = useAiOverlayStore((s) => s.cmdQuery);
+  const cmdSelectedIdx = useAiOverlayStore((s) => s.cmdSelectedIdx);
+  const protectedOneTimeAllowed = useAiOverlayStore((s) => s.protectedOneTimeAllowed);
+  const aiPos = useAiOverlayStore((s) => s.aiPos);
+  const isDraggingAi = useAiOverlayStore((s) => s.isDraggingAi);
+  const capturePane = useAiOverlayStore((s) => s.capturePane);
+  const interviewPrompt = useAiOverlayStore((s) => s.interviewPrompt);
+  const interviewAnswers = useAiOverlayStore((s) => s.interviewAnswers);
+  const planPrompt = useAiOverlayStore((s) => s.planPrompt);
+  const shellPlanSteps = useAiOverlayStore((s) => s.shellPlanSteps);
+  const isRunningPlan = useAiOverlayStore((s) => s.isRunningPlan);
+  const statusStep = useAiOverlayStore((s) => s.statusStep);
+  const resultContent = useAiOverlayStore((s) => s.resultContent);
+  const resultFocused = useAiOverlayStore((s) => s.resultFocused);
+  const aiCursor = useAiOverlayStore((s) => s.aiCursor);
+  const inlineApproval = useAiOverlayStore((s) => s.inlineApproval);
+  const errorOrAborted = useAiOverlayStore((s) => s.errorOrAborted);
+
+  const setAiStage = useAiOverlayStore((s) => s.setAiStage);
+  const setCmdAiMode = useAiOverlayStore((s) => s.setCmdAiMode);
+  const setAiSweepKey = useAiOverlayStore((s) => s.setAiSweepKey);
+  const setCmdQuery = useAiOverlayStore((s) => s.setCmdQuery);
+  const setCmdSelectedIdx = useAiOverlayStore((s) => s.setCmdSelectedIdx);
+  const setProtectedOneTimeAllowed = useAiOverlayStore((s) => s.setProtectedOneTimeAllowed);
+  const setCapturePane = useAiOverlayStore((s) => s.setCapturePane);
+  const setCaptureRect = useAiOverlayStore((s) => s.setCaptureRect);
+  const setCapturedClip = useAiOverlayStore((s) => s.setCapturedClip);
+  const setInterviewAnswers = useAiOverlayStore((s) => s.setInterviewAnswers);
+  const setShellPlanSteps = useAiOverlayStore((s) => s.setShellPlanSteps);
+  const setIsRunningPlan = useAiOverlayStore((s) => s.setIsRunningPlan);
+  const setStatusStep = useAiOverlayStore((s) => s.setStatusStep);
+  const setResultContent = useAiOverlayStore((s) => s.setResultContent);
+  const setResultFocused = useAiOverlayStore((s) => s.setResultFocused);
+  const setAiCursor = useAiOverlayStore((s) => s.setAiCursor);
+  const setInlineApproval = useAiOverlayStore((s) => s.setInlineApproval);
+  const setErrorOrAborted = useAiOverlayStore((s) => s.setErrorOrAborted);
+
+  // 스토어 파생 뷰 모델
+  const tabs = useMemo(
+    () =>
+      storeTabs.map((t) =>
+        toShellTab(t, canGoBackByTab, canGoForwardByTab, translatedByTab),
+      ),
+    [storeTabs, canGoBackByTab, canGoForwardByTab, translatedByTab],
+  );
+  const groups = useMemo(
+    () => storeGroups.map((g) => toShellGroup(g, storeTabs)),
+    [storeGroups, storeTabs],
+  );
+  const downloads = useMemo(() => downloadItems.map(toShellDownload), [downloadItems]);
+  const activeDownload = useMemo(
+    () => downloads.find((d) => d.status === 'downloading'),
+    [downloads],
+  );
+
+  const leftTabId = storeActiveTabId || tabs[0]?.id || '';
+  const splitTabId = splitState.enabled ? splitState.splitTabId ?? null : null;
+  const focusedPane: 'left' | 'right' = splitState.focusedPane === 'right' ? 'right' : 'left';
+  const splitRatio = Math.round((splitState.splitRatio || 0.5) * 100);
+
+  const leftTab = tabs.find((t) => t.id === leftTabId) || tabs[0] || {
+    id: '',
+    title: '새 탭',
+    url: 'about:blank',
+    domain: '',
+    type: 'newtab',
+  };
+  const rightTab = splitTabId ? tabs.find((t) => t.id === splitTabId) || null : null;
+  const activeTab = focusedPane === 'right' && rightTab ? rightTab : leftTab;
+  const activeTabId = activeTab?.id ?? '';
+
+  const darkMode = resolvedTheme === 'dark';
+  const dockAutoHide = settings.dockAutoHide;
+  const pinned = settings.alwaysOnTop;
+  const primaryProvider = defaultProvider.model;
+  const apiConfigured = defaultProvider.hasApiKey;
+
+  const isProtectedActive =
+    (Boolean((activeTab as any)?.isProtected) ||
+      (Boolean(bindings?.isTauri) && overlayState === 'Protected')) &&
+    !protectedOneTimeAllowed;
+
+  const setLeftTabId = useCallback((id: string) => {
+    useBrowserStore.getState().setActiveTabId(id);
+  }, []);
+
+  const setSplitTabId = useCallback(
+    (id: string | null) => {
+      const cur = useBrowserStore.getState().splitState;
+      setSplitState({ ...cur, enabled: Boolean(id), splitTabId: id ?? undefined });
+    },
+    [setSplitState],
+  );
+
+  const setFocusedPane = useCallback(
+    (pane: 'left' | 'right') => {
+      const cur = useBrowserStore.getState().splitState;
+      setSplitState({ ...cur, focusedPane: pane });
+    },
+    [setSplitState],
+  );
+
+  const setSplitRatio = useCallback(
+    (ratioPct: number) => {
+      const cur = useBrowserStore.getState().splitState;
+      setSplitState({ ...cur, splitRatio: ratioPct / 100 });
+    },
+    [setSplitState],
+  );
+
+  const setReaderTabId = useCallback(
+    (id: string | null) => {
+      if (id === null) {
+        setReaderView(null, null);
+      } else {
+        useBrowserStore.getState().setReaderPending(id);
+      }
+    },
+    [setReaderView],
+  );
+
+  const setPinned = useCallback(
+    (val: boolean) => {
+      setAlwaysOnTop(val);
+      const cur = useSettingsStore.getState();
+      applySettingsUpdate({ ...cur.settings, alwaysOnTop: val }, cur.resolvedTheme);
+    },
+    [applySettingsUpdate, setAlwaysOnTop],
+  );
+
+  const setApiConfigured = useCallback((val: boolean) => {
+    useSettingsStore.setState((s) => ({
+      defaultProvider: { ...s.defaultProvider, hasApiKey: val },
+    }));
+  }, []);
+
+  const setDownloads = useCallback((updater: any) => {
+    if (typeof updater === 'function') {
+      useDownloadsStore.setState((s) => ({ items: updater(s.items) }));
+    } else {
+      useDownloadsStore.setState({ items: updater });
+    }
+  }, []);
+
+  const clearTimers = useCallback(() => {
+    timersRef.current.forEach((id) => clearTimeout(id));
+    timersRef.current = [];
+    if (rafRef.current) {
+      cancelAnimationFrame(rafRef.current);
+      rafRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => () => clearTimers(), [clearTimers]);
+
+  // 활성 탭 전환 시 주소창 초안·일시 팝업 정리
+  useEffect(() => {
+    if (!activeTab) return;
+    setAddressDraft(activeTab.url);
+    setSelectionPopup(null);
+    setContextMenu(null);
+    setProtectedOneTimeAllowed(false);
+  }, [activeTabId]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    if (!dockAutoHide) {
+      clearTimeout(dockHideTimerRef.current);
+      setDockRevealed(true);
+    } else {
+      setDockRevealed(false);
+    }
+  }, [dockAutoHide, setDockRevealed]);
+
+  const revealDockNow = useCallback(() => {
+    clearTimeout(dockHideTimerRef.current);
+    setDockRevealed(true);
+  }, [setDockRevealed]);
+
+  const scheduleDockHide = useCallback(() => {
+    if (!dockAutoHide || dockExpanded || dockMoreOpen) return;
+    clearTimeout(dockHideTimerRef.current);
+    dockHideTimerRef.current = setTimeout(() => setDockRevealed(false), 400);
+  }, [dockAutoHide, dockExpanded, dockMoreOpen, setDockRevealed]);
+
+  // 내부 모달(스위처/컨텍스트 메뉴) 열림 상태를 스토어 및 Rust 단일 가시성 제어기에 반영
+  useEffect(() => {
+    const modalOpen =
+      Boolean(tabSwitcherOpen) ||
+      Boolean(contextMenu) ||
+      (!bindings?.isTauri && Boolean(dockMoreOpen));
+    setInternalModalOpen(modalOpen);
+    if (bindings?.isTauri && isTauriRuntime()) {
+      void browserApi.setModalOverlay(modalOpen, { suppressAutoFeedback: true }).catch(() => {});
+      if (tabSwitcherOpen) {
+        void getCurrentWindow().setFocus().catch(() => {});
+        window.focus();
+      }
+    }
+  }, [bindings?.isTauri, contextMenu, dockMoreOpen, setInternalModalOpen, tabSwitcherOpen]);
+
+  const handleClearCapturedClip = () => setCapturedClip((prev: any) => (prev ? null : prev));
 
   const richEditor = useAiRichEditor({
-    aiStage: st.aiStage,
-    cmdAiMode: st.cmdAiMode,
-    tabs: st.tabs,
-    setCmdAiMode: st.setCmdAiMode,
-    setAiSweepKey: st.setAiSweepKey,
+    aiStage,
+    cmdAiMode,
+    tabs,
+    setCmdAiMode,
+    setAiSweepKey,
     onClearCapturedClip: handleClearCapturedClip,
   });
 
   useAiOverlaySync({
     bindings,
-    resultFocused: st.resultFocused,
+    resultFocused,
     insertInlineChip: richEditor.insertInlineChip,
-    setApiConfigured: st.setApiConfigured,
-    setAiStage: st.setAiStage,
-    setCmdAiMode: st.setCmdAiMode,
-    setProtectedOneTimeAllowed: st.setProtectedOneTimeAllowed,
-    setInterviewAnswers: st.setInterviewAnswers,
-    setResultContent: st.setResultContent,
-    setErrorOrAborted: st.setErrorOrAborted,
-    setIsRunningPlan: st.setIsRunningPlan,
-    setPlanSteps: st.setPlanSteps,
-    setCapturedClip: st.setCapturedClip,
-    setStatusStep: st.setStatusStep,
+    setApiConfigured,
+    setAiStage,
+    setCmdAiMode,
+    setProtectedOneTimeAllowed,
+    setInterviewAnswers,
+    setResultContent,
+    setErrorOrAborted,
+    setIsRunningPlan,
+    setPlanSteps: setShellPlanSteps,
+    setCapturedClip,
+    setStatusStep,
   });
 
   useHitlSync({
     isTauri: bindings?.isTauri,
     hitl: bindings?.hitl,
-    setAiCursor: st.setAiCursor,
-    setInlineApproval: st.setInlineApproval,
+    setAiCursor,
+    setInlineApproval,
   });
 
-  const { autocompleteData } = useBrowserShellSync({
-    bindings,
-    mainStageRef: st.mainStageRef,
-    activeTab: st.activeTab,
-    activeTabId: st.activeTabId,
-    tabs: st.tabs,
-    dockExpanded: st.dockExpanded,
-    addressDraft: st.addressDraft,
-    tabSwitcherOpen: st.tabSwitcherOpen,
-    miniPreview: st.miniPreview,
-    readerTabId: st.readerTabId,
-    dockMoreOpen: st.dockMoreOpen,
-    contextMenu: st.contextMenu,
-    setDarkMode: st.setDarkMode,
-    setDockAutoHide: st.setDockAutoHide,
-    setPinned: st.setPinned,
-    setDistractionFreeEnabled: st.setDistractionFreeEnabled,
-    setDownloads: st.setDownloads,
-    setGroups: st.setGroups,
-    setTabs: st.setTabs,
-    setLeftTabId: st.setLeftTabId,
-    setSplitTabId: st.setSplitTabId,
-    setFocusedPane: st.setFocusedPane,
-    setSplitRatio: st.setSplitRatio,
-    setMiniPreview: st.setMiniPreview,
-    setReaderTabId: st.setReaderTabId,
-    setPrimaryProvider: st.setPrimaryProvider,
-    setApiConfigured: st.setApiConfigured,
-    setTabThumbnails: st.setTabThumbnails,
-    setBoosts: st.setBoosts,
-  });
+  const autocompleteData = useMemo(
+    () => buildLocalAutocomplete(addressDraft, tabs),
+    [addressDraft, tabs],
+  );
 
   const browserActions = useBrowserShellActions({
     bindings,
-    tabs: st.tabs,
-    closedTabs: st.closedTabs,
-    leftTabId: st.leftTabId,
-    splitTabId: st.splitTabId,
-    focusedPane: st.focusedPane,
-    activeTab: st.activeTab,
-    activeTabId: st.activeTabId,
-    splitRatio: st.splitRatio,
-    readerTabId: st.readerTabId,
-    addressInputRef: st.addressInputRef,
-    timersRef: st.timersRef,
-    revealDockNow: st.revealDockNow,
-    showToast: st.showToast,
-    setTabs: st.setTabs,
-    setClosedTabs: st.setClosedTabs,
-    setLeftTabId: st.setLeftTabId,
-    setSplitTabId: st.setSplitTabId,
-    setFocusedPane: st.setFocusedPane,
-    setReaderTabId: st.setReaderTabId,
-    setIsLoadingPage: st.setIsLoadingPage,
-    setDockMoreOpen: st.setDockMoreOpen,
-    setContextMenu: st.setContextMenu,
-    setTabSwitcherOpen: st.setTabSwitcherOpen,
-    setDockExpanded: st.setDockExpanded,
-    setAddressDraft: st.setAddressDraft,
-    setDownloads: st.setDownloads,
+    tabs,
+    closedTabs,
+    leftTabId,
+    splitTabId,
+    focusedPane,
+    activeTab,
+    activeTabId,
+    splitRatio,
+    readerTabId,
+    addressInputRef,
+    timersRef,
+    revealDockNow,
+    showToast,
+    setTabs,
+    setClosedTabs,
+    setLeftTabId,
+    setSplitTabId,
+    setFocusedPane,
+    setReaderTabId,
+    setIsLoadingPage,
+    setDockMoreOpen,
+    setContextMenu,
+    setTabSwitcherOpen,
+    setDockExpanded,
+    setAddressDraft,
+    setDownloads,
   });
 
   const paneInteractions = useBrowserPaneInteractions({
     bindings,
-    splitTabId: st.splitTabId,
-    splitRatio: st.splitRatio,
-    isSplitResizing: st.isSplitResizing,
-    capturePane: st.capturePane,
-    mainStageRef: st.mainStageRef,
-    leftPaneRef: st.leftPaneRef,
-    rightPaneRef: st.rightPaneRef,
+    splitTabId,
+    splitRatio,
+    isSplitResizing,
+    capturePane,
+    mainStageRef,
+    leftPaneRef,
+    rightPaneRef,
     activateAiMode: richEditor.activateAiMode,
     insertInlineChip: richEditor.insertInlineChip,
-    setFocusedPane: st.setFocusedPane,
-    setSplitRatio: st.setSplitRatio,
-    setIsSplitResizing: st.setIsSplitResizing,
-    setContextMenu: st.setContextMenu,
-    setSelectionPopup: st.setSelectionPopup,
-    setCapturePane: st.setCapturePane,
-    setCaptureRect: st.setCaptureRect,
-    setCapturedClip: st.setCapturedClip,
-    setAiStage: st.setAiStage,
-    setSplitBubblePos: st.setSplitBubblePos,
-    setDraggingBubblePane: st.setDraggingBubblePane,
+    setFocusedPane,
+    setSplitRatio,
+    setIsSplitResizing,
+    setContextMenu,
+    setSelectionPopup,
+    setCapturePane,
+    setCaptureRect,
+    setCapturedClip,
+    setAiStage,
+    setSplitBubblePos,
+    setDraggingBubblePane,
   });
 
   const aiDemo = useAiOverlayActions({
     bindings,
-    activeTabId: st.activeTabId,
-    apiConfigured: st.apiConfigured,
-    aiStage: st.aiStage,
-    inlineApproval: st.inlineApproval,
-    isRunningPlan: st.isRunningPlan,
-    statusStep: st.statusStep,
-    clearTimers: st.clearTimers,
+    activeTabId,
+    apiConfigured,
+    aiStage,
+    inlineApproval,
+    isRunningPlan,
+    statusStep,
+    clearTimers,
     parseRichEditor: richEditor.parseRichEditor,
     clearRichEditor: richEditor.clearRichEditor,
     activateAiMode: richEditor.activateAiMode,
-    showToast: st.showToast,
-    setAiStage: st.setAiStage,
-    setAiCursor: st.setAiCursor,
-    setInlineApproval: st.setInlineApproval,
-    setResultContent: st.setResultContent,
-    setErrorOrAborted: st.setErrorOrAborted,
-    setCapturedClip: st.setCapturedClip,
-    setIsRunningPlan: st.setIsRunningPlan,
-    setStatusChecklistOpen: st.setStatusChecklistOpen,
-    setPlanSteps: st.setPlanSteps,
-    setResultFocused: st.setResultFocused,
+    showToast,
+    setAiStage,
+    setAiCursor,
+    setInlineApproval,
+    setResultContent,
+    setErrorOrAborted,
+    setCapturedClip,
+    setIsRunningPlan,
+    setStatusChecklistOpen,
+    setPlanSteps: setShellPlanSteps,
+    setResultFocused,
   });
 
   const switcherActions = useTabSwitcherActions({
     bindings,
-    groups: st.groups,
+    groups,
     assignActivePaneTab: browserActions.assignActivePaneTab,
-    setTabSwitcherOpen: st.setTabSwitcherOpen,
-    setSwitcherViaCtrlTab: st.setSwitcherViaCtrlTab,
-    setTabs: st.setTabs,
-    setGroups: st.setGroups,
+    setTabSwitcherOpen,
+    setSwitcherViaCtrlTab,
+    setTabs,
+    setGroups,
   });
 
   useGlobalShellShortcuts({
     bindings,
-    activeTab: st.activeTab,
-    activeTabId: st.activeTabId,
-    tabSwitcherOpen: st.tabSwitcherOpen,
-    miniPreview: st.miniPreview,
-    findBarOpen: st.findBarOpen,
-    inlineApproval: st.inlineApproval,
+    activeTab,
+    activeTabId,
+    tabSwitcherOpen,
+    miniPreview,
+    findBarOpen,
+    inlineApproval,
     mentionMenuOpen: richEditor.mentionMenuOpen,
-    aiStage: st.aiStage,
-    readerTabId: st.readerTabId,
-    capturePane: st.capturePane,
-    contextMenu: st.contextMenu,
-    dockExpanded: st.dockExpanded,
-    dockMoreOpen: st.dockMoreOpen,
-    addressInputRef: st.addressInputRef,
-    setMiniPreview: st.setMiniPreview,
-    setFindBarOpen: st.setFindBarOpen,
+    aiStage,
+    readerTabId,
+    capturePane,
+    contextMenu,
+    dockExpanded,
+    dockMoreOpen,
+    addressInputRef,
+    setMiniPreview,
+    setFindBarOpen,
     setMentionMenuOpen: richEditor.setMentionMenuOpen,
-    setAiStage: st.setAiStage,
-    setCmdAiMode: st.setCmdAiMode,
-    setCmdQuery: st.setCmdQuery,
-    setReaderTabId: st.setReaderTabId,
-    setCapturePane: st.setCapturePane,
-    setCaptureRect: st.setCaptureRect,
-    setContextMenu: st.setContextMenu,
-    setDockExpanded: st.setDockExpanded,
-    setDockMoreOpen: st.setDockMoreOpen,
-    setSwitcherViaCtrlTab: st.setSwitcherViaCtrlTab,
-    setTabSwitcherOpen: st.setTabSwitcherOpen,
-    revealDockNow: st.revealDockNow,
+    setAiStage,
+    setCmdAiMode,
+    setCmdQuery,
+    setReaderTabId,
+    setCapturePane,
+    setCaptureRect,
+    setContextMenu,
+    setDockExpanded,
+    setDockMoreOpen,
+    setSwitcherViaCtrlTab,
+    setTabSwitcherOpen,
+    revealDockNow,
     handleAbortAi: aiDemo.handleAbortAi,
     handleCloseTab: browserActions.handleCloseTab,
     handleReopenClosedTab: browserActions.handleReopenClosedTab,
@@ -239,37 +509,46 @@ export function AppShell({ bindings }: { bindings?: Unit6PublishingBindings } = 
   const handleOpenSplitPicker = useCallback(
     (pane: 'left' | 'right') => {
       setSplitPickerTargetPane(pane);
-      st.setSwitcherViaCtrlTab(false);
-      st.setTabSwitcherOpen(true);
+      setSwitcherViaCtrlTab(false);
+      setTabSwitcherOpen(true);
     },
-    [st],
+    [setSwitcherViaCtrlTab, setTabSwitcherOpen],
   );
 
   const handleSelectSwitcherTab = useCallback(
     (id: string) => {
       if (splitPickerTargetPane === 'left') {
-        st.setLeftTabId(id);
-        const keepRight = st.splitTabId;
+        setLeftTabId(id);
+        const keepRight = splitTabId;
         setSplitPickerTargetPane(null);
-        st.setTabSwitcherOpen(false);
+        setTabSwitcherOpen(false);
         if (keepRight) {
           void (async () => {
             await bindings?.onActivateTab?.(id);
-            await bindings?.onToggleSplitView?.(true, keepRight, st.splitRatio / 100, 'left');
+            await bindings?.onToggleSplitView?.(true, keepRight, splitRatio / 100, 'left');
           })();
         }
         return;
       }
       if (splitPickerTargetPane === 'right') {
-        st.setSplitTabId(id);
-        void bindings?.onToggleSplitView?.(true, id, st.splitRatio / 100, 'right');
+        setSplitTabId(id);
+        void bindings?.onToggleSplitView?.(true, id, splitRatio / 100, 'right');
         setSplitPickerTargetPane(null);
-        st.setTabSwitcherOpen(false);
+        setTabSwitcherOpen(false);
         return;
       }
       switcherActions.onSelectTab(id);
     },
-    [bindings, splitPickerTargetPane, st, switcherActions],
+    [
+      bindings,
+      setLeftTabId,
+      setSplitTabId,
+      setTabSwitcherOpen,
+      splitPickerTargetPane,
+      splitRatio,
+      splitTabId,
+      switcherActions,
+    ],
   );
 
   const handleSwitcherNewTab = useCallback(() => {
@@ -294,41 +573,62 @@ export function AppShell({ bindings }: { bindings?: Unit6PublishingBindings } = 
     handleRootClick,
     handleCloseMiniPreview,
     handlePromoteMiniPreview,
-  } = useAppShellSlots(
-    st,
+  } = useAppShellSlots({
     bindings,
     browserActions,
     paneInteractions,
     richEditor,
-    handleOpenSplitPicker,
-  );
+    activeTab,
+    leftTabId,
+    splitTabId,
+    focusedPane,
+    splitRatio,
+    splitBubblePos,
+    draggingBubblePane,
+    dockMoreOpen,
+    setDockMoreOpen,
+    onOpenSplitPicker: handleOpenSplitPicker,
+  });
 
   const isTauriEnv = Boolean(bindings?.isTauri) && isTauriRuntime();
   const prevDockAutoHideRef = useRef<boolean | null>(null);
   useEffect(() => {
     if (prevDockAutoHideRef.current === null) {
-      prevDockAutoHideRef.current = st.dockAutoHide;
+      prevDockAutoHideRef.current = dockAutoHide;
       return;
     }
-    if (prevDockAutoHideRef.current !== st.dockAutoHide) {
-      prevDockAutoHideRef.current = st.dockAutoHide;
-      st.showToast(
-        st.dockAutoHide ? '하단 독 자동 숨김을 켰습니다.' : '하단 독 자동 숨김을 껐습니다.',
-      );
+    if (prevDockAutoHideRef.current !== dockAutoHide) {
+      prevDockAutoHideRef.current = dockAutoHide;
+      showToast(dockAutoHide ? '하단 독 자동 숨김을 켰습니다.' : '하단 독 자동 숨김을 껐습니다.');
     }
-  }, [st.dockAutoHide, st.showToast]);
-  const thumbnailStatusByTab = useBrowserStore((s) => s.thumbnailStatusByTab);
-  const thumbnailDataByTab = useBrowserStore((s) => s.thumbnailDataByTab);
-  const feedbackToasts = useFeedbackStore((s) => s.toasts);
-  const dismissFeedbackToast = useFeedbackStore((s) => s.dismissToast);
+  }, [dockAutoHide, showToast]);
+
+  useEffect(() => {
+    if ((!miniPreview && !readerTabId && !tabSwitcherOpen) || !bindings?.onGetTabThumbnails) return;
+    if (!tabSwitcherOpen && useBrowserStore.getState().thumbnailDataByTab?.[activeTabId]) return;
+    let cancelled = false;
+    void Promise.resolve(bindings.onGetTabThumbnails())
+      .then((map) => {
+        if (!cancelled && map) {
+          for (const [id, dataUrl] of Object.entries(map)) {
+            if (dataUrl) applyThumbnailUpdated({ tabId: id, status: 'ready', dataUrl });
+          }
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [miniPreview, readerTabId, tabSwitcherOpen, activeTabId, bindings, applyThumbnailUpdated]);
+
   const mergedDockToasts = [
-    ...(st.toast
+    ...(shellToast
       ? [
           {
-            id: `shell-${st.toast.id}`,
-            message: st.toast.message,
+            id: `shell-${shellToast.id}`,
+            message: shellToast.message,
             source: 'shell' as const,
-            actionLabel: st.toast.actionLabel,
+            actionLabel: shellToast.actionLabel,
           },
         ]
       : []),
@@ -340,61 +640,47 @@ export function AppShell({ bindings }: { bindings?: Unit6PublishingBindings } = 
   ].slice(-2);
 
   const activeDockSummary = {
-    id: st.activeTab?.id ?? '',
-    title: st.activeTab?.title ?? '새 탭',
-    url: st.activeTab?.url ?? 'about:blank',
-    domain: st.activeTab?.domain ?? '',
-    type: st.activeTab?.type ?? 'newtab',
-    translated: Boolean(st.activeTab?.translated || bindings?.translatedByTab?.[st.activeTabId]),
-    canGoBack: Boolean(st.activeTab?.canGoBack),
-    canGoForward: Boolean(st.activeTab?.canGoForward),
+    id: activeTab?.id ?? '',
+    title: activeTab?.title ?? '새 탭',
+    url: activeTab?.url ?? 'about:blank',
+    domain: activeTab?.domain ?? '',
+    type: activeTab?.type ?? 'newtab',
+    translated: Boolean(activeTab?.translated || translatedByTab?.[activeTabId]),
+    canGoBack: Boolean(activeTab?.canGoBack),
+    canGoForward: Boolean(activeTab?.canGoForward),
   };
 
   useEffect(() => {
     if (!isTauriEnv) return;
     void emitTo('dock', 'browser:dock_state', {
-      tabCount: st.tabs.length,
-      activeTabId: st.activeTabId,
-      activeTab: activeDockSummary,
-      splitTabId: st.splitTabId,
-      pinned: st.pinned,
-      darkMode: st.darkMode,
-      dockAutoHide: st.dockAutoHide,
+      pinned,
+      darkMode,
+      dockAutoHide,
       dockVisible,
-      activeDownload: st.activeDownload ?? null,
-      dockDownloadProgress: bindings?.dockDownloadProgress ?? null,
-      hasUnreadCompletedDownload: Boolean(bindings?.hasUnreadCompletedDownload),
-      isLoadingPage: st.isLoadingPage,
-      translatedByTab: bindings?.translatedByTab,
-      findResult: bindings?.findResult,
-      overlayState: bindings?.aiOverlay?.overlayState ?? 'Idle',
+      activeDownload: activeDownload ?? null,
+      dockDownloadProgress: dockDownloadProgress ?? null,
+      hasUnreadCompletedDownload: Boolean(hasUnreadCompletedDownload),
+      isLoadingPage,
+      translatedByTab,
+      findResult,
+      overlayState,
       toasts: mergedDockToasts,
     }).catch(() => {});
   }, [
     isTauriEnv,
-    st.tabs.length,
-    st.activeTabId,
-    st.activeTab?.title,
-    st.activeTab?.url,
-    st.activeTab?.domain,
-    st.activeTab?.type,
-    st.activeTab?.translated,
-    st.activeTab?.canGoBack,
-    st.activeTab?.canGoForward,
-    st.splitTabId,
-    st.pinned,
-    st.darkMode,
-    st.dockAutoHide,
+    pinned,
+    darkMode,
+    dockAutoHide,
     dockVisible,
-    st.activeDownload,
-    st.isLoadingPage,
-    st.toast,
+    activeDownload,
+    isLoadingPage,
+    shellToast,
     feedbackToasts,
-    bindings?.translatedByTab,
-    bindings?.findResult,
-    bindings?.aiOverlay?.overlayState,
-    bindings?.dockDownloadProgress,
-    bindings?.hasUnreadCompletedDownload,
+    translatedByTab,
+    findResult,
+    overlayState,
+    dockDownloadProgress,
+    hasUnreadCompletedDownload,
   ]);
 
   const dockReadyRef = useRef(false);
@@ -403,7 +689,21 @@ export function AppShell({ bindings }: { bindings?: Unit6PublishingBindings } = 
     browserActions,
     bindings,
     dockVisible,
-    st,
+    activeTabId,
+    tabsLen: tabs.length,
+    splitTabId,
+    splitRatio,
+    pinned,
+    darkMode,
+    dockAutoHide,
+    activeDownload,
+    isLoadingPage,
+    readerTabId,
+    shellToast,
+    translatedByTab,
+    findResult,
+    dockDownloadProgress,
+    hasUnreadCompletedDownload,
     activeDockSummary,
     toasts: mergedDockToasts,
   });
@@ -411,7 +711,21 @@ export function AppShell({ bindings }: { bindings?: Unit6PublishingBindings } = 
     browserActions,
     bindings,
     dockVisible,
-    st,
+    activeTabId,
+    tabsLen: tabs.length,
+    splitTabId,
+    splitRatio,
+    pinned,
+    darkMode,
+    dockAutoHide,
+    activeDownload,
+    isLoadingPage,
+    readerTabId,
+    shellToast,
+    translatedByTab,
+    findResult,
+    dockDownloadProgress,
+    hasUnreadCompletedDownload,
     activeDockSummary,
     toasts: mergedDockToasts,
   };
@@ -428,52 +742,52 @@ export function AppShell({ bindings }: { bindings?: Unit6PublishingBindings } = 
         'browser:dock_command',
         (event) => {
           if (cancelled || !event.payload) return;
-          const { browserActions: ba, bindings: bd, st: state } = dockSyncRef.current;
+          const cur = dockSyncRef.current;
+          const { browserActions: ba, bindings: bd } = cur;
           const { type, payload } = event.payload;
           if (type === 'navigate') ba.navigateToUrl(String(payload ?? ''));
-          else if (type === 'loadingPulse') state.setIsLoadingPage(true);
-          else if (type === 'stopLoading') state.setIsLoadingPage(false);
+          else if (type === 'loadingPulse') setIsLoadingPage(true);
+          else if (type === 'stopLoading') setIsLoadingPage(false);
           else if (type === 'activateTab') ba.assignActivePaneTab(String(payload ?? ''));
           else if (type === 'newTab') ba.handleNewTab();
           else if (type === 'refresh') ba.handleRefresh();
           else if (type === 'reopenClosedTab') ba.handleReopenClosedTab();
           else if (type === 'toggleSplit') ba.handleToggleSplitMode();
           else if (type === 'toggleReader') {
-            if (state.readerTabId === state.activeTabId) {
+            if (cur.readerTabId === cur.activeTabId) {
               void bd?.onCloseReader?.();
-              state.setReaderTabId(null);
+              setReaderTabId(null);
             } else {
-              void bd?.onOpenReader?.(state.activeTabId);
-              state.setReaderTabId(state.activeTabId);
+              void bd?.onOpenReader?.(cur.activeTabId);
             }
-          }
-          else if (type === 'toggleTranslate') ba.handleToggleTranslate(state.activeTabId);
+          } else if (type === 'toggleTranslate') ba.handleToggleTranslate(cur.activeTabId);
           else if (type === 'openInternalTab') ba.openInternalTab(payload);
           else if (type === 'openSwitcher') {
-            state.setContextMenu(null);
-            state.setDockMoreOpen(false);
-            state.setDockExpanded(false);
-            state.setSwitcherViaCtrlTab(false);
-            state.setTabSwitcherOpen(true);
-          } else if (type === 'revealDock') state.revealDockNow();
-          else if (type === 'scheduleDockHide') state.scheduleDockHide();
+            setContextMenu(null);
+            setDockMoreOpen(false);
+            setDockExpanded(false);
+            setSwitcherViaCtrlTab(false);
+            setTabSwitcherOpen(true);
+          } else if (type === 'revealDock') revealDockNow();
+          else if (type === 'scheduleDockHide') scheduleDockHide();
           else if (type === 'setPinned') {
             void bd?.onToggleAlwaysOnTop?.(Boolean(payload));
-            state.setPinned(Boolean(payload));
-          } else if (type === 'toast') state.showToast(String(payload ?? ''));
+            void bd?.onUpdateSettings?.({ alwaysOnTop: Boolean(payload) });
+            setPinned(Boolean(payload));
+          } else if (type === 'toast') showToast(String(payload ?? ''));
           else if (type === 'toastAction' && payload) {
             if (payload.source === 'shell') {
-              state.toast?.onAction?.();
-              state.setToast(null);
+              cur.shellToast?.onAction?.();
+              dismissShellToast();
             }
           } else if (type === 'dismissToast' && payload) {
             if (payload.source === 'feedback') {
               dismissFeedbackToast(String(payload.id ?? ''));
             } else {
-              state.setToast(null);
+              dismissShellToast();
             }
           } else if (type === 'clearUnreadDownload') {
-            bd?.onClearUnreadDownload?.();
+            clearUnreadCompleted();
           }
         },
       );
@@ -489,33 +803,27 @@ export function AppShell({ bindings }: { bindings?: Unit6PublishingBindings } = 
             {},
           ).catch(() => {});
         }
-        const { bindings: bd, dockVisible: dv, st: state, activeDockSummary: summary, toasts } =
-          dockSyncRef.current;
+        const cur = dockSyncRef.current;
         void emitTo('dock', 'browser:dock_state', {
-          tabCount: state.tabs.length,
-          activeTabId: state.activeTabId,
-          activeTab: summary,
-          splitTabId: state.splitTabId,
-          pinned: state.pinned,
-          darkMode: state.darkMode,
-          dockAutoHide: state.dockAutoHide,
-          dockVisible: dv,
-          activeDownload: state.activeDownload ?? null,
-          dockDownloadProgress: bd?.dockDownloadProgress ?? null,
-          hasUnreadCompletedDownload: Boolean(bd?.hasUnreadCompletedDownload),
-          isLoadingPage: state.isLoadingPage,
-          translatedByTab: bd?.translatedByTab,
-          findResult: bd?.findResult,
-          overlayState: bd?.aiOverlay?.overlayState ?? 'Idle',
-          toasts,
+          pinned: cur.pinned,
+          darkMode: cur.darkMode,
+          dockAutoHide: cur.dockAutoHide,
+          dockVisible: cur.dockVisible,
+          activeDownload: cur.activeDownload ?? null,
+          dockDownloadProgress: cur.dockDownloadProgress ?? null,
+          hasUnreadCompletedDownload: Boolean(cur.hasUnreadCompletedDownload),
+          isLoadingPage: cur.isLoadingPage,
+          translatedByTab: cur.translatedByTab,
+          findResult: cur.findResult,
+          overlayState: useAiOverlayStore.getState().overlayState,
+          toasts: cur.toasts,
         }).catch(() => {});
       });
       unlistenDismiss = await listen<{ source?: string }>('ui:dismiss_ephemeral', (event) => {
         if (cancelled || event.payload?.source === 'main') return;
-        const { st: state } = dockSyncRef.current;
-        state.setContextMenu(null);
-        state.setDockMoreOpen(false);
-        state.setDockExpanded(false);
+        setContextMenu(null);
+        setDockMoreOpen(false);
+        setDockExpanded(false);
       });
       void emitTo('dock', 'browser:dock_ping', {}).catch(() => {});
     };
@@ -527,9 +835,23 @@ export function AppShell({ bindings }: { bindings?: Unit6PublishingBindings } = 
       unlistenReady?.();
       unlistenDismiss?.();
     };
-  }, [isTauriEnv, dismissFeedbackToast]);
+  }, [
+    isTauriEnv,
+    clearUnreadCompleted,
+    dismissFeedbackToast,
+    dismissShellToast,
+    revealDockNow,
+    scheduleDockHide,
+    setContextMenu,
+    setDockExpanded,
+    setIsLoadingPage,
+    setPinned,
+    setReaderTabId,
+    setSwitcherViaCtrlTab,
+    setTabSwitcherOpen,
+    showToast,
+  ]);
 
-  // 백엔드 테마 해석 결과(settings:resolved_theme_changed) 수신 시 즉시 data-theme·darkMode 동기화
   useEffect(() => {
     if (!isTauriEnv) return;
     let cancelled = false;
@@ -540,7 +862,7 @@ export function AppShell({ bindings }: { bindings?: Unit6PublishingBindings } = 
         (event) => {
           if (cancelled || !event.payload?.resolvedTheme) return;
           const isDark = event.payload.resolvedTheme === 'dark';
-          st.setDarkMode(isDark);
+          setResolvedTheme(event.payload.resolvedTheme);
           document.documentElement.setAttribute('data-theme', isDark ? 'dark' : 'light');
         },
       );
@@ -549,17 +871,15 @@ export function AppShell({ bindings }: { bindings?: Unit6PublishingBindings } = 
       cancelled = true;
       unlistenTheme?.();
     };
-  }, [isTauriEnv, st.setDarkMode]);
+  }, [isTauriEnv, setResolvedTheme]);
 
-  // 다크모드 data-theme 속성 동기화 (fx_overlay는 로딩바 없이 커튼·드래그 전용으로만 동작)
   useEffect(() => {
     if (!isTauriEnv) return;
-    document.documentElement.setAttribute('data-theme', st.darkMode ? 'dark' : 'light');
-  }, [isTauriEnv, st.darkMode]);
+    document.documentElement.setAttribute('data-theme', darkMode ? 'dark' : 'light');
+  }, [isTauriEnv, darkMode]);
 
-  // 2분할 플로팅 바 창 상태 동기화 및 명령 수신
   const emitSplitBarStates = useCallback(() => {
-    if (!isTauriEnv || !st.splitTabId) return;
+    if (!isTauriEnv || !splitTabId) return;
     const formatTitle = (tab: any) => {
       if (!tab) return '새 탭';
       if (tab.url === 'glance://settings') return '글랜스 설정';
@@ -570,26 +890,20 @@ export function AppShell({ bindings }: { bindings?: Unit6PublishingBindings } = 
     };
     void emitTo('split_bar_left', 'browser:split_bar_state', {
       pane: 'left',
-      title: formatTitle(st.leftTab),
-      focused: st.focusedPane === 'left',
-      darkMode: st.darkMode,
+      title: formatTitle(leftTab),
+      focused: focusedPane === 'left',
+      darkMode,
     }).catch(() => {});
     void emitTo('split_bar_right', 'browser:split_bar_state', {
       pane: 'right',
-      title: formatTitle(st.rightTab),
-      focused: st.focusedPane === 'right',
-      darkMode: st.darkMode,
+      title: formatTitle(rightTab),
+      focused: focusedPane === 'right',
+      darkMode,
     }).catch(() => {});
-  }, [isTauriEnv, st.splitTabId, st.leftTab, st.rightTab, st.focusedPane, st.darkMode]);
+  }, [isTauriEnv, splitTabId, leftTab, rightTab, focusedPane, darkMode]);
 
-  const splitBarCallbacksRef = useRef({
-    emitSplitBarStates,
-    handleOpenSplitPicker,
-  });
-  splitBarCallbacksRef.current = {
-    emitSplitBarStates,
-    handleOpenSplitPicker,
-  };
+  const splitBarCallbacksRef = useRef({ emitSplitBarStates, handleOpenSplitPicker });
+  splitBarCallbacksRef.current = { emitSplitBarStates, handleOpenSplitPicker };
 
   useEffect(() => {
     emitSplitBarStates();
@@ -607,18 +921,23 @@ export function AppShell({ bindings }: { bindings?: Unit6PublishingBindings } = 
       }>('browser:split_bar_command', (event) => {
         if (cancelled || !event.payload) return;
         const { pane, command } = event.payload;
-        const { browserActions: ba, bindings: bd, st: state } = dockSyncRef.current;
+        const cur = dockSyncRef.current;
         if (command === 'focus') {
-          state.setFocusedPane(pane);
-          if (state.splitTabId) {
-            void bd?.onToggleSplitView?.(true, state.splitTabId, state.splitRatio / 100, pane);
+          setFocusedPane(pane);
+          if (cur.splitTabId) {
+            void cur.bindings?.onToggleSplitView?.(
+              true,
+              cur.splitTabId,
+              cur.splitRatio / 100,
+              pane,
+            );
           }
         } else if (command === 'openPicker') {
           splitBarCallbacksRef.current.handleOpenSplitPicker(pane);
         } else if (command === 'swap') {
-          ba.handleSwapSplitPanes();
+          cur.browserActions.handleSwapSplitPanes();
         } else if (command === 'close') {
-          ba.handleCloseSplitPane(pane);
+          cur.browserActions.handleCloseSplitPane(pane);
         }
       });
       unlistenBarReady = await listen('browser:split_bar_ready', () => {
@@ -630,7 +949,7 @@ export function AppShell({ bindings }: { bindings?: Unit6PublishingBindings } = 
       unlistenBarCmd?.();
       unlistenBarReady?.();
     };
-  }, [isTauriEnv]);
+  }, [isTauriEnv, setFocusedPane]);
 
   const handleShellRootClick = useCallback(() => {
     handleRootClick();
@@ -646,11 +965,10 @@ export function AppShell({ bindings }: { bindings?: Unit6PublishingBindings } = 
   }, [isTauriEnv]);
 
   const activeTabThemeColor = useBrowserStore((s) =>
-    st.activeTabId ? s.themeColorByTab[st.activeTabId] : undefined,
+    activeTabId ? s.themeColorByTab[activeTabId] : undefined,
   );
-  const activeUrl = st.activeTab?.url ?? '';
-  const isActiveInternalPage =
-    activeUrl.startsWith('glance://') || activeUrl === 'about:blank';
+  const activeUrl = activeTab?.url ?? '';
+  const isActiveInternalPage = activeUrl.startsWith('glance://') || activeUrl === 'about:blank';
 
   return (
     <div
@@ -661,65 +979,70 @@ export function AppShell({ bindings }: { bindings?: Unit6PublishingBindings } = 
     >
       <AdaptiveAppHeader
         themeColor={activeTabThemeColor}
-        darkMode={st.darkMode}
+        darkMode={darkMode}
         isInternalPage={isActiveInternalPage}
-        alwaysOnTop={st.pinned}
+        alwaysOnTop={pinned}
         onUnpinAlwaysOnTop={() => {
           void bindings?.onToggleAlwaysOnTop?.(false);
           void bindings?.onUpdateSettings?.({ alwaysOnTop: false });
-          st.setPinned(false);
+          setPinned(false);
         }}
       />
       {activeBoostCss && <style>{activeBoostCss}</style>}
 
-      {/* 비-Tauri 미리보기 환경 전용 상단 4px 오버레이 로딩바 (Tauri 실창에서는 fx_overlay 창이 Z축 위에서 렌더링) */}
       {!isTauriEnv &&
-        (st.isLoadingPage ||
-          Boolean(bindings?.loadingByTab?.[st.activeTabId]) ||
-          Boolean(st.splitTabId && bindings?.loadingByTab?.[st.splitTabId])) && (
+        (isLoadingPage ||
+          Boolean(loadingByTab?.[activeTabId]) ||
+          Boolean(splitTabId && loadingByTab?.[splitTabId])) && (
           <div
             data-testid="frame-loading-bar"
             className="pointer-events-none fixed top-0 left-0 right-0 z-50 h-[4px] bg-[#2563EB] animate-pulse"
           />
         )}
 
-      <div ref={st.mainStageRef} className="glance-root flex-1 flex min-h-0 relative">
-        {st.splitTabId && st.rightTab ? (
+      <div
+        ref={(el) => {
+          mainStageRef.current = el;
+          if (bindings?.viewportRef) bindings.viewportRef.current = el;
+        }}
+        className="glance-root flex-1 flex min-h-0 relative"
+      >
+        {splitTabId && rightTab ? (
           <>
-            {renderPane('left', st.leftTab, { width: `calc(${st.splitRatio}% - 3px)`, flexShrink: 0 })}
+            {renderPane('left', leftTab, { width: `calc(${splitRatio}% - 3px)`, flexShrink: 0 })}
             <div
               data-testid="split-divider"
-              onMouseDown={() => st.setIsSplitResizing(true)}
+              onMouseDown={() => setIsSplitResizing(true)}
               title="드래그하여 분할 비율 조절"
               className="w-[6px] bg-[var(--ring-subtle)] flex items-center justify-center cursor-col-resize group shrink-0"
             >
               <div
                 className={`w-[2px] rounded-full transition-all ${
-                  st.isSplitResizing
+                  isSplitResizing
                     ? 'h-20 bg-[#2563EB]'
                     : 'h-12 bg-[var(--text-muted)]/60 group-hover:bg-[var(--text-primary)]/80'
                 }`}
               />
             </div>
-            {renderPane('right', st.rightTab, { flex: 1 })}
+            {renderPane('right', rightTab, { flex: 1 })}
           </>
         ) : (
-          renderPane('left', st.leftTab, { flex: 1 })
+          renderPane('left', leftTab, { flex: 1 })
         )}
 
-        {st.tabSwitcherOpen && (
+        {tabSwitcherOpen && (
           <TabSwitcherOverlay
-            tabs={st.tabs}
-            groups={st.groups}
-            closedTabs={st.closedTabs}
-            activeTabId={st.activeTabId}
-            leftTabId={st.leftTabId}
-            splitTabId={st.splitTabId}
-            thumbnails={{ ...st.tabThumbnails, ...thumbnailDataByTab }}
+            tabs={tabs}
+            groups={groups}
+            closedTabs={closedTabs}
+            activeTabId={activeTabId}
+            leftTabId={leftTabId}
+            splitTabId={splitTabId}
+            thumbnails={thumbnailDataByTab}
             thumbnailStatusByTab={thumbnailStatusByTab}
-            loadingByTab={bindings?.loadingByTab}
+            loadingByTab={loadingByTab}
             splitPickerTargetPane={splitPickerTargetPane}
-            openedViaCtrlTab={st.switcherViaCtrlTab}
+            openedViaCtrlTab={switcherViaCtrlTab}
             onSelectTab={handleSelectSwitcherTab}
             onOpenInSplit={(id: string) => browserActions.handleToggleSplitMode(id)}
             onCloseTab={browserActions.handleCloseTab}
@@ -736,87 +1059,95 @@ export function AppShell({ bindings }: { bindings?: Unit6PublishingBindings } = 
           />
         )}
 
-        {st.dockAutoHide && !st.tabSwitcherOpen && (
+        {dockAutoHide && !tabSwitcherOpen && (
           <div
             data-testid="dock-reveal-hotspot"
-            onMouseEnter={st.revealDockNow}
-            onMouseMove={st.revealDockNow}
+            onMouseEnter={revealDockNow}
+            onMouseMove={revealDockNow}
             className="fixed bottom-0 left-0 right-0 h-5 z-50"
           />
         )}
 
         {!isTauriEnv && (
           <FloatingDock
-            activeDownload={st.activeDownload}
-            activeTab={st.activeTab}
-            activeTabId={st.activeTabId}
-            addressDraft={st.addressDraft}
-            addressInputRef={st.addressInputRef}
+            activeDownload={activeDownload}
+            activeTab={activeTab}
+            activeTabId={activeTabId}
+            addressDraft={addressDraft}
+            addressInputRef={addressInputRef}
             assignActivePaneTab={browserActions.assignActivePaneTab}
             autocompleteData={autocompleteData}
-            bindings={bindings}
-            dockExpanded={st.dockExpanded}
-            dockMoreOpen={st.dockMoreOpen}
+            bindings={{
+              ...bindings,
+              dockDownloadProgress,
+              hasUnreadCompletedDownload,
+              onClearUnreadDownload: clearUnreadCompleted,
+              findResult,
+              translatedByTab,
+            }}
+            dockExpanded={dockExpanded}
+            dockMoreOpen={dockMoreOpen}
             dockVisible={dockVisible}
-            domainHovered={st.domainHovered}
-            findBarOpen={st.findBarOpen}
-            findQuery={st.findQuery}
+            domainHovered={domainHovered}
+            findBarOpen={findBarOpen}
+            findQuery={findQuery}
             handleNewTab={browserActions.handleNewTab}
             handleRefresh={browserActions.handleRefresh}
             handleReopenClosedTab={browserActions.handleReopenClosedTab}
             handleToggleSplitMode={browserActions.handleToggleSplitMode}
             handleToggleTranslate={browserActions.handleToggleTranslate}
-            isLoadingPage={st.isLoadingPage}
+            isLoadingPage={isLoadingPage}
             navigateToUrl={browserActions.navigateToUrl}
             openInternalTab={browserActions.openInternalTab}
-            pinned={st.pinned}
-            revealDockNow={st.revealDockNow}
-            scheduleDockHide={st.scheduleDockHide}
-            setAddressDraft={st.setAddressDraft}
-            setAiStage={st.setAiStage}
-            setCmdAiMode={st.setCmdAiMode}
-            setDockExpanded={st.setDockExpanded}
-            setDockMoreOpen={st.setDockMoreOpen}
-            setDomainHovered={st.setDomainHovered}
-            setFindBarOpen={st.setFindBarOpen}
-            setFindQuery={st.setFindQuery}
-            setIsLoadingPage={st.setIsLoadingPage}
-            setPinned={st.setPinned}
-            setSuggestionIdx={st.setSuggestionIdx}
-            setSwitcherViaCtrlTab={st.setSwitcherViaCtrlTab}
-            setTabSwitcherOpen={st.setTabSwitcherOpen}
-            showToast={st.showToast}
-            splitTabId={st.splitTabId}
-            suggestionIdx={st.suggestionIdx}
-            tabs={st.tabs}
+            pinned={pinned}
+            readerActive={Boolean(readerTabId && readerTabId === activeTabId)}
+            revealDockNow={revealDockNow}
+            scheduleDockHide={scheduleDockHide}
+            setAddressDraft={setAddressDraft}
+            setAiStage={setAiStage}
+            setCmdAiMode={setCmdAiMode}
+            setDockExpanded={setDockExpanded}
+            setDockMoreOpen={setDockMoreOpen}
+            setDomainHovered={setDomainHovered}
+            setFindBarOpen={setFindBarOpen}
+            setFindQuery={setFindQuery}
+            setIsLoadingPage={setIsLoadingPage}
+            setPinned={setPinned}
+            setSuggestionIdx={setSuggestionIdx}
+            setSwitcherViaCtrlTab={setSwitcherViaCtrlTab}
+            setTabSwitcherOpen={setTabSwitcherOpen}
+            showToast={showToast}
+            splitTabId={splitTabId}
+            suggestionIdx={suggestionIdx}
+            tabs={tabs}
           />
         )}
       </div>
 
       {!bindings?.isTauri && (
         <AiFloatingOverlay
-          activeTabId={st.activeTabId}
+          activeTabId={activeTabId}
           bindings={bindings}
           allInterviewAnswered={allInterviewAnswered}
-          setInterviewAnswers={st.setInterviewAnswers}
+          setInterviewAnswers={setInterviewAnswers}
           activateAiMode={richEditor.activateAiMode}
-          activeTab={st.activeTab}
-          aiContainerRef={st.aiContainerRef}
+          activeTab={activeTab}
+          aiContainerRef={aiContainerRef}
           aiContainerWidth={aiContainerWidth}
-          aiPos={st.aiPos}
+          aiPos={aiPos}
           aiPositionStyle={aiPositionStyle}
-          aiStage={st.aiStage}
-          aiSweepKey={st.aiSweepKey}
-          apiConfigured={st.apiConfigured}
+          aiStage={aiStage}
+          aiSweepKey={aiSweepKey}
+          apiConfigured={apiConfigured}
           clearRichEditor={richEditor.clearRichEditor}
-          cmdAiMode={st.cmdAiMode}
+          cmdAiMode={cmdAiMode}
           cmdInputRef={richEditor.cmdInputRef}
-          cmdQuery={st.cmdQuery}
-          cmdSelectedIdx={st.cmdSelectedIdx}
+          cmdQuery={cmdQuery}
+          cmdSelectedIdx={cmdSelectedIdx}
           commandSearchItems={[]}
           editorHasContent={richEditor.editorHasContent}
-          errorOrAborted={st.errorOrAborted}
-          focusedPane={st.focusedPane}
+          errorOrAborted={errorOrAborted}
+          focusedPane={focusedPane}
           handleAbortAi={aiDemo.handleAbortAi}
           handleDragAiStart={() => {}}
           handleExecuteCommandItem={() => {}}
@@ -824,59 +1155,61 @@ export function AppShell({ bindings }: { bindings?: Unit6PublishingBindings } = 
           handleRichEditorInput={richEditor.handleRichEditorInput}
           handleSubmitAiPrompt={aiDemo.handleSubmitAiPrompt}
           insertInlineChip={richEditor.insertInlineChip}
-          interviewAnswers={st.interviewAnswers}
-          interviewPrompt={st.interviewPrompt}
-          isDraggingAi={st.isDraggingAi}
-          isProtectedActive={st.isProtectedActive}
+          interviewAnswers={interviewAnswers}
+          interviewPrompt={interviewPrompt}
+          isDraggingAi={isDraggingAi}
+          isProtectedActive={isProtectedActive}
           isResultReceded={isResultReceded}
-          isRunningPlan={st.isRunningPlan}
+          isRunningPlan={isRunningPlan}
           lastRunRef={aiDemo.lastRunRef}
           mentionItems={richEditor.mentionItems}
           mentionMenuOpen={richEditor.mentionMenuOpen}
           mentionSelectedIdx={richEditor.mentionSelectedIdx}
           openInternalTab={browserActions.openInternalTab}
-          planPrompt={st.planPrompt}
-          planSteps={st.planSteps}
-          primaryProvider={st.primaryProvider}
-          protectedOneTimeAllowed={st.protectedOneTimeAllowed}
-          resultContent={st.resultContent}
+          planPrompt={planPrompt}
+          planSteps={shellPlanSteps}
+          primaryProvider={primaryProvider}
+          protectedOneTimeAllowed={protectedOneTimeAllowed}
+          resultContent={resultContent}
           richEditorRef={richEditor.richEditorRef}
-          setAiStage={st.setAiStage}
-          setCapturePane={st.setCapturePane}
-          setCmdAiMode={st.setCmdAiMode}
-          setCmdQuery={st.setCmdQuery}
-          setCmdSelectedIdx={st.setCmdSelectedIdx}
-          setErrorOrAborted={st.setErrorOrAborted}
+          setAiStage={setAiStage}
+          setCapturePane={setCapturePane}
+          setCmdAiMode={setCmdAiMode}
+          setCmdQuery={setCmdQuery}
+          setCmdSelectedIdx={setCmdSelectedIdx}
+          setErrorOrAborted={setErrorOrAborted}
           setMentionFilter={richEditor.setMentionFilter}
           setMentionMenuOpen={richEditor.setMentionMenuOpen}
           setMentionSelectedIdx={richEditor.setMentionSelectedIdx}
-          setPlanSteps={st.setPlanSteps}
-          setProtectedOneTimeAllowed={st.setProtectedOneTimeAllowed}
-          setResultFocused={st.setResultFocused}
-          setStatusChecklistOpen={st.setStatusChecklistOpen}
-          showToast={st.showToast}
-          splitTabId={st.splitTabId}
-          statusChecklistOpen={st.statusChecklistOpen}
-          statusStep={st.statusStep}
+          setPlanSteps={setShellPlanSteps}
+          setProtectedOneTimeAllowed={setProtectedOneTimeAllowed}
+          setResultFocused={setResultFocused}
+          setStatusChecklistOpen={setStatusChecklistOpen}
+          showToast={showToast}
+          splitTabId={splitTabId}
+          statusChecklistOpen={statusChecklistOpen}
+          statusStep={statusStep}
           syncEditorState={richEditor.syncEditorState}
         />
       )}
       <HitlInlineOverlay
-        aiCursor={st.aiCursor}
+        aiCursor={aiCursor}
         handleAbortAi={aiDemo.handleAbortAi}
         handleApproveInlineAction={aiDemo.handleApproveInlineAction}
         handleRejectInlineAction={aiDemo.handleRejectInlineAction}
-        inlineApproval={st.inlineApproval}
-        setInlineApproval={st.setInlineApproval}
+        inlineApproval={inlineApproval}
+        setInlineApproval={setInlineApproval}
       />
       <MiniPopupPreviewOverlay
-        preview={st.miniPreview}
+        preview={miniPreview}
+        backdropSnapshotUrl={thumbnailDataByTab?.[activeTabId]}
+        onBeforePromote={() =>
+          isTauriEnv ? browserApi.hidePreview({ suppressAutoFeedback: true }) : undefined
+        }
         onClose={handleCloseMiniPreview}
         onPromoteToTab={handlePromoteMiniPreview}
       />
-      {!isTauriEnv && (
-        <ToastBanner toast={st.toast} onDismiss={() => st.setToast(null)} />
-      )}
+      {!isTauriEnv && <ToastBanner toast={shellToast} onDismiss={dismissShellToast} />}
     </div>
   );
 }

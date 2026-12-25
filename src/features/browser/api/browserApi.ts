@@ -189,12 +189,12 @@ export const browserApi = {
     );
   },
 
-  setWebviewVisibility(visible: boolean, options?: InvokeOptions<BrowserSuccessResponse>) {
-    return invokeCommand<BrowserSuccessResponse>(
-      'browser_set_webview_visibility',
-      { visible },
-      options,
-    );
+  setModalOverlay(open: boolean, options?: InvokeOptions<BrowserSuccessResponse>) {
+    return invokeCommand<BrowserSuccessResponse>('browser_set_modal_overlay', { open }, options);
+  },
+
+  setReaderOpen(tabId: string | null, options?: InvokeOptions<BrowserSuccessResponse>) {
+    return invokeCommand<BrowserSuccessResponse>('browser_set_reader_open', { tabId }, options);
   },
 
   toggleAlwaysOnTop(pinned: boolean, options?: InvokeOptions<BrowserToggleAlwaysOnTopResponse>) {
@@ -212,6 +212,9 @@ export const browserApi = {
   closePreview(options?: InvokeOptions<BrowserSuccessResponse>) {
     return invokeCommand<BrowserSuccessResponse>('browser_close_preview', undefined, options);
   },
+  hidePreview(options?: InvokeOptions<BrowserSuccessResponse>) {
+    return invokeCommand<BrowserSuccessResponse>('browser_hide_preview', undefined, options);
+  },
 
   promotePreview(options?: InvokeOptions<BrowserPromotePreviewResponse>) {
     return invokeCommand<BrowserPromotePreviewResponse>(
@@ -219,6 +222,10 @@ export const browserApi = {
       undefined,
       options,
     );
+  },
+
+  previewBack(options?: InvokeOptions<BrowserSuccessResponse>) {
+    return invokeCommand<BrowserSuccessResponse>('browser_preview_back', undefined, options);
   },
 
   listTabGroups(options?: InvokeOptions<{ groups: TabGroupDto[] }>) {
@@ -270,14 +277,6 @@ export const browserApi = {
 
   getReaderContent(tabId: string, options?: InvokeOptions<ReaderContentDto>) {
     return invokeCommand<ReaderContentDto>('browser_get_reader_content', { tabId }, options);
-  },
-
-  setReaderOpen(tabId: string | null, options?: InvokeOptions<{ readerTabId: string | null }>) {
-    return invokeCommand<{ readerTabId: string | null }>(
-      'browser_set_reader_open',
-      { tabId },
-      options,
-    );
   },
 
   getTabThumbnails(options?: InvokeOptions<{ thumbnails: Record<string, string> }>) {

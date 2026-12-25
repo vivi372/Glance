@@ -137,13 +137,94 @@ impl TauriWebviewController {
         query: &str,
         forward: bool,
     ) -> AppResult<(u32, u32)> {
-        if let Some(webview) = self.child_webview(webview_id) {
-            let escaped = serde_json::to_string(query).unwrap_or_else(|_| "\"\"".to_string());
-            let backwards = !forward;
-            let script = format!("window.find({escaped}, false, {backwards}, true);");
-            let _ = webview.eval(&script);
+        let Some(webview) = self.child_webview(webview_id) else {
+            return Ok((0, 0));
+        };
+        let Some(ctx_token) = self
+            .tab_ctx_tokens
+            .read()
+            .ok()
+            .and_then(|g| g.get(webview_id).cloned())
+        else {
+            return Ok((0, 0));
+        };
+        let req_id = uuid::Uuid::new_v4().to_string();
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        if let Ok(mut guard) = self.pending_find_results.write() {
+            guard.insert(req_id.clone(), tx);
         }
-        Ok((0, 0))
+        let escaped_q = serde_json::to_string(query).unwrap_or_else(|_| "\"\"".to_string());
+        let escaped_req = serde_json::to_string(&req_id).unwrap_or_else(|_| "\"\"".to_string());
+        let escaped_tok = serde_json::to_string(&ctx_token).unwrap_or_else(|_| "\"\"".to_string());
+        let backwards = !forward;
+        let script = format!(
+            r#"(() => {{
+  const q = {escaped_q};
+  const reqId = {escaped_req};
+  const tok = {escaped_tok};
+  let activeMatch = 0;
+  let totalMatches = 0;
+  try {{
+    const trimmed = q;
+    if (!trimmed) {{
+      window.getSelection()?.removeAllRanges();
+    }} else {{
+      const lowerQ = trimmed.toLowerCase();
+      const positions = [];
+      const walker = document.createTreeWalker(document.body || document.documentElement, NodeFilter.SHOW_TEXT);
+      let node;
+      while ((node = walker.nextNode())) {{
+        const parent = node.parentElement;
+        if (parent) {{
+          const tag = parent.tagName;
+          if (tag === 'SCRIPT' || tag === 'STYLE' || tag === 'NOSCRIPT') continue;
+          const st = window.getComputedStyle(parent);
+          if (st.display === 'none' || st.visibility === 'hidden') continue;
+        }}
+        const text = (node.nodeValue || '').toLowerCase();
+        let idx = 0;
+        while (idx <= text.length - lowerQ.length) {{
+          const hit = text.indexOf(lowerQ, idx);
+          if (hit === -1) break;
+          positions.push([node, hit]);
+          idx = hit + Math.max(1, lowerQ.length);
+        }}
+      }}
+      totalMatches = positions.length;
+      const found = window.find(trimmed, false, {backwards}, true);
+      if (totalMatches > 0 && found) {{
+        const sel = window.getSelection();
+        if (sel && sel.rangeCount > 0) {{
+          const range = sel.getRangeAt(0);
+          for (let i = 0; i < positions.length; i++) {{
+            const [n, off] = positions[i];
+            if (n === range.startContainer && Math.abs(off - range.startOffset) <= 1) {{
+              activeMatch = i + 1;
+              break;
+            }}
+          }}
+          if (activeMatch === 0) {{
+            activeMatch = 1;
+          }}
+        }}
+      }}
+    }}
+  }} catch {{}}
+  window.chrome?.webview?.postMessage?.(JSON.stringify({{
+    type: 'glance-find-result',
+    token: tok,
+    requestId: reqId,
+    activeMatch,
+    totalMatches,
+  }}));
+}})();"#
+        );
+        let _ = webview.eval(&script);
+        let res = tokio::time::timeout(std::time::Duration::from_millis(450), rx).await;
+        if let Ok(mut guard) = self.pending_find_results.write() {
+            guard.remove(&req_id);
+        }
+        Ok(res.ok().and_then(|r| r.ok()).unwrap_or((0, 0)))
     }
 
     pub(super) async fn print_page_impl(&self, webview_id: &str) -> AppResult<()> {

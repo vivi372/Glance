@@ -54,6 +54,12 @@ export function useAiOverlayWindow(): void {
     ) {
       return;
     }
+    if (
+      currentLabel === 'ai_overlay' &&
+      (overlayState === 'Idle' || overlayState === 'Launcher')
+    ) {
+      return;
+    }
     const params = resolveOverlayWindowParams(overlayState, isOverlayFocused);
     const key = `${params.mode}:${params.opacity}`;
     if (lastParamsRef.current === key) {

@@ -57,10 +57,14 @@ fn dispatch_context_menu_from_query(
     }
 }
 
-/// `glance-cmd://` 내부 브리지 URL을 파싱해 해당 런타임 훅 및 비동기 대기 채널로 라우팅한다.
+/// `glance-cmd://` 및 `https://glance-cmd.invalid/` 내부 브리지 URL을 파싱해 해당 런타임 훅 및 비동기 대기 채널로 라우팅한다.
 pub(super) fn handle_glance_cmd_navigation(nav_url: &Url, ctx: &NavCmdContext) {
-    let host = nav_url.host_str();
-    match host {
+    let cmd = if nav_url.host_str() == Some("glance-cmd.invalid") {
+        nav_url.path().trim_start_matches('/')
+    } else {
+        nav_url.host_str().unwrap_or_default()
+    };
+    match Some(cmd) {
         Some("context-menu") => {
             dispatch_context_menu_from_query(nav_url, &ctx.tab_id, &ctx.ctx_token, &ctx.hooks);
         }
@@ -171,6 +175,25 @@ pub(super) fn handle_glance_cmd_navigation(nav_url: &Url, ctx: &NavCmdContext) {
                             "ctrlKey": ctrl_key,
                             "shiftKey": shift_key,
                         }),
+                    );
+                }
+            }
+        }
+        Some("mouse-nav") => {
+            let mut token: Option<String> = None;
+            let mut dir: Option<String> = None;
+            for (k, v) in nav_url.query_pairs() {
+                match k.as_ref() {
+                    "token" => token = Some(v.into_owned()),
+                    "dir" => dir = Some(v.into_owned()),
+                    _ => {}
+                }
+            }
+            if token.as_deref() == Some(ctx.ctx_token.as_str()) && !ctx.tab_id.starts_with("preview-") {
+                if let Some(d) = dir.filter(|s| s == "back" || s == "forward") {
+                    let _ = ctx.app.emit(
+                        "browser:mouse_nav",
+                        serde_json::json!({ "direction": d }),
                     );
                 }
             }
@@ -305,15 +328,16 @@ fn resolve_pending_json<T: serde::de::DeserializeOwned>(
 pub(super) fn handle_web_resource_request(
     req_url: &str,
     resp: &mut tauri::http::Response<std::borrow::Cow<'static, [u8]>>,
-    app: &AppHandle,
-    tab_id: &str,
-    ctx_token: &str,
-    hooks_lock: &Arc<RwLock<Option<Arc<dyn WebviewRuntimeHooks>>>>,
+    nav_ctx: &NavCmdContext,
     hosts_lock: &Arc<RwLock<HashMap<String, String>>>,
 ) {
-    if req_url.starts_with("https://glance-cmd.invalid/context-menu") {
+    let app = &nav_ctx.app;
+    let tab_id = &nav_ctx.tab_id;
+    let ctx_token = &nav_ctx.ctx_token;
+    let hooks_lock = &nav_ctx.hooks;
+    if req_url.starts_with("https://glance-cmd.invalid/") {
         if let Ok(parsed_req) = Url::parse(req_url) {
-            dispatch_context_menu_from_query(&parsed_req, tab_id, ctx_token, hooks_lock);
+            handle_glance_cmd_navigation(&parsed_req, nav_ctx);
         }
         *resp.status_mut() = tauri::http::StatusCode::NO_CONTENT;
         *resp.body_mut() = std::borrow::Cow::Borrowed(&[]);
@@ -323,7 +347,7 @@ pub(super) fn handle_web_resource_request(
         if let Ok(parsed_req) = Url::parse(req_url) {
             let valid_tok = parsed_req
                 .query_pairs()
-                .any(|(k, v)| k == "token" && v == ctx_token);
+                .any(|(k, v)| k == "token" && v == ctx_token.as_str());
             if valid_tok {
                 let color = parsed_req
                     .query_pairs()
@@ -376,7 +400,7 @@ pub(super) fn handle_web_resource_request(
         if let Ok(parsed_req) = Url::parse(req_url) {
             let valid_tok = parsed_req
                 .query_pairs()
-                .any(|(k, v)| k == "token" && v == ctx_token);
+                .any(|(k, v)| k == "token" && v == ctx_token.as_str());
             if valid_tok {
                 if let Ok(guard) = hooks_lock.read() {
                     if let Some(hooks) = guard.as_ref() {

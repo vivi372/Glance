@@ -6,6 +6,7 @@ export interface FxOverlayStatePayload {
   darkMode?: boolean;
   curtainSeq?: number;
   curtainAction?: 'start' | 'reveal' | 'cancel';
+  curtainSnapshotUrl?: string | null;
   splitDrag?: {
     active: boolean;
     ratioPct: number;
@@ -24,6 +25,7 @@ export function FxOverlayWindowApp() {
     ratioPct: 50,
   });
   const [curtainPhase, setCurtainPhase] = useState<'idle' | 'entering' | 'holding' | 'fading'>('idle');
+  const [curtainSnapshot, setCurtainSnapshot] = useState<string | null>(null);
 
   const curtainTimersRef = useRef<number[]>([]);
   const lastCurtainSeqRef = useRef<number>(0);
@@ -51,6 +53,7 @@ export function FxOverlayWindowApp() {
         if (p.curtainAction === 'cancel') {
           clearCurtainTimers();
           setCurtainPhase('idle');
+          setCurtainSnapshot(null);
         } else if (p.curtainAction === 'reveal') {
           // 오래된 시퀀스의 뒤늦은 reveal 요청 무시
           if (typeof p.curtainSeq === 'number' && p.curtainSeq !== lastCurtainSeqRef.current) {
@@ -60,12 +63,14 @@ export function FxOverlayWindowApp() {
           setCurtainPhase('fading');
           const tFade = window.setTimeout(() => {
             setCurtainPhase('idle');
+            setCurtainSnapshot(null);
           }, 180);
           curtainTimersRef.current.push(tFade);
         } else if (p.curtainAction === 'start' && typeof p.curtainSeq === 'number') {
           if (p.curtainSeq === lastCurtainSeqRef.current) return;
           lastCurtainSeqRef.current = p.curtainSeq;
           clearCurtainTimers();
+          setCurtainSnapshot(p.curtainSnapshotUrl ?? null);
           setCurtainPhase('entering');
 
           // 240ms 좌→우 슬라이드 완료 시점에 main에 탭 생성 요청 후 holding 대기
@@ -74,13 +79,16 @@ export function FxOverlayWindowApp() {
             void emitTo('main', 'browser:curtain_covered', { seq: p.curtainSeq }).catch(() => {});
           }, 240);
 
-          // 안전 타임아웃(1100ms): 로딩 지연/실패 시에도 커튼이 화면을 영구 가리지 않도록 강제 해제
+          // 안전 타임아웃(1500ms): 로딩 지연/실패 시에도 커튼이 화면을 영구 가리지 않도록 강제 해제
           const tSafety = window.setTimeout(() => {
             clearCurtainTimers();
             setCurtainPhase('fading');
-            const tEnd = window.setTimeout(() => setCurtainPhase('idle'), 180);
+            const tEnd = window.setTimeout(() => {
+              setCurtainPhase('idle');
+              setCurtainSnapshot(null);
+            }, 180);
             curtainTimersRef.current.push(tEnd);
-          }, 1100);
+          }, 1500);
 
           curtainTimersRef.current.push(tCover, tSafety);
         }
@@ -126,25 +134,58 @@ export function FxOverlayWindowApp() {
         </div>
       )}
 
-      {/* 새 탭 리얼 글래스 커튼 전환 애니메이션 (1.5px 코발트 선단 엣지) */}
+      {/* 새 탭 리얼 글래스 커튼 전환 애니메이션 (불투명 L0 스냅샷 배경 1.02->1.0 + 블러 + 사선 광택 / 50ms 실패 시 세라믹 셔터 폴백) */}
       {curtainPhase !== 'idle' && (
-        <div
-          data-testid="fx-curtain-overlay"
-          style={{
-            backgroundColor: darkMode ? 'rgba(20, 20, 19, 0.86)' : 'rgba(244, 244, 242, 0.86)',
-            backdropFilter: 'blur(28px) saturate(185%)',
-            WebkitBackdropFilter: 'blur(28px) saturate(185%)',
-            transform: 'translateX(0)',
-            opacity: curtainPhase === 'fading' ? 0 : 1,
-            transition:
-              curtainPhase === 'fading' ? 'opacity 180ms ease-out' : 'none',
-          }}
-          className={`pointer-events-none fixed inset-0 top-[28px] glance-curtain-glass border-r-[1.5px] border-[#2563EB] ${
-            curtainPhase === 'entering'
-              ? 'animate-[curtainIn_240ms_cubic-bezier(0.22,1,0.36,1)_forwards]'
-              : ''
-          }`}
-        />
+        <>
+          {curtainSnapshot && (
+            <div
+              data-testid="fx-curtain-snapshot"
+              style={{
+                backgroundColor: darkMode ? '#141413' : '#F6F6F4',
+                opacity: curtainPhase === 'fading' ? 0 : 1,
+                transition:
+                  curtainPhase === 'fading' ? 'opacity 180ms ease-out' : 'none',
+              }}
+              className="pointer-events-none fixed inset-0 top-[28px] overflow-hidden"
+            >
+              <img
+                src={curtainSnapshot}
+                alt=""
+                style={{
+                  transform: curtainPhase === 'entering' ? 'scale(1.02)' : 'scale(1)',
+                  transition: 'transform 240ms cubic-bezier(0.22, 1, 0.36, 1)',
+                }}
+                className="w-full h-full object-cover"
+              />
+            </div>
+          )}
+          <div
+            data-testid="fx-curtain-overlay"
+            data-shutter-fallback={curtainSnapshot ? 'false' : 'true'}
+            style={{
+              backgroundColor: curtainSnapshot
+                ? darkMode
+                  ? 'rgba(20, 20, 19, 0.42)'
+                  : 'rgba(246, 246, 244, 0.42)'
+                : darkMode
+                  ? 'rgba(20, 20, 19, 0.98)'
+                  : 'rgba(246, 246, 244, 0.98)',
+              backdropFilter: 'blur(28px) saturate(185%)',
+              WebkitBackdropFilter: 'blur(28px) saturate(185%)',
+              transform: 'translateX(0)',
+              opacity: curtainPhase === 'fading' ? 0 : 1,
+              transition:
+                curtainPhase === 'fading' ? 'opacity 180ms ease-out' : 'none',
+            }}
+            className={`pointer-events-none fixed inset-0 top-[28px] glance-curtain-glass border-r-[1.5px] border-[#2563EB] overflow-hidden ${
+              curtainPhase === 'entering'
+                ? 'animate-[curtainIn_240ms_cubic-bezier(0.22,1,0.36,1)_forwards]'
+                : ''
+            }`}
+          >
+            <div className="pointer-events-none absolute inset-0 glance-curtain-sheen" />
+          </div>
+        </>
       )}
     </div>
   );

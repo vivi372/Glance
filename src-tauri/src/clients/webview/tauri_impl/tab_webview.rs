@@ -1,6 +1,6 @@
 use std::sync::Arc;
 use tauri::webview::{NewWindowResponse, PageLoadEvent};
-use tauri::{Emitter, LogicalPosition, LogicalSize, Url, WebviewBuilder, WebviewUrl};
+use tauri::{Emitter, LogicalPosition, LogicalSize, Manager, Url, WebviewBuilder, WebviewUrl};
 use uuid::Uuid;
 
 use super::scripts::{
@@ -12,6 +12,11 @@ use super::tab_requests::{handle_glance_cmd_navigation, handle_web_resource_requ
 use super::{offset_below_header, TauriWebviewController};
 use crate::clients::webview::ViewportBounds;
 use crate::shared::error::{AppError, AppResult};
+
+pub(crate) fn is_allowed_new_window_scheme(url: &str) -> bool {
+    let lower = url.trim().to_ascii_lowercase();
+    lower.starts_with("http://") || lower.starts_with("https://") || lower == "about:blank"
+}
 
 fn is_oauth_popup_url(url: &str) -> bool {
     let lower = url.to_ascii_lowercase();
@@ -72,7 +77,11 @@ impl TauriWebviewController {
             boost_script
         );
 
-        let nav_ctx = NavCmdContext {
+        if let Ok(mut tokens) = self.tab_ctx_tokens.write() {
+            tokens.insert(webview_id.to_string(), ctx_token.clone());
+        }
+
+        let nav_ctx = Arc::new(NavCmdContext {
             app: self.app_handle.clone(),
             tab_id: webview_id.to_string(),
             ctx_token: ctx_token.clone(),
@@ -80,7 +89,8 @@ impl TauriWebviewController {
             pending_dom: Arc::clone(&self.pending_dom_collect),
             pending_actions: Arc::clone(&self.pending_dom_actions),
             pending_diffs: Arc::clone(&self.pending_dom_diffs),
-        };
+        });
+        let nav_ctx_for_req = Arc::clone(&nav_ctx);
         let hosts_for_nav = Arc::clone(&self.tab_hosts);
 
         let hooks_for_load = Arc::clone(&self.hooks);
@@ -89,13 +99,13 @@ impl TauriWebviewController {
         let theme_for_load = Arc::clone(&self.resolved_theme);
 
         let app_for_popup = self.app_handle.clone();
-        let app_for_req = self.app_handle.clone();
         let tab_for_popup = webview_id.to_string();
 
-        let hooks_for_req = Arc::clone(&self.hooks);
         let hosts_for_req = Arc::clone(&self.tab_hosts);
-        let tab_for_req = webview_id.to_string();
-        let ctx_token_for_req = ctx_token;
+        let ctx_token_for_wm = ctx_token;
+        let pending_find_for_wm = Arc::clone(&self.pending_find_results);
+        let app_wv2 = self.app_handle.clone();
+        let tab_wv2 = webview_id.to_string();
         let hooks_for_dl = Arc::clone(&self.hooks);
         let tab_for_dl = webview_id.to_string();
         let initial_bg = if self.current_theme() == "dark" {
@@ -185,9 +195,21 @@ impl TauriWebviewController {
                     }
                 }
             })
-            .on_new_window(move |popup_url, _features| {
+            .on_new_window(move |popup_url, features| {
                 let url_str = popup_url.as_str();
-                if is_oauth_popup_url(url_str) {
+                if !is_allowed_new_window_scheme(url_str) {
+                    return NewWindowResponse::Deny;
+                }
+                if tab_for_popup.starts_with("preview-") {
+                    if is_oauth_popup_url(url_str) {
+                        return NewWindowResponse::Allow;
+                    }
+                    if let Some(wv) = app_for_popup.get_webview(&tab_for_popup) {
+                        let _ = wv.navigate(popup_url);
+                    }
+                    return NewWindowResponse::Deny;
+                }
+                if features.size().is_some() || is_oauth_popup_url(url_str) {
                     NewWindowResponse::Allow
                 } else {
                     let _ = app_for_popup.emit(
@@ -206,10 +228,7 @@ impl TauriWebviewController {
                 handle_web_resource_request(
                     &req_url,
                     resp,
-                    &app_for_req,
-                    &tab_for_req,
-                    &ctx_token_for_req,
-                    &hooks_for_req,
+                    &nav_ctx_for_req,
                     &hosts_for_req,
                 );
             })
@@ -240,6 +259,121 @@ impl TauriWebviewController {
                     "웹 페이지를 여는 중 문제가 발생했습니다. 탭을 다시 불러와 주세요.",
                 )
             })?;
+
+        #[cfg(windows)]
+        {
+            let _ = webview.with_webview(move |platform_wv| {
+                use webview2_com::Microsoft::Web::WebView2::Win32::{
+                    ICoreWebView2NewWindowRequestedEventArgs,
+                    ICoreWebView2WebMessageReceivedEventArgs,
+                };
+                use webview2_com::{
+                    take_pwstr, NewWindowRequestedEventHandler, WebMessageReceivedEventHandler,
+                };
+                use windows_core::{BOOL, PWSTR};
+                unsafe {
+                    let Ok(core) = platform_wv.controller().CoreWebView2() else {
+                        return;
+                    };
+                    let mut wm_token: i64 = 0;
+                    let wm_handler = WebMessageReceivedEventHandler::create(Box::new(
+                        move |_sender, args: Option<ICoreWebView2WebMessageReceivedEventArgs>| {
+                            let Some(args) = args else {
+                                return Ok(());
+                            };
+                            let mut msg_ptr = PWSTR::null();
+                            if args.TryGetWebMessageAsString(&mut msg_ptr).is_ok() {
+                                let msg = take_pwstr(msg_ptr);
+                                if let Ok(v) = serde_json::from_str::<serde_json::Value>(&msg) {
+                                    if v.get("type").and_then(|t| t.as_str())
+                                        == Some("glance-find-result")
+                                        && v.get("token").and_then(|t| t.as_str())
+                                            == Some(ctx_token_for_wm.as_str())
+                                    {
+                                        if let Some(req_id) =
+                                            v.get("requestId").and_then(|r| r.as_str())
+                                        {
+                                            let active = v
+                                                .get("activeMatch")
+                                                .and_then(|n| n.as_u64())
+                                                .unwrap_or(0)
+                                                as u32;
+                                            let total = v
+                                                .get("totalMatches")
+                                                .and_then(|n| n.as_u64())
+                                                .unwrap_or(0)
+                                                as u32;
+                                            if let Ok(mut guard) = pending_find_for_wm.write() {
+                                                if let Some(tx) = guard.remove(req_id) {
+                                                    let _ = tx.send((active, total));
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            Ok(())
+                        },
+                    ));
+                    let _ = core.add_WebMessageReceived(&wm_handler, &mut wm_token);
+
+                    let mut token: i64 = 0;
+                    let handler = NewWindowRequestedEventHandler::create(Box::new(
+                        move |_sender, args: Option<ICoreWebView2NewWindowRequestedEventArgs>| {
+                            let Some(args) = args else {
+                                return Ok(());
+                            };
+                            let mut uri_ptr = PWSTR::null();
+                            let _ = args.Uri(&mut uri_ptr);
+                            let url_str = take_pwstr(uri_ptr);
+                            if !is_allowed_new_window_scheme(&url_str) {
+                                let _ = args.SetHandled(true);
+                                return Ok(());
+                            }
+                            let has_size = args
+                                .WindowFeatures()
+                                .ok()
+                                .map(|f| {
+                                    let mut hs = BOOL(0);
+                                    let _ = f.HasSize(&mut hs);
+                                    hs.as_bool()
+                                })
+                                .unwrap_or(false);
+
+                            if tab_wv2.starts_with("preview-") {
+                                if is_oauth_popup_url(&url_str) {
+                                    let _ = args.SetHandled(false);
+                                } else {
+                                    let _ = args.SetHandled(true);
+                                    if let (Some(wv), Ok(parsed)) =
+                                        (app_wv2.get_webview(&tab_wv2), Url::parse(&url_str))
+                                    {
+                                        let _ = wv.navigate(parsed);
+                                    }
+                                }
+                                return Ok(());
+                            }
+
+                            if has_size || is_oauth_popup_url(&url_str) {
+                                let _ = args.SetHandled(false);
+                            } else {
+                                let _ = args.SetHandled(true);
+                                let _ = app_wv2.emit(
+                                    "browser:context_menu_action",
+                                    serde_json::json!({
+                                        "tabId": tab_wv2,
+                                        "action": "new_tab",
+                                        "linkUrl": url_str
+                                    }),
+                                );
+                            }
+                            Ok(())
+                        },
+                    ));
+                    let _ = core.add_NewWindowRequested(&handler, &mut token);
+                }
+            });
+        }
 
         if visible {
             let _ = webview.show();

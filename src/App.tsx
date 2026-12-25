@@ -19,12 +19,10 @@ import { useDownloadsLifecycle } from './features/downloads/containers/Downloads
 import { useDownloads } from './features/downloads/hooks/useDownloads';
 import { useHitlLifecycle } from './features/hitl/containers/HitlContainer';
 import { useHitlActions } from './features/hitl/hooks/useHitlActions';
-import { useHitlStore } from './features/hitl/store/hitlStore';
 import { useSettingsLifecycle } from './features/settings/containers/SettingsContainer';
 import { useGeneralSettings } from './features/settings/hooks/useGeneralSettings';
 import { usePrivacyBoostsSettings } from './features/settings/hooks/usePrivacyBoostsSettings';
 import { useProviderSettings } from './features/settings/hooks/useProviderSettings';
-import { useSettingsStore } from './features/settings/store/settingsStore';
 
 /**
  * Tauri 런타임에서만 IPC 액션을 실행하고 브라우저 프리뷰에서는 안전하게 무시한다.
@@ -46,31 +44,11 @@ function guardTauri(fn: () => Promise<unknown>): Promise<void> {
 export function App() {
   const viewportRef = useRef<HTMLElement | null>(null);
   const [activeUrl, setActiveUrl] = useState<string | undefined>(undefined);
-  const [isOverlayOpen, setIsOverlayOpen] = useState(false);
 
-  const tabs = useBrowserStore((s) => s.tabs);
   const activeTabId = useBrowserStore((s) => s.activeTabId);
-  const groups = useBrowserStore((s) => s.groups);
-  const splitState = useBrowserStore((s) => s.splitState);
-  const boosts = useBrowserStore((s) => s.boosts);
-  const readerContent = useBrowserStore((s) => s.readerContent);
-  const miniPreview = useBrowserStore((s) => s.miniPreview);
-  const errorByTab = useBrowserStore((s) => s.errorByTab);
-  const loadingByTab = useBrowserStore((s) => s.loadingByTab);
-  const translatedByTab = useBrowserStore((s) => s.translatedByTab);
-  const audibleByTab = useBrowserStore((s) => s.audibleByTab);
-  const zoomByTab = useBrowserStore((s) => s.zoomByTab);
-  const findResult = useBrowserStore((s) => s.findResult);
-  const defaultProvider = useSettingsStore((s) => s.defaultProvider);
-  const visionProvider = useSettingsStore((s) => s.visionProvider);
-  const blockedDomains = useSettingsStore((s) => s.blockedDomains);
-  const sitePermissions = useSettingsStore((s) => s.sitePermissions);
-  const setInternalModalOpen = useBrowserStore((s) => s.setInternalModalOpen);
-
-  const aiOverlayState = useAiOverlayStore();
-  const hitlState = useHitlStore();
-  const effectiveActiveUrl =
-    tabs.find((t) => t.id === activeTabId)?.url ?? activeUrl;
+  const effectiveActiveUrl = useBrowserStore(
+    (s) => s.tabs.find((t) => t.id === s.activeTabId)?.url,
+  ) ?? activeUrl;
 
   const dockNav = useDockNavigation();
   const tabSwitcher = useTabSwitcher();
@@ -80,7 +58,6 @@ export function App() {
   useBrowserShellLifecycle({
     viewportRef,
     activeUrl: effectiveActiveUrl,
-    isOverlayOpen,
     dockAutoHide: generalSettings.settings.dockAutoHide,
   });
   useDownloadsLifecycle();
@@ -120,16 +97,27 @@ export function App() {
       isTauri: isTauriRuntime(),
       viewportRef,
       onActiveUrlChange: setActiveUrl,
-      onOverlayOpenChange: setIsOverlayOpen,
       onNavigate: (tabId, rawInput) => guardTauri(() => dockNav.navigate(rawInput, tabId)),
       onActivateTab: (tabId) => guardTauri(() => tabSwitcher.activateTab(tabId)),
       onCreateTab: (url, groupId) => guardTauri(() => tabSwitcher.createTab(url, groupId)),
-      onCloseTab: (tabId) => guardTauri(() => tabSwitcher.closeTab(tabId)),
+      onCloseTab: (tabId) =>
+        guardTauri(async () => {
+          await tabSwitcher.closeTab(tabId);
+          if (useBrowserStore.getState().readerTabId === tabId) {
+            useBrowserStore.getState().setReaderView(null, null);
+          }
+        }),
       onReopenClosedTab: () => guardTauri(() => tabSwitcher.reopenClosedTab()),
       onTogglePinTab: (tabId) => guardTauri(() => tabSwitcher.togglePinTab(tabId)),
       onToggleMuteTab: (tabId) => guardTauri(() => tabSwitcher.toggleMuteTab(tabId)),
       onToggleTranslate: (tabId) => guardTauri(() => dockNav.toggleTranslate(tabId)),
-      onHistoryAction: (tabId, action) => guardTauri(() => dockNav.runHistoryAction(action, tabId)),
+      onHistoryAction: (tabId, action) => {
+        if (action === 'back' && useBrowserStore.getState().readerTabId) {
+          useBrowserStore.getState().setReaderView(null, null);
+          return Promise.resolve();
+        }
+        return guardTauri(() => dockNav.runHistoryAction(action, tabId));
+      },
       onToggleSplitView: (enabled, splitTabId, splitRatio, focusedPane) =>
         guardTauri(() => dockNav.toggleSplitView(enabled, splitTabId, focusedPane, splitRatio)),
       onToggleAlwaysOnTop: (pinned) =>
@@ -159,17 +147,19 @@ export function App() {
           await tabSwitcher.refreshTabs();
         });
       },
-      onOpenReader: (tabId) =>
-        guardTauri(async () => {
+      onOpenReader: (tabId) => {
+        useBrowserStore.getState().setReaderPending(tabId);
+        return guardTauri(async () => {
           await browserApi.setReaderOpen(tabId, { suppressAutoFeedback: true });
           const content = await browserApi.getReaderContent(tabId);
+          // 추출 대기 중 리더 모드가 닫혔거나 다른 탭으로 전환된 경우 지연 반영 차단
+          if (useBrowserStore.getState().readerTabId !== tabId) return;
           useBrowserStore.getState().setReaderView(tabId, content);
-        }),
+        });
+      },
       onCloseReader: () => {
         useBrowserStore.getState().setReaderView(null, null);
-        if (isTauriRuntime()) {
-          void browserApi.setReaderOpen(null, { suppressAutoFeedback: true }).catch(() => {});
-        }
+        void guardTauri(() => browserApi.setReaderOpen(null, { suppressAutoFeedback: true }));
       },
       onOpenExternal: (url) => guardTauri(() => browserApi.openExternal(url)),
       onGetTabThumbnails: async () => {
@@ -222,46 +212,24 @@ export function App() {
       onOpenDownloadFolder: (downloadId) => guardTauri(() => downloads.openFolder(downloadId)),
       onRemoveDownload: (downloadId) => guardTauri(() => downloads.clearHistory(downloadId)),
       onClearDownloadHistory: () => guardTauri(() => downloads.clearHistory()),
-      dockDownloadProgress: downloads.dockProgress,
-      hasUnreadCompletedDownload: downloads.hasUnreadCompleted,
-      onClearUnreadDownload: () => downloads.clearUnreadCompleted(),
-      resolvedTheme: generalSettings.resolvedTheme,
-      errorByTab,
-      loadingByTab,
-      translatedByTab,
-      audibleByTab,
-      zoomByTab,
-      findResult,
-      readerContent,
-      miniPreview,
-      syncedTabs: tabs,
-      syncedGroups: groups,
-      syncedSplitState: splitState,
-      syncedBoosts: boosts,
-      syncedDefaultProvider: defaultProvider,
-      syncedVisionProvider: visionProvider,
-      syncedBlockedDomains: blockedDomains,
-      syncedSitePermissions: sitePermissions,
-      syncedDownloads: downloads.items,
-      syncedSettings: generalSettings.settings,
       aiOverlay: {
-        activeTaskId: aiOverlayState.activeTaskId,
-        isConfigured: aiOverlayState.isConfigured,
-        isAutonomous: aiOverlayState.isAutonomous,
-        overlayState: aiOverlayState.overlayState,
-        protectionReason: aiOverlayState.protectionReason,
-        switchedModel: aiOverlayState.switchedModel,
-        quoteText: aiOverlayState.quoteText,
-        regionCropBase64: aiOverlayState.regionCropBase64,
-        interviewReason: aiOverlayState.interviewReason,
-        interviewQuestions: aiOverlayState.interviewQuestions,
-        planSteps: aiOverlayState.planSteps,
-        planStepStatuses: aiOverlayState.planStepStatuses,
-        toolSteps: aiOverlayState.toolSteps,
-        streamText: aiOverlayState.streamText,
-        stoppedStepId: aiOverlayState.stoppedStepId,
-        inlineError: aiOverlayState.inlineError,
-        isOverlayFocused: aiOverlayState.isOverlayFocused,
+        activeTaskId: null,
+        isConfigured: true,
+        isAutonomous: false,
+        overlayState: 'Idle',
+        protectionReason: null,
+        switchedModel: null,
+        quoteText: null,
+        regionCropBase64: null,
+        interviewReason: null,
+        interviewQuestions: [],
+        planSteps: [],
+        planStepStatuses: {},
+        toolSteps: [],
+        streamText: '',
+        stoppedStepId: null,
+        inlineError: null,
+        isOverlayFocused: true,
         onSendMessage: (params) => guardTauri(() => aiCommandBar.sendMessage(params)),
         onSubmitInterview: (answers) =>
           guardTauri(() => aiPlanAndInterview.submitInterview(answers)),
@@ -282,8 +250,8 @@ export function App() {
           guardTauri(() => aiCommandBar.setAutonomousMode(enabled)),
         onAbortTask: () => guardTauri(() => aiCommandBar.abortTask()),
         onRetryLastMessage: () => guardTauri(() => aiCommandBar.retryLastMessage()),
-        onSetOverlayFocused: (focused) => aiOverlayState.setOverlayFocused(focused),
-        onSetOverlayState: (state) => aiOverlayState.setOverlayState(state),
+        onSetOverlayFocused: (focused) => useAiOverlayStore.getState().setOverlayFocused(focused),
+        onSetOverlayState: (state) => useAiOverlayStore.getState().setOverlayState(state),
         onOpenSettings: () => {
           if (activeTabId) {
             guardTauri(() => dockNav.navigate('glance://settings', activeTabId));
@@ -293,49 +261,34 @@ export function App() {
         },
       },
       hitl: {
-        webviewState: hitlState.webviewState,
-        cursor: hitlState.cursor,
-        pendingApproval: hitlState.pendingApproval,
+        webviewState: 'Idle',
+        cursor: null,
+        pendingApproval: null,
         onApprove: (modifiedText) => guardTauri(() => hitlActions.approveAction(modifiedText)),
         onReject: (rejectReason) => guardTauri(() => hitlActions.rejectAction(rejectReason)),
         onEmergencyAbort: () =>
-          guardTauri(() => hitlActions.emergencyAbort(aiOverlayState.activeTaskId ?? undefined)),
+          guardTauri(() =>
+            hitlActions.emergencyAbort(useAiOverlayStore.getState().activeTaskId ?? undefined),
+          ),
       },
     }),
     [
       activeTabId,
       aiCommandBar,
-      aiOverlayState,
       aiPlanAndInterview,
-      audibleByTab,
-      blockedDomains,
-      boosts,
       dockNav,
       downloads,
-      errorByTab,
-      findResult,
-      generalSettings,
-      groups,
       hitlActions,
-      hitlState,
-      miniPreview,
       privacySettings,
       providerSettings,
-      readerContent,
-      sitePermissions,
-      splitState,
-      loadingByTab,
       tabSwitcher,
-      tabs,
-      translatedByTab,
-      zoomByTab,
     ],
   );
 
   return (
     <main data-testid="glance-shell-root" className="h-screen w-screen overflow-hidden">
       <AppShell bindings={bindings} />
-      <FeedbackHost onModalOpenChange={setInternalModalOpen} />
+      <FeedbackHost onModalOpenChange={(open) => useBrowserStore.getState().setInternalModalOpen(open)} />
     </main>
   );
 }

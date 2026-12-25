@@ -517,19 +517,21 @@ export function AiFloatingOverlay({
               data-testid="ai-command-surface"
               style={
                 cmdAiMode
-                  ? { border: '1.5px solid #2563EB' }
+                  ? {
+                      border: '1.5px solid #2563EB',
+                      boxShadow:
+                        '0 20px 48px rgba(15, 23, 42, 0.28), 0 0 26px rgba(37, 99, 235, 0.34), 0 0 8px rgba(37, 99, 235, 0.22)',
+                    }
                   : undefined
               }
-              className={`relative p-[1.5px] rounded-xl overflow-visible shadow-2xl ${
-                cmdAiMode ? 'glance-glass-frost' : 'bg-[var(--ring-subtle)]'
-              }`}
+              className="relative p-[1.5px] rounded-xl overflow-visible glance-glass-frost"
             >
               {/* 800ms 광학 엣지 스윕 전용 클립 레이어 */}
               {cmdAiMode && (
                 <div className="absolute inset-0 rounded-xl overflow-hidden pointer-events-none glance-perimeter-sweep" />
               )}
 
-              <div className="relative rounded-[10.5px] bg-[var(--bg-surface)] overflow-visible">
+              <div className="relative rounded-[10.5px] bg-transparent overflow-visible">
                 {/* API 키 미설정 안내 배너 */}
                 {cmdAiMode && !apiConfigured && (
                   <div className="px-3.5 py-2 rounded-t-[10.5px] bg-[var(--status-danger)]/10 border-b border-[var(--ring-subtle)] flex items-center justify-between gap-2 text-[12px]">

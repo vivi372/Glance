@@ -1,14 +1,42 @@
 import { useRef, useState } from 'react';
 import { X, Maximize2, Globe } from 'lucide-react';
 
-export const MiniPopupPreviewOverlay = ({ preview, onClose, onPromoteToTab }: any) => {
+export const MiniPopupPreviewOverlay = ({
+  preview,
+  backdropSnapshotUrl,
+  onBeforePromote,
+  onClose,
+  onPromoteToTab,
+}: any) => {
   const cardRef = useRef<HTMLDivElement | null>(null);
   const [morphRect, setMorphRect] = useState<DOMRect | null>(null);
 
   if (!preview) return null;
 
-  const handlePromote = () => {
+  const hasOrigin =
+    typeof preview.originX === 'number' &&
+    Number.isFinite(preview.originX) &&
+    typeof preview.originY === 'number' &&
+    Number.isFinite(preview.originY);
+  let cardTransformOrigin = 'center center';
+  if (hasOrigin && typeof window !== 'undefined') {
+    const vw = window.innerWidth || 1280;
+    const vh = window.innerHeight || 800;
+    const cardW = Math.min(vw * 0.78, 920);
+    const cardH = Math.max(0, (vh - 28) * 0.82);
+    const estLeft = (vw - cardW) / 2;
+    const estTop = 28 + (vh - 28 - cardH) / 2;
+    const localX = Math.round(preview.originX - estLeft);
+    // 상단 28px 앱 헤더 오프셋 반영 (originY + 28)
+    const localY = Math.round(preview.originY + 28 - estTop);
+    cardTransformOrigin = `${localX}px ${localY}px`;
+  }
+
+  const handlePromote = async () => {
     const rect = cardRef.current?.getBoundingClientRect() ?? null;
+    if (onBeforePromote) {
+      await Promise.resolve(onBeforePromote()).catch(() => {});
+    }
     if (rect) {
       setMorphRect(rect);
       window.setTimeout(() => {
@@ -26,24 +54,42 @@ export const MiniPopupPreviewOverlay = ({ preview, onClose, onPromoteToTab }: an
       onMouseDown={(e) => {
         if (e.target === e.currentTarget && !morphRect) onClose();
       }}
-      className="fixed inset-0 top-[28px] z-50 bg-[var(--bg-frame)]/65 backdrop-blur-md flex items-center justify-center p-6 select-none"
+      className="fixed inset-0 top-[28px] z-50 bg-[var(--bg-frame)]/55 backdrop-blur-md flex items-center justify-center p-0 select-none overflow-hidden"
     >
+      {backdropSnapshotUrl && (
+        <img
+          src={
+            backdropSnapshotUrl.startsWith('data:')
+              ? backdropSnapshotUrl
+              : `data:image/jpeg;base64,${backdropSnapshotUrl}`
+          }
+          alt=""
+          className="pointer-events-none absolute inset-0 w-full h-full object-cover opacity-55 blur-[10px] scale-[1.02] -z-10"
+        />
+      )}
       {morphRect && (
         <div
           data-testid="mini-preview-ghost-frame"
-          className="fixed inset-0 top-[28px] z-[60] pointer-events-none bg-[var(--bg-surface)]/80 border border-[var(--accent-signal)]/40 glance-preview-morph"
-          style={{
-            left: morphRect.left,
-            top: morphRect.top,
-            width: morphRect.width,
-            height: morphRect.height,
-          }}
+          className="fixed z-[60] pointer-events-none bg-[var(--bg-surface)]/85 border border-[var(--accent-signal)]/45 glance-preview-morph"
+          style={
+            {
+              '--morph-left': `${morphRect.left}px`,
+              '--morph-top': `${morphRect.top}px`,
+              '--morph-width': `${morphRect.width}px`,
+              '--morph-height': `${morphRect.height}px`,
+              left: morphRect.left,
+              top: morphRect.top,
+              width: morphRect.width,
+              height: morphRect.height,
+            } as React.CSSProperties
+          }
         />
       )}
 
       <div
         ref={cardRef}
         data-testid="mini-preview-card"
+        style={{ transformOrigin: cardTransformOrigin }}
         className={`w-[78%] h-[82%] max-w-[920px] rounded-2xl bg-transparent ring-1 ring-inset ring-[var(--ring-subtle)] shadow-2xl overflow-hidden flex flex-col glance-preview-pop ${
           morphRect ? 'opacity-0 pointer-events-none' : ''
         }`}

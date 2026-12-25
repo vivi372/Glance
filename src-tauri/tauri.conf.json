@@ -22,7 +22,7 @@
       },
       {
         "label": "ai_overlay",
-        "title": "Glance Overlay",
+        "title": "",
         "width": 584,
         "height": 220,
         "visible": false,
