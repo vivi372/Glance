@@ -27,7 +27,7 @@ const AI_STATUS_LABEL_MAP: Record<string, string> = {
 interface UseAiOverlaySyncOptions {
   bindings?: Unit6PublishingBindings;
   resultFocused?: boolean;
-  insertInlineChip: (kind: string, rawLabel: string, meta?: string) => void;
+  insertInlineChip: (kind: string, rawLabel: string, meta?: string) => boolean | void;
   setApiConfigured: (v: boolean) => void;
   setAiStage?: (v: string) => void;
   setCmdAiMode: (v: boolean) => void;
@@ -172,7 +172,14 @@ export function useAiOverlaySync({
       lastSyncedCropRef.current = ai.regionCropBase64;
       setCmdAiMode(true);
       setCapturedClip({ label: '영역 캡처', rect: { x: 0, y: 0, w: 0, h: 0 }, pane: 'left' });
-      setTimeout(() => insertInlineChip('capture', '영역 캡처'), 20);
+      const tryInsert = (attempt: number) => {
+        if (useAiOverlayStore.getState().regionCropBase64 !== ai.regionCropBase64) return;
+        const inserted = insertInlineChip('capture', '영역 캡처');
+        if (inserted === false && attempt < 4) {
+          setTimeout(() => tryInsert(attempt + 1), 60 * (attempt + 1));
+        }
+      };
+      setTimeout(() => tryInsert(0), 20);
     } else if (!ai.regionCropBase64) {
       lastSyncedCropRef.current = null;
     }

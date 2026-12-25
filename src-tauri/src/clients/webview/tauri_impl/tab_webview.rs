@@ -3,7 +3,7 @@ use tauri::webview::PageLoadEvent;
 use tauri::{Emitter, LogicalPosition, LogicalSize, Manager, Url, WebviewBuilder, WebviewUrl};
 use uuid::Uuid;
 
-use super::capture::{capture_webview_png_with_mask, crop_region_to_base64};
+use super::capture::capture_region_jpeg_base64_with_mask;
 use super::scripts::{
     build_boost_injection_script, AGENT_CURSOR_HITL_SCRIPT_TEMPLATE,
     CONTEXT_COLLECT_SCRIPT_TEMPLATE, CONTEXT_MENU_SCRIPT_TEMPLATE,
@@ -409,35 +409,25 @@ impl TauriWebviewController {
                                                     let tab_clone = tab_for_wm.clone();
                                                     let hooks_clone = Arc::clone(&hooks_for_wm);
                                                     tauri::async_runtime::spawn(async move {
-                                                        let png_bytes =
-                                                            capture_webview_png_with_mask(
-                                                                &app_clone,
-                                                                &tab_clone,
-                                                                true,
-                                                            )
-                                                            .await;
-                                                        let b64 = if png_bytes.is_empty() {
-                                                            String::new()
-                                                        } else {
-                                                            match crop_region_to_base64(
-                                                                &png_bytes, x, y, width, height,
-                                                            ) {
-                                                                Ok(encoded) => {
-                                                                    crate::shared::logger::log_info(
-                                                                        "capture",
-                                                                        "clients::webview",
-                                                                        &format!("영역 크롭 완료 tabId={tab_clone} b64Len={} size={width}x{height}", encoded.len()),
-                                                                    );
-                                                                    encoded
-                                                                }
-                                                                Err(err) => {
-                                                                    crate::shared::logger::log_warn(
-                                                                        "capture",
-                                                                        "clients::webview",
-                                                                        &format!("영역 크롭 실패 tabId={tab_clone} reason={}", err.message),
-                                                                    );
-                                                                    String::new()
-                                                                }
+                                                        let b64 = match capture_region_jpeg_base64_with_mask(
+                                                            &app_clone,
+                                                            &tab_clone,
+                                                            x,
+                                                            y,
+                                                            width,
+                                                            height,
+                                                            true,
+                                                        )
+                                                        .await
+                                                        {
+                                                            Ok(encoded) => encoded,
+                                                            Err(err) => {
+                                                                crate::shared::logger::log_warn(
+                                                                    "capture",
+                                                                    "clients::webview",
+                                                                    &format!("영역 크롭 실패 tabId={tab_clone} reason={}", err.message),
+                                                                );
+                                                                String::new()
                                                             }
                                                         };
                                                         if let Ok(guard) = hooks_clone.read() {
