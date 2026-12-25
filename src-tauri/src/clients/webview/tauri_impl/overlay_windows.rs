@@ -146,8 +146,7 @@ impl TauriWebviewController {
         }
 
         let was_active = is_overlay_active();
-        let click_through = opacity.is_some_and(|val| val <= 0.15);
-        let _ = overlay.set_ignore_cursor_events(click_through);
+        let _ = overlay.set_ignore_cursor_events(false);
         let _ = overlay.set_background_color(Some(tauri::window::Color(0, 0, 0, 0)));
         let _ = overlay.set_always_on_top(false);
 
@@ -266,7 +265,7 @@ impl TauriWebviewController {
         overlay
             .show()
             .map_err(|_| AppError::internal_toast("오버레이 창을 표시할 수 없습니다."))?;
-        if !click_through {
+        if !was_active {
             focus_webview_window_programmatic(&self.app_handle, "ai_overlay");
             let app_clone = self.app_handle.clone();
             tauri::async_runtime::spawn(async move {
@@ -275,8 +274,10 @@ impl TauriWebviewController {
                     focus_webview_window_programmatic(&app_clone, "ai_overlay");
                 }
             });
+        } else {
+            focus_webview_window_programmatic(&self.app_handle, "ai_overlay");
         }
-        let _ = overlay.emit(
+        let _ = self.app_handle.emit(
             "ai:overlay_mode_changed",
             serde_json::json!({
                 "mode": mode,

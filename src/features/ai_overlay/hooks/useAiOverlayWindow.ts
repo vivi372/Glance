@@ -2,18 +2,14 @@ import { useEffect, useRef } from 'react';
 import type { OverlayState, OverlayWindowMode } from '../../../shared/types/ipc';
 import { isTauriRuntime } from '../../../shared/utils/runtime';
 import { aiOverlayApi } from '../api/aiOverlayApi';
-import {
-  OVERLAY_ACTIVE_OPACITY,
-  OVERLAY_INACTIVE_OPACITY,
-  useAiOverlayStore,
-} from '../store/aiOverlayStore';
+import { OVERLAY_ACTIVE_OPACITY, useAiOverlayStore } from '../store/aiOverlayStore';
 
 /**
- * `OverlayState`와 포커스 상태를 `ai_set_overlay_window` 파라미터로 매핑한다.
+ * `OverlayState`를 `ai_set_overlay_window` 파라미터로 매핑한다(투시 모드 미사용).
  */
 export function resolveOverlayWindowParams(
   overlayState: OverlayState,
-  isFocused: boolean,
+  _isFocused = true,
 ): { mode: OverlayWindowMode; opacity: number } {
   switch (overlayState) {
     case 'Launcher':
@@ -28,7 +24,7 @@ export function resolveOverlayWindowParams(
     case 'ErrorOrAborted':
       return {
         mode: 'markdown_overlay',
-        opacity: isFocused ? OVERLAY_ACTIVE_OPACITY : OVERLAY_INACTIVE_OPACITY,
+        opacity: OVERLAY_ACTIVE_OPACITY,
       };
     case 'Idle':
     default:

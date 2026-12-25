@@ -186,6 +186,9 @@ export function useAiOverlayActions({
       const promptText = parsed.text.trim();
       if (!promptText || !bindings?.aiOverlay) return;
 
+      setResultContent(null);
+      setErrorOrAborted(null);
+
       lastRunRef.current = () => {
         void bindings.aiOverlay?.onSendMessage({
           tabId: activeTabId,

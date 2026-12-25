@@ -182,7 +182,7 @@ export function useAiOverlaySync({
       const toolText = AI_TOOL_LABEL_MAP[latest.toolName] ?? '작업 처리';
       const stateText = AI_STATUS_LABEL_MAP[latest.status] ?? '진행 중';
       const includedSteps = ai.planSteps.filter((s) => s.included);
-      const runningIdx = includedSteps.findIndex((s) => s.status === 'running');
+      const runningIdx = includedSteps.findIndex((s) => ai.planStepStatuses[s.id] === 'running');
       const planPrefix =
         includedSteps.length > 0 && runningIdx >= 0
           ? `[${runningIdx + 1}/${includedSteps.length}] `

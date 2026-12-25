@@ -688,7 +688,9 @@ export function DockWindowApp() {
         'ai_set_overlay_window',
         { mode: 'command_bar', opacity: 0.85 },
         { suppressAutoFeedback: true },
-      ).catch(() => {});
+      )
+        .then(() => emitTo('ai_overlay', 'ai:open_ai_mode', {}))
+        .catch(() => {});
     }
   }, []);
 

@@ -11,7 +11,6 @@ import {
 import { resolveOverlayWindowParams } from '../hooks/useAiOverlayWindow';
 import {
   OVERLAY_ACTIVE_OPACITY,
-  OVERLAY_INACTIVE_OPACITY,
   useAiOverlayStore,
 } from '../store/aiOverlayStore';
 
@@ -40,7 +39,7 @@ describe('ai_overlay feature: API, window mode & store', () => {
     });
     expect(resolveOverlayWindowParams('StreamingOverlay', false)).toEqual({
       mode: 'markdown_overlay',
-      opacity: OVERLAY_INACTIVE_OPACITY,
+      opacity: OVERLAY_ACTIVE_OPACITY,
     });
     expect(resolveOverlayWindowParams('Idle', true)).toEqual({
       mode: 'hidden',
@@ -395,11 +394,11 @@ describe('ai_overlay feature: API, window mode & store', () => {
     });
     expect(resolveOverlayWindowParams('StreamingOverlay', false)).toEqual({
       mode: 'markdown_overlay',
-      opacity: 0.1,
+      opacity: 0.85,
     });
     expect(resolveOverlayWindowParams('ErrorOrAborted', false)).toEqual({
       mode: 'markdown_overlay',
-      opacity: 0.1,
+      opacity: 0.85,
     });
     expect(resolveOverlayWindowParams('Launcher', false)).toEqual({
       mode: 'command_bar',

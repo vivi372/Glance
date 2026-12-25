@@ -98,7 +98,7 @@ describe('ai_overlay lifecycle integration', () => {
       useAiOverlayStore.getState().setOverlayFocused(false);
     });
     expect(windowSpy).toHaveBeenLastCalledWith(
-      { mode: 'markdown_overlay', opacity: 0.1 },
+      { mode: 'markdown_overlay', opacity: 0.85 },
       { suppressAutoFeedback: true },
     );
 
@@ -676,5 +676,108 @@ describe('ai_overlay lifecycle integration', () => {
     container.remove();
     setOverlaySpy.mockRestore();
     (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__ = prevTauri;
+  });
+
+  it('통합 보고서에서 ### 원문 없이 마크다운을 렌더링하고, 새 대화 시 보고서를 초기화한다', async () => {
+    const handleResetAiConversation = vi.fn();
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = createRoot(container);
+
+    const props: any = {
+      activeTabId: 'tab-1',
+      aiStage: 'result',
+      aiSweepKey: 0,
+      aiContainerRef: { current: null },
+      aiContainerWidth: 560,
+      aiPositionStyle: {},
+      activateAiMode: vi.fn(),
+      allInterviewAnswered: false,
+      apiConfigured: true,
+      bindings: { isTauri: false },
+      capturedClip: null,
+      clearRichEditor: vi.fn(),
+      cmdAiMode: true,
+      cmdInputRef: { current: null },
+      cmdQuery: '',
+      cmdSelectedIdx: 0,
+      commandSearchItems: [],
+      contextSummary: { textLength: 0, elemCount: 0, quoteText: null },
+      editorHasContent: false,
+      errorOrAborted: null,
+      focusedPane: 'left',
+      handleAbortAi: vi.fn(),
+      handleDragAiStart: vi.fn(),
+      handleExecuteCommandItem: vi.fn(),
+      handleResetAiConversation,
+      handleRichEditorInput: vi.fn(),
+      handleSubmitAiPrompt: vi.fn(),
+      insertInlineChip: vi.fn(),
+      interviewAnswers: {},
+      interviewPrompt: null,
+      isDraggingAi: false,
+      isProtectedActive: false,
+      isResultReceded: false,
+      isRunningPlan: false,
+      lastRunRef: { current: null },
+      mentionItems: [],
+      mentionMenuOpen: false,
+      mentionSelectedIdx: 0,
+      openInternalTab: vi.fn(),
+      planPrompt: null,
+      planSteps: [],
+      primaryProvider: 'Google',
+      protectedOneTimeAllowed: false,
+      resultContent: {
+        title: 'AI 응답',
+        visionSwitched: false,
+        blocks: ['### 핵심 요약\n\n- **첫 번째** 항목\n- `코드` 예시'],
+      },
+      richEditorRef: { current: null },
+      setAiStage: vi.fn(),
+      setCapturePane: vi.fn(),
+      setCmdAiMode: vi.fn(),
+      setCmdQuery: vi.fn(),
+      setCmdSelectedIdx: vi.fn(),
+      setErrorOrAborted: vi.fn(),
+      setMentionFilter: vi.fn(),
+      setMentionMenuOpen: vi.fn(),
+      setMentionSelectedIdx: vi.fn(),
+      setPlanSteps: vi.fn(),
+      setProtectedOneTimeAllowed: vi.fn(),
+      setResultFocused: vi.fn(),
+      setStatusChecklistOpen: vi.fn(),
+      showToast: vi.fn(),
+      splitTabId: null,
+      statusChecklistOpen: false,
+      statusStep: { key: 0, text: '' },
+      syncEditorState: vi.fn(),
+    };
+
+    await act(async () => {
+      root.render(<AiFloatingOverlay {...props} />);
+    });
+
+    const report = container.querySelector('[data-testid="ai-integrated-report"]');
+    expect(report).not.toBeNull();
+    expect(report?.querySelector('h3')?.textContent).toBe('핵심 요약');
+    expect(report?.querySelector('strong')?.textContent).toBe('첫 번째');
+    expect(report?.querySelector('code')?.textContent).toBe('코드');
+    expect(report?.textContent).not.toContain('###');
+    expect(container.querySelector('[contenteditable="true"]')).not.toBeNull();
+
+    const resetBtn = Array.from(container.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('새 대화'),
+    );
+    expect(resetBtn).not.toBeUndefined();
+    await act(async () => {
+      resetBtn?.click();
+    });
+    expect(handleResetAiConversation).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      root.unmount();
+    });
+    container.remove();
   });
 });

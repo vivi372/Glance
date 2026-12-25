@@ -106,7 +106,6 @@ export function AiOverlayWindowApp() {
   aiStageRef.current = aiStage;
   const resultFocusedRef = useRef<boolean>(resultFocused);
   resultFocusedRef.current = resultFocused;
-  const ignoreBlurUntilRef = useRef<number>(0);
 
   const clearTimers = useCallback(() => {
     timersRef.current.forEach((id) => clearTimeout(id));
@@ -175,7 +174,7 @@ export function AiOverlayWindowApp() {
       })
       .catch(() => {});
     let unlistenMode: (() => void) | undefined;
-    let unlistenRestore: (() => void) | undefined;
+    let unlistenOpenAi: (() => void) | undefined;
     let unlistenTheme: (() => void) | undefined;
     let unlistenTab: (() => void) | undefined;
     let unlistenReader: (() => void) | undefined;
@@ -191,11 +190,6 @@ export function AiOverlayWindowApp() {
           aiStageRef.current === 'plan' ||
           aiStageRef.current === 'interview'
         ) {
-          return;
-        }
-        if (aiStageRef.current === 'result' && !resultFocusedRef.current) {
-          ignoreBlurUntilRef.current = Date.now() + 350;
-          aiOverlayState.setOverlayFocused(true);
           return;
         }
         void refreshActiveTabs();
@@ -217,6 +211,15 @@ export function AiOverlayWindowApp() {
     }).then((fn) => {
       if (cancelled) fn();
       else unlistenMode = fn;
+    });
+
+    void listenEvent('ai:open_ai_mode', () => {
+      if (!cancelled) {
+        setCmdAiMode(true);
+      }
+    }).then((fn) => {
+      if (cancelled) fn();
+      else unlistenOpenAi = fn;
     });
 
     void listenEvent<{ resolvedTheme?: string }>('settings:resolved_theme_changed', (payload) => {
@@ -244,20 +247,10 @@ export function AiOverlayWindowApp() {
       else unlistenReader = fn;
     });
 
-    void listenEvent('ai:restore_result_overlay', () => {
-      if (!cancelled && aiStageRef.current === 'result' && !resultFocusedRef.current) {
-        ignoreBlurUntilRef.current = Date.now() + 350;
-        aiOverlayState.setOverlayFocused(true);
-      }
-    }).then((fn) => {
-      if (cancelled) fn();
-      else unlistenRestore = fn;
-    });
-
     return () => {
       cancelled = true;
       unlistenMode?.();
-      unlistenRestore?.();
+      unlistenOpenAi?.();
       unlistenTheme?.();
       unlistenTab?.();
       unlistenReader?.();
@@ -310,35 +303,25 @@ export function AiOverlayWindowApp() {
   }, []);
 
   useEffect(() => {
-    if (aiStage !== 'result') {
-      if (!useAiOverlayStore.getState().isOverlayFocused) {
-        useAiOverlayStore.getState().setOverlayFocused(true);
-      }
-      return;
-    }
-    ignoreBlurUntilRef.current = Date.now() + 350;
+    if (aiStage === 'closed') return;
     let cancelled = false;
     let unlistenDismiss: (() => void) | undefined;
     void listenEvent<{ source?: string }>('ui:dismiss_ephemeral', (payload) => {
-      if (!cancelled && payload?.source !== 'ai_overlay' && Date.now() >= ignoreBlurUntilRef.current) {
-        setResultFocused(false);
+      if (!cancelled && payload?.source !== 'ai_overlay' && aiStageRef.current !== 'status') {
+        aiOverlayState.setOverlayState('Idle');
+        void aiOverlayApi
+          .setOverlayWindow({ mode: 'hidden', opacity: 0 }, { suppressAutoFeedback: true })
+          .catch(() => {});
       }
     }).then((fn) => {
       if (cancelled) fn();
       else unlistenDismiss = fn;
     });
-    const onBlur = () => {
-      if (Date.now() >= ignoreBlurUntilRef.current) {
-        setResultFocused(false);
-      }
-    };
-    window.addEventListener('blur', onBlur);
     return () => {
       cancelled = true;
       unlistenDismiss?.();
-      window.removeEventListener('blur', onBlur);
     };
-  }, [aiStage]);
+  }, [aiStage, aiOverlayState]);
 
   const activeTab = useMemo(() => {
     const base = tabs.find((t) => t.isActive) ?? tabs[0] ?? { id: '', title: '새 탭', url: 'about:blank', domain: '' };
