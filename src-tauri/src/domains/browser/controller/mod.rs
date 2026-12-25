@@ -200,6 +200,7 @@ pub async fn browser_activate_tab(
     let params = format!("tabId={tab_id}");
     match state.browser.activate_tab(&tab_id).await {
         Ok(tab) => {
+            state.security.clear_all_sensitive_overrides();
             log_ipc_ok(
                 &trace_id,
                 "browser::controller",
@@ -235,6 +236,7 @@ pub async fn browser_navigate(
     let params = format!("tabId={tab_id},input={input}");
     match state.browser.navigate(&tab_id, &input).await {
         Ok(resolved_url) => {
+            state.security.clear_sensitive_override(&tab_id);
             log_ipc_ok(
                 &trace_id,
                 "browser::controller",
@@ -396,6 +398,7 @@ pub async fn browser_history_action(
     let params = format!("tabId={tab_id},action={action:?}");
     match state.browser.history_action(&tab_id, action).await {
         Ok(success) => {
+            state.security.clear_sensitive_override(&tab_id);
             log_ipc_ok(&trace_id, "browser::controller", "browser_history_action", &params, &format!("success={success}"), started.elapsed().as_millis());
             Ok(BrowserSuccessResponse { success })
         }
@@ -580,6 +583,7 @@ pub async fn browser_close_tab(
     let params = format!("tabId={tab_id}");
     match state.browser.close_tab(&tab_id).await {
         Ok(next_active_tab_id) => {
+            state.security.clear_sensitive_override(&tab_id);
             log_ipc_ok(&trace_id, "browser::controller", "browser_close_tab", &params, &format!("nextActive={next_active_tab_id:?}"), started.elapsed().as_millis());
             Ok(CloseTabResponse { next_active_tab_id })
         }

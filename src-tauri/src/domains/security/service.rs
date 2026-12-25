@@ -1,5 +1,5 @@
 use regex::Regex;
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::sync::Mutex;
 use url::Url;
 
@@ -31,14 +31,16 @@ pub struct PageProtectionStatus {
 
 pub struct SecurityService {
     repo: SecurityRepository,
-    sensitive_overrides: Mutex<HashSet<String>>,
+    sensitive_overrides: Mutex<HashMap<String, Option<String>>>,
+    last_seen_urls: Mutex<HashMap<String, String>>,
 }
 
 impl SecurityService {
     pub fn new(repo: SecurityRepository) -> Self {
         Self {
             repo,
-            sensitive_overrides: Mutex::new(HashSet::new()),
+            sensitive_overrides: Mutex::new(HashMap::new()),
+            last_seen_urls: Mutex::new(HashMap::new()),
         }
     }
 
@@ -112,12 +114,7 @@ impl SecurityService {
             .unwrap_or_default();
 
         if let Some(reason) = detect_sensitive_reason(url, &host, false) {
-            let has_override = self
-                .sensitive_overrides
-                .lock()
-                .map(|set| set.contains(tab_id))
-                .unwrap_or(false);
-            if !has_override {
+            if !self.has_valid_override_for_url(tab_id, url, false) {
                 return Ok(Some(reason));
             }
         }
@@ -130,6 +127,9 @@ impl SecurityService {
         tab_id: &str,
         url: &str,
     ) -> AppResult<PageProtectionStatus> {
+        if let Ok(mut urls) = self.last_seen_urls.lock() {
+            urls.insert(tab_id.to_string(), url.to_string());
+        }
         let host = Url::parse(url)
             .ok()
             .and_then(|u| u.host_str().map(|h| h.to_ascii_lowercase()))
@@ -139,10 +139,7 @@ impl SecurityService {
         let sensitive_reason = detect_sensitive_reason(url, &host, false);
         let is_sensitive = sensitive_reason.is_some();
         let has_temporary_override = if is_sensitive {
-            self.sensitive_overrides
-                .lock()
-                .map(|set| set.contains(tab_id))
-                .unwrap_or(false)
+            self.has_valid_override_for_url(tab_id, url, false)
         } else {
             false
         };
@@ -174,12 +171,7 @@ impl SecurityService {
             .unwrap_or_default();
 
         if let Some(reason) = detect_sensitive_reason(url, &host, has_sensitive_input) {
-            let has_override = self
-                .sensitive_overrides
-                .lock()
-                .map(|mut set| set.remove(tab_id))
-                .unwrap_or(false);
-            if !has_override {
+            if !self.has_valid_override_for_url(tab_id, url, true) {
                 return Ok(Some(reason));
             }
         }
@@ -187,14 +179,51 @@ impl SecurityService {
         Ok(None)
     }
 
-    /// 1단계 보안 `[1회 허용]`: 해당 탭의 일회성 민감 페이지 수집을 허용합니다.
+    /// 1단계 보안 `[1회 허용]` 토큰이 현재 탭·URL에 유효한지 판별하고, 필요 시 소비 또는 URL 불일치 시 무효화합니다.
+    fn has_valid_override_for_url(&self, tab_id: &str, url: &str, consume: bool) -> bool {
+        let Ok(mut guard) = self.sensitive_overrides.lock() else {
+            return false;
+        };
+        let Some(bound_url) = guard.get(tab_id).cloned() else {
+            return false;
+        };
+        let matched = match bound_url {
+            Some(ref expected) => expected == url,
+            None => true,
+        };
+        if !matched || consume {
+            guard.remove(tab_id);
+        }
+        matched
+    }
+
+    /// 1단계 보안 `[1회 허용]`: 해당 탭의 현재 URL에 한해 일회성 민감 페이지 수집을 허용합니다.
     pub fn grant_sensitive_override(&self, tab_id: &str) -> AppResult<bool> {
+        let bound_url = self
+            .last_seen_urls
+            .lock()
+            .ok()
+            .and_then(|urls| urls.get(tab_id).cloned());
         let mut guard = self
             .sensitive_overrides
             .lock()
             .map_err(|_| AppError::internal_toast("보안 허용 상태를 기록할 수 없습니다."))?;
-        guard.insert(tab_id.to_string());
+        guard.insert(tab_id.to_string(), bound_url);
         Ok(true)
+    }
+
+    /// 탭 이동·새로고침·닫기 시 해당 탭의 `[1회 허용]` 상태를 즉시 초기화합니다.
+    pub fn clear_sensitive_override(&self, tab_id: &str) {
+        if let Ok(mut guard) = self.sensitive_overrides.lock() {
+            guard.remove(tab_id);
+        }
+    }
+
+    /// 탭 전환(`switch_tab`) 시 모든 일회성 `[1회 허용]` 상태를 즉시 초기화합니다.
+    pub fn clear_all_sensitive_overrides(&self) {
+        if let Ok(mut guard) = self.sensitive_overrides.lock() {
+            guard.clear();
+        }
     }
 
     /// 2단계 보안: 쿠키·localStorage·인증 헤더·주민번호·카드번호 패턴을 `[MASKED]`로 치환합니다.

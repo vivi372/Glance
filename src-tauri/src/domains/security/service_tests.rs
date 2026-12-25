@@ -148,7 +148,11 @@ async fn check_page_protection_distinguishes_sensitive_blocked_normal_and_overri
         assert!(sensitive.reason.is_some());
     }
 
-    // 3. [1회 허용] 부여 후 has_temporary_override = true
+    // 3. [1회 허용] 부여 후 동일 URL에서는 has_temporary_override = true, URL 변경/초기화 시 false
+    let _ = service
+        .check_page_protection("tab-1", "https://example.com/login")
+        .await
+        .expect("precheck");
     let _ = service.grant_sensitive_override("tab-1");
     let overridden = service
         .check_page_protection("tab-1", "https://example.com/login")
@@ -156,6 +160,22 @@ async fn check_page_protection_distinguishes_sensitive_blocked_normal_and_overri
         .expect("overridden");
     assert!(overridden.is_sensitive);
     assert!(overridden.has_temporary_override);
+
+    let moved_url = service
+        .check_page_protection("tab-1", "https://shop.example.com/payment/step1")
+        .await
+        .expect("moved_url");
+    assert!(moved_url.is_sensitive);
+    assert!(!moved_url.has_temporary_override);
+
+    let _ = service.grant_sensitive_override("tab-1");
+    service.clear_all_sensitive_overrides();
+    let cleared = service
+        .check_page_protection("tab-1", "https://shop.example.com/payment/step1")
+        .await
+        .expect("cleared");
+    assert!(cleared.is_sensitive);
+    assert!(!cleared.has_temporary_override);
 
     // 4. 차단 도메인(blocked_domains)
     service

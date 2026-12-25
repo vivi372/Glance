@@ -352,7 +352,15 @@ export function AiOverlayWindowApp() {
         onSetOverlayFocused: (focused) => aiOverlayState.setOverlayFocused(focused),
       },
     }),
-    [aiOverlayState, aiCommandBar, aiPlanAndInterview, launcher.openInternalTab],
+    [
+      aiOverlayState,
+      aiCommandBar,
+      aiPlanAndInterview,
+      launcher.openInternalTab,
+      pageProtection.reason,
+      refreshPageProtection,
+      activeTab.url,
+    ],
   );
 
   const richEditor = useAiRichEditor({
