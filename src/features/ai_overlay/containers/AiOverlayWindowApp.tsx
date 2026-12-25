@@ -534,20 +534,44 @@ export function AiOverlayWindowApp() {
     if (!el || typeof ResizeObserver === 'undefined' || aiStage === 'closed') {
       return;
     }
+    let disposed = false;
+    let sizeSeq = 0;
     const syncSize = () => {
+      if (disposed) return;
       const rect = el.getBoundingClientRect();
       if (rect.width <= 0 || rect.height <= 0) return;
       const targetW = Math.ceil(rect.width + 112);
       const targetH = Math.ceil(rect.height + 112);
+      const seq = ++sizeSeq;
       void getCurrentWindow()
         .setSize(new LogicalSize(targetW, targetH))
+        .then(() => {
+          if (!disposed && seq === sizeSeq) {
+            const latestRect = el.getBoundingClientRect();
+            const latestH = Math.ceil(latestRect.height + 112);
+            if (latestH > targetH) {
+              void getCurrentWindow()
+                .setSize(new LogicalSize(Math.ceil(latestRect.width + 112), latestH))
+                .catch(() => {});
+            }
+          }
+        })
         .catch(() => {});
     };
     syncSize();
+    const raf = requestAnimationFrame(syncSize);
+    const t1 = window.setTimeout(syncSize, 80);
+    const t2 = window.setTimeout(syncSize, 200);
     const observer = new ResizeObserver(syncSize);
     observer.observe(el);
-    return () => observer.disconnect();
-  }, [aiStage, aiOverlayState.overlayState]);
+    return () => {
+      disposed = true;
+      cancelAnimationFrame(raf);
+      window.clearTimeout(t1);
+      window.clearTimeout(t2);
+      observer.disconnect();
+    };
+  }, [aiStage, aiOverlayState.overlayState, cmdAiMode, resultContent, errorOrAborted, protectedOneTimeAllowed]);
 
   const themeVars = getThemeVars(darkMode);
   const allInterviewAnswered = Boolean(
