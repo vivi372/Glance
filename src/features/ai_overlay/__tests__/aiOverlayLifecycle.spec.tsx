@@ -780,4 +780,131 @@ describe('ai_overlay lifecycle integration', () => {
     });
     container.remove();
   });
+
+  it('main 창에서는 Launcher·Idle 상태에서도 ai_set_overlay_window를 호출하지 않는다', async () => {
+    const prevTauri = (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__;
+    (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__ = {
+      metadata: { currentWindow: { label: 'main' } },
+      invoke: vi.fn(),
+    };
+    const setOverlaySpy = vi
+      .spyOn(aiOverlayApi, 'setOverlayWindow')
+      .mockResolvedValue({ success: true });
+
+    function WindowSyncProbe() {
+      useAiOverlayWindow();
+      return null;
+    }
+
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = createRoot(container);
+
+    await act(async () => {
+      useAiOverlayStore.getState().setOverlayState('Launcher');
+      root.render(<WindowSyncProbe />);
+    });
+    await act(async () => {
+      useAiOverlayStore.getState().setOverlayState('Idle');
+    });
+    expect(setOverlaySpy).not.toHaveBeenCalled();
+
+    await act(async () => {
+      root.unmount();
+    });
+    container.remove();
+    setOverlaySpy.mockRestore();
+    (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__ = prevTauri;
+  });
+
+  it('AI 보고서 표시 중 isResultReceded가 true이면 반투명(0.38)이 되고 카드 mousedown 시 setResultFocused(true)를 호출한다', async () => {
+    const setResultFocused = vi.fn();
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = createRoot(container);
+
+    const props: any = {
+      activeTabId: 'tab-1',
+      aiStage: 'result',
+      aiSweepKey: 0,
+      aiContainerRef: { current: null },
+      aiContainerWidth: 560,
+      aiPositionStyle: {},
+      activateAiMode: vi.fn(),
+      allInterviewAnswered: false,
+      apiConfigured: true,
+      bindings: { isTauri: false },
+      capturedClip: null,
+      clearRichEditor: vi.fn(),
+      cmdAiMode: true,
+      cmdInputRef: { current: null },
+      cmdQuery: '',
+      cmdSelectedIdx: 0,
+      commandSearchItems: [],
+      contextSummary: { textLength: 0, elemCount: 0, quoteText: null },
+      editorHasContent: false,
+      errorOrAborted: null,
+      focusedPane: 'left',
+      handleAbortAi: vi.fn(),
+      handleDragAiStart: vi.fn(),
+      handleExecuteCommandItem: vi.fn(),
+      handleResetAiConversation: vi.fn(),
+      handleRichEditorInput: vi.fn(),
+      handleSubmitAiPrompt: vi.fn(),
+      insertInlineChip: vi.fn(),
+      interviewAnswers: {},
+      interviewPrompt: '',
+      isDraggingAi: false,
+      isProtectedActive: false,
+      isResultReceded: true,
+      isRunningPlan: false,
+      lastRunRef: { current: null },
+      mentionItems: [],
+      mentionMenuOpen: false,
+      mentionSelectedIdx: 0,
+      openInternalTab: vi.fn(),
+      planPrompt: '',
+      planSteps: [],
+      primaryProvider: '',
+      protectedOneTimeAllowed: false,
+      resultContent: { title: 'AI 응답', visionSwitched: false, blocks: ['요약 결과'] },
+      richEditorRef: { current: null },
+      setAiStage: vi.fn(),
+      setCapturePane: vi.fn(),
+      setCmdAiMode: vi.fn(),
+      setCmdQuery: vi.fn(),
+      setCmdSelectedIdx: vi.fn(),
+      setErrorOrAborted: vi.fn(),
+      setMentionFilter: vi.fn(),
+      setMentionMenuOpen: vi.fn(),
+      setMentionSelectedIdx: vi.fn(),
+      setPlanSteps: vi.fn(),
+      setProtectedOneTimeAllowed: vi.fn(),
+      setResultFocused,
+      setStatusChecklistOpen: vi.fn(),
+      showToast: vi.fn(),
+      splitTabId: null,
+      statusChecklistOpen: false,
+      statusStep: { key: 0, text: '' },
+      syncEditorState: vi.fn(),
+    };
+
+    await act(async () => {
+      root.render(<AiFloatingOverlay {...props} />);
+    });
+
+    const card = container.querySelector('.pointer-events-auto') as HTMLElement | null;
+    expect(card).not.toBeNull();
+    expect(card?.style.opacity).toBe('0.38');
+
+    await act(async () => {
+      card?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+    });
+    expect(setResultFocused).toHaveBeenCalledWith(true);
+
+    await act(async () => {
+      root.unmount();
+    });
+    container.remove();
+  });
 });

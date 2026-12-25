@@ -45,6 +45,11 @@ pub(super) const SHORTCUT_FORWARD_SCRIPT_TEMPLATE: &str = r#"(() => {
     });
   }
   const FORWARDED_CTRL_KEYS = new Set(["k", "l", "t", "w", "j", "f", "r", "p", "s", "d", "\\", "=", "+", "-", "0", "tab"]);
+  const CODE_TO_KEY = {
+    KeyK: "k", KeyL: "l", KeyT: "t", KeyW: "w", KeyJ: "j",
+    KeyF: "f", KeyR: "r", KeyP: "p", KeyS: "s", KeyD: "d",
+    Backslash: "\\", Equal: "=", Minus: "-", Digit0: "0", Tab: "Tab",
+  };
   window.__GLANCE_CONSUME_ESCAPE__ = () => {
     if (window.__GLANCE_CONSUME_MENU_ESCAPE__ && window.__GLANCE_CONSUME_MENU_ESCAPE__()) {
       return true;
@@ -56,7 +61,9 @@ pub(super) const SHORTCUT_FORWARD_SCRIPT_TEMPLATE: &str = r#"(() => {
   };
   let lastDismissAt = 0;
   const handleKeyDown = (e) => {
-    const key = (e.key || "").toLowerCase();
+    const rawKey = (e.key || "").toLowerCase();
+    const mappedKey = CODE_TO_KEY[e.code] || "";
+    const key = FORWARDED_CTRL_KEYS.has(rawKey) ? rawKey : mappedKey.toLowerCase();
     const isCtrlShortcut = (e.ctrlKey || e.metaKey) && FORWARDED_CTRL_KEYS.has(key);
     const isSingleShortcut = !e.ctrlKey && !e.metaKey && !e.altKey && (e.key === "F5" || e.key === "Escape");
     if (!isCtrlShortcut && !isSingleShortcut) return;
@@ -69,7 +76,7 @@ pub(super) const SHORTCUT_FORWARD_SCRIPT_TEMPLATE: &str = r#"(() => {
     e.stopPropagation();
     const q = new URLSearchParams({
       token: TOKEN,
-      key: e.key,
+      key: mappedKey || e.key,
       ctrl: String(Boolean(e.ctrlKey || e.metaKey)),
       shift: String(Boolean(e.shiftKey)),
     });

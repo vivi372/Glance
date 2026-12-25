@@ -469,4 +469,28 @@ impl WebviewController for TauriWebviewController {
     async fn clear_ai_overlays(&self, webview_id: &str) -> AppResult<()> {
         self.clear_ai_overlays_impl(webview_id).await
     }
+
+    async fn start_region_capture(&self, webview_id: &str) -> AppResult<()> {
+        let Some(wv) = self.child_webview(webview_id) else {
+            return Err(AppError::validation_failed(
+                "영역 캡처를 시작할 활성 웹뷰를 찾을 수 없습니다.",
+            ));
+        };
+        let _ = wv.set_focus();
+        wv.eval("window.__GLANCE_COLLECT_API__?.startRegionCapture?.();")
+            .map_err(|_| AppError::internal_toast("영역 캡처 오버레이를 실행할 수 없습니다."))?;
+        crate::shared::logger::log_info(
+            "capture",
+            "clients::webview",
+            &format!("영역 캡처 오버레이 시작 webviewId={webview_id}"),
+        );
+        Ok(())
+    }
+
+    async fn clear_captured_region_highlight(&self, webview_id: &str) -> AppResult<()> {
+        if let Some(wv) = self.child_webview(webview_id) {
+            let _ = wv.eval("window.__GLANCE_COLLECT_API__?.clearCapturedRegionHighlight?.();");
+        }
+        Ok(())
+    }
 }

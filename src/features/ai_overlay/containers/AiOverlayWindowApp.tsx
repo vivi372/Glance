@@ -65,7 +65,13 @@ export function AiOverlayWindowApp() {
     ErrorOrAborted: 'result',
   };
   const aiStage = stageMap[aiOverlayState.overlayState] ?? 'closed';
-  const resultFocused = aiStage === 'result' ? aiOverlayState.isOverlayFocused : true;
+  const hasAiReportOrProgress =
+    aiStage === 'result' ||
+    aiStage === 'status' ||
+    aiStage === 'plan' ||
+    aiStage === 'interview' ||
+    (cmdAiMode && Boolean(resultContent || errorOrAborted));
+  const resultFocused = hasAiReportOrProgress ? aiOverlayState.isOverlayFocused : true;
 
   const setAiStage = useCallback(
     (stage: string) => {
@@ -104,6 +110,10 @@ export function AiOverlayWindowApp() {
   const timersRef = useRef<any[]>([]);
   const aiStageRef = useRef<string>(aiStage);
   aiStageRef.current = aiStage;
+  const overlayStateRef = useRef<OverlayState>(aiOverlayState.overlayState);
+  overlayStateRef.current = aiOverlayState.overlayState;
+  const hasAiReportOrProgressRef = useRef<boolean>(hasAiReportOrProgress);
+  hasAiReportOrProgressRef.current = hasAiReportOrProgress;
   const resultFocusedRef = useRef<boolean>(resultFocused);
   resultFocusedRef.current = resultFocused;
 
@@ -178,6 +188,7 @@ export function AiOverlayWindowApp() {
     let unlistenTheme: (() => void) | undefined;
     let unlistenTab: (() => void) | undefined;
     let unlistenReader: (() => void) | undefined;
+    let unlistenRegionCaptured: (() => void) | undefined;
     let cancelled = false;
 
     void listenEvent<{ mode?: string }>('ai:overlay_mode_changed', (payload) => {
@@ -188,8 +199,12 @@ export function AiOverlayWindowApp() {
         if (
           aiStageRef.current === 'status' ||
           aiStageRef.current === 'plan' ||
-          aiStageRef.current === 'interview'
+          aiStageRef.current === 'interview' ||
+          aiStageRef.current === 'result' ||
+          overlayStateRef.current === 'ErrorOrAborted' ||
+          overlayStateRef.current === 'StreamingOverlay'
         ) {
+          aiOverlayState.setOverlayFocused(true);
           return;
         }
         void refreshActiveTabs();
@@ -201,11 +216,16 @@ export function AiOverlayWindowApp() {
             }
           })
           .catch(() => {});
+        aiOverlayState.setOverlayFocused(true);
         aiOverlayState.setOverlayState('Launcher');
-        setCmdAiMode(false);
+        const storeState = useAiOverlayStore.getState();
+        if (!storeState.regionCropBase64 && !storeState.quoteText) {
+          setCmdAiMode(false);
+        }
         setCmdQuery('');
         setAiSweepKey((k) => k + 1);
       } else if (payload?.mode === 'hidden') {
+        aiOverlayState.setOverlayFocused(true);
         aiOverlayState.setOverlayState('Idle');
       }
     }).then((fn) => {
@@ -247,6 +267,18 @@ export function AiOverlayWindowApp() {
       else unlistenReader = fn;
     });
 
+    void listenEvent('browser:region_captured', () => {
+      if (!cancelled) {
+        setCmdAiMode(true);
+        void aiOverlayApi
+          .setOverlayWindow({ mode: 'command_bar', opacity: 0.85 }, { suppressAutoFeedback: true })
+          .catch(() => {});
+      }
+    }).then((fn) => {
+      if (cancelled) fn();
+      else unlistenRegionCaptured = fn;
+    });
+
     return () => {
       cancelled = true;
       unlistenMode?.();
@@ -254,16 +286,26 @@ export function AiOverlayWindowApp() {
       unlistenTheme?.();
       unlistenTab?.();
       unlistenReader?.();
+      unlistenRegionCaptured?.();
     };
   }, [refreshActiveTabs]);
 
   useEffect(() => {
     document.title = 'Glance Overlay';
     const onKeyDown = (e: KeyboardEvent) => {
-      const isCtrlK = (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k';
+      const isCtrlK =
+        (e.ctrlKey || e.metaKey) && (e.key.toLowerCase() === 'k' || e.code === 'KeyK');
+      if (isCtrlK && !resultFocusedRef.current) {
+        e.preventDefault();
+        e.stopPropagation();
+        aiOverlayState.setOverlayFocused(true);
+        window.focus();
+        return;
+      }
       if (e.key === 'Escape' || isCtrlK) {
         e.preventDefault();
         e.stopPropagation();
+        aiOverlayState.setOverlayFocused(true);
         aiOverlayState.setOverlayState('Idle');
         void aiOverlayApi
           .setOverlayWindow({ mode: 'hidden', opacity: 0 }, { suppressAutoFeedback: true })
@@ -307,12 +349,16 @@ export function AiOverlayWindowApp() {
     let cancelled = false;
     let unlistenDismiss: (() => void) | undefined;
     void listenEvent<{ source?: string }>('ui:dismiss_ephemeral', (payload) => {
-      if (!cancelled && payload?.source !== 'ai_overlay' && aiStageRef.current !== 'status') {
-        aiOverlayState.setOverlayState('Idle');
-        void aiOverlayApi
-          .setOverlayWindow({ mode: 'hidden', opacity: 0 }, { suppressAutoFeedback: true })
-          .catch(() => {});
+      if (cancelled || payload?.source === 'ai_overlay') return;
+      if (hasAiReportOrProgressRef.current) {
+        aiOverlayState.setOverlayFocused(false);
+        return;
       }
+      aiOverlayState.setOverlayFocused(true);
+      aiOverlayState.setOverlayState('Idle');
+      void aiOverlayApi
+        .setOverlayWindow({ mode: 'hidden', opacity: 0 }, { suppressAutoFeedback: true })
+        .catch(() => {});
     }).then((fn) => {
       if (cancelled) fn();
       else unlistenDismiss = fn;
@@ -349,6 +395,17 @@ export function AiOverlayWindowApp() {
     setReaderTabId,
     refreshActiveTabs,
   });
+
+  const handleStartRegionCapture = useCallback(() => {
+    aiOverlayState.setOverlayFocused(true);
+    aiOverlayState.setOverlayState('Idle');
+    void aiOverlayApi
+      .setOverlayWindow({ mode: 'hidden', opacity: 0 }, { suppressAutoFeedback: true })
+      .catch(() => {});
+    void launcherApi
+      .startRegionCapture(activeTabId || undefined, { suppressAutoFeedback: true })
+      .catch(() => {});
+  }, [activeTabId, aiOverlayState]);
 
   const bindings: Unit6PublishingBindings = useMemo(
     () => ({
@@ -420,7 +477,15 @@ export function AiOverlayWindowApp() {
     tabs,
     setCmdAiMode,
     setAiSweepKey,
-    onClearCapturedClip: () => setCapturedClip(null),
+    onClearCapturedClip: () => {
+      setCapturedClip(null);
+      if (useAiOverlayStore.getState().regionCropBase64) {
+        aiOverlayState.setRegionCropBase64(null);
+        void launcherApi
+          .clearCapturedRegionHighlight(activeTabId || undefined, { suppressAutoFeedback: true })
+          .catch(() => {});
+      }
+    },
   });
 
   useAiOverlaySync({
@@ -534,7 +599,8 @@ export function AiOverlayWindowApp() {
         isDraggingAi={false}
         isProtectedActive={
           pageProtection.isBlockedDomain ||
-          (pageProtection.isSensitive && !protectedOneTimeAllowed)
+          ((pageProtection.isSensitive || aiOverlayState.overlayState === 'Protected') &&
+            !protectedOneTimeAllowed)
         }
         isResultReceded={!resultFocused}
         isRunningPlan={isRunningPlan}
@@ -550,7 +616,7 @@ export function AiOverlayWindowApp() {
         resultContent={resultContent}
         richEditorRef={richEditor.richEditorRef}
         setAiStage={setAiStage}
-        setCapturePane={() => {}}
+        setCapturePane={handleStartRegionCapture}
         setCmdAiMode={setCmdAiMode}
         setCmdQuery={setCmdQuery}
         setCmdSelectedIdx={setCmdSelectedIdx}

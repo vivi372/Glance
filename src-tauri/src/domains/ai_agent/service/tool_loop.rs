@@ -108,6 +108,15 @@ async fn wait_for_hitl_approval(
     cancel_rx: &mut watch::Receiver<bool>,
 ) -> Option<HitlResolutionInput> {
     let action_id = Uuid::new_v4().to_string();
+    let hitl_started = std::time::Instant::now();
+    crate::shared::logger::log_info(
+        task_id,
+        "ai_agent::tool_loop",
+        &format!(
+            "HITL 요청 발송 taskId={task_id} actionId={action_id} tool={tool} coord=({},{})",
+            coord.x, coord.y
+        ),
+    );
     let _ = deps
         .webview
         .show_ai_cursor(tab_id, coord.x, coord.y, "move", Some(target_label))
@@ -163,10 +172,24 @@ async fn wait_for_hitl_approval(
             security_reason,
         });
 
-    tokio::select! {
+    let result = tokio::select! {
         _ = wait_cancel(cancel_rx) => None,
         res = hrx => res.ok(),
-    }
+    };
+    let decision_label = match result.as_ref() {
+        Some(r) if r.decision == "reject" => "rejected",
+        Some(_) => "approved",
+        None => "aborted_by_user",
+    };
+    crate::shared::logger::log_info(
+        task_id,
+        "ai_agent::tool_loop",
+        &format!(
+            "HITL 응답 수신 taskId={task_id} decision={decision_label} waitMs={}",
+            hitl_started.elapsed().as_millis()
+        ),
+    );
+    result
 }
 
 async fn run_dom_action_with_limits(
@@ -176,13 +199,16 @@ async fn run_dom_action_with_limits(
     cancel_rx: &mut watch::Receiver<bool>,
     remaining_budget: Duration,
 ) -> AppResult<Option<crate::clients::webview::DomActionResult>> {
+    let tool_name = req.tool_name.clone();
+    let ai_id_log = req.ai_id.clone().unwrap_or_else(|| "-".to_string());
+    let started = std::time::Instant::now();
     let limit_ms = if req.tool_name == "wait_for" {
         req.timeout_ms.unwrap_or(5000).min(20_000)
     } else {
         4600
     };
     let effective_limit = Duration::from_millis(limit_ms).min(remaining_budget.max(Duration::from_millis(1)));
-    tokio::select! {
+    let outcome = tokio::select! {
         _ = wait_cancel(cancel_rx) => Ok(None),
         res = tokio::time::timeout(
             effective_limit,
@@ -191,7 +217,35 @@ async fn run_dom_action_with_limits(
             Ok(inner) => inner.map(Some),
             Err(_) => Err(AppError::ai_inline_timeout()),
         }
+    };
+    let ms = started.elapsed().as_millis();
+    match &outcome {
+        Ok(Some(res)) => {
+            crate::shared::logger::log_info(
+                tab_id,
+                "ai_agent::tool_loop",
+                &format!(
+                    "도구 DOM 실행 완료 tool={tool_name} aiId={ai_id_log} ok={} coord=({:?},{:?}) durationMs={ms}",
+                    res.ok, res.x, res.y
+                ),
+            );
+        }
+        Ok(None) => {
+            crate::shared::logger::log_warn(
+                tab_id,
+                "ai_agent::tool_loop",
+                &format!("도구 DOM 실행 중단 tool={tool_name} aiId={ai_id_log} durationMs={ms}"),
+            );
+        }
+        Err(err) => {
+            crate::shared::logger::log_warn(
+                tab_id,
+                "ai_agent::tool_loop",
+                &format!("도구 DOM 실행 오류 tool={tool_name} aiId={ai_id_log} err={} durationMs={ms}", err.code),
+            );
+        }
     }
+    outcome
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -270,6 +324,26 @@ pub(super) async fn execute_agent_tool(
         status: "running".to_string(),
         detail: Some(target_label.clone()),
     });
+
+    let coord_source = if matched_el.and_then(|el| el.bounds.as_ref()).is_some() {
+        "dom_bounds"
+    } else if args.get("x").and_then(|v| v.as_i64()).is_some()
+        && args.get("y").and_then(|v| v.as_i64()).is_some()
+    {
+        "args"
+    } else {
+        "default"
+    };
+    let resolved_coord = resolve_hitl_cursor_coord(matched_el, args);
+    let ai_id_log = args.get("aiId").and_then(|v| v.as_str()).unwrap_or("-");
+    crate::shared::logger::log_info(
+        task_id,
+        "ai_agent::tool_loop",
+        &format!(
+            "도구 실행 시작 taskId={task_id} tool={tool} aiId={ai_id_log} coordSource={coord_source} coord=({},{})",
+            resolved_coord.x, resolved_coord.y
+        ),
+    );
 
     let mut effective_text = args.get("text").and_then(|v| v.as_str()).map(ToString::to_string);
     let mut effective_value = args.get("value").and_then(|v| v.as_str()).map(ToString::to_string);
@@ -660,6 +734,14 @@ pub(super) async fn execute_agent_tool(
                     status: "retrying".to_string(),
                     detail: Some("비전 좌표 폴백 1회 시도".to_string()),
                 });
+                crate::shared::logger::log_info(
+                    task_id,
+                    "ai_agent::tool_loop",
+                    &format!(
+                        "비전 좌표 폴백 시도 taskId={task_id} tool={tool} coordSource=vision_fallback coord=({},{})",
+                        coord.x, coord.y
+                    ),
+                );
                 let coord_req = DomActionRequest {
                     tool_name: "click_element".to_string(),
                     ai_id: None,

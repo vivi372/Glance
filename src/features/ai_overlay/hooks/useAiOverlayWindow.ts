@@ -44,11 +44,8 @@ export function useAiOverlayWindow(): void {
     const currentLabel = (window as unknown as {
       __TAURI_INTERNALS__?: { metadata?: { currentWindow?: { label?: string } } };
     })?.__TAURI_INTERNALS__?.metadata?.currentWindow?.label;
-    if (
-      currentLabel === 'main' &&
-      overlayState !== 'Idle' &&
-      overlayState !== 'Launcher'
-    ) {
+    // main 창은 오버레이 창 모드 동기화를 경쟁 호출하지 않도록 차단한다 (ai_overlay 단일 주체)
+    if (currentLabel === 'main') {
       return;
     }
     if (

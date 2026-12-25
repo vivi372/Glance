@@ -55,6 +55,7 @@ export function AiFloatingOverlay({
   interviewPrompt,
   isDraggingAi,
   isProtectedActive,
+  isResultReceded = false,
   isRunningPlan,
   lastRunRef,
   mentionItems,
@@ -78,6 +79,7 @@ export function AiFloatingOverlay({
   setMentionSelectedIdx,
   setPlanSteps,
   setProtectedOneTimeAllowed,
+  setResultFocused,
   setStatusChecklistOpen,
   showToast,
   splitTabId,
@@ -218,12 +220,17 @@ export function AiFloatingOverlay({
       {aiStage !== 'closed' && (
         <div
           ref={aiContainerRef}
+          onMouseDown={() => {
+            if (isResultReceded) {
+              setResultFocused(true);
+            }
+          }}
           onClick={(e) => e.stopPropagation()}
           style={{
             ...aiPositionStyle,
             width: aiContainerWidth,
             maxWidth: 'calc(100vw - 24px)',
-            opacity: 1,
+            opacity: isResultReceded ? 0.38 : 1,
             transform: aiPos ? 'scale(1)' : 'translateX(-50%) scale(1)',
             transition: isDraggingAi
               ? 'none'

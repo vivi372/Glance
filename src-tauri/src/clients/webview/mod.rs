@@ -272,6 +272,12 @@ pub trait WebviewController: Send + Sync {
         payload: HitlPopoverRequest,
     ) -> AppResult<()>;
     async fn clear_ai_overlays(&self, webview_id: &str) -> AppResult<()>;
+    async fn start_region_capture(&self, _webview_id: &str) -> AppResult<()> {
+        Ok(())
+    }
+    async fn clear_captured_region_highlight(&self, _webview_id: &str) -> AppResult<()> {
+        Ok(())
+    }
 }
 
 

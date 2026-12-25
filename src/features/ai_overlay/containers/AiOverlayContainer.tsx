@@ -29,8 +29,6 @@ export function useAiOverlayLifecycle(): void {
         if (cancelled) return;
         if (payload?.mode === 'hidden') {
           setOverlayState('Idle');
-        } else if (payload?.mode) {
-          setOverlayState('Launcher');
         }
       }).then((fn) => {
         if (cancelled) fn();

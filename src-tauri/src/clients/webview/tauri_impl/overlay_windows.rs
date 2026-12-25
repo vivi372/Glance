@@ -29,6 +29,8 @@ pub(crate) static AI_OVERLAY_ATTACH_STATE: std::sync::Mutex<AiOverlayAttachState
 
 static LAST_DOCK_LOGICAL_SIZE: std::sync::Mutex<(f64, f64)> =
     std::sync::Mutex::new((360.0, 104.0));
+static LAST_OVERLAY_MODE: std::sync::Mutex<OverlayMode> =
+    std::sync::Mutex::new(OverlayMode::Hidden);
 
 #[cfg(test)]
 pub(crate) fn reset_ai_overlay_attach_state(rel_dx: i32, rel_dy: i32) {
@@ -116,6 +118,19 @@ impl TauriWebviewController {
         mode: OverlayMode,
         opacity: Option<f64>,
     ) -> AppResult<()> {
+        let prev_mode = LAST_OVERLAY_MODE
+            .lock()
+            .map(|mut g| {
+                let prev = *g;
+                *g = mode;
+                prev
+            })
+            .unwrap_or(OverlayMode::Hidden);
+        log_info(
+            "overlay",
+            "clients::webview",
+            &format!("오버레이 창 모드 전환 prevMode={prev_mode:?} nextMode={mode:?} opacity={opacity:?}"),
+        );
         let Some(overlay) = self.app_handle.get_webview_window("ai_overlay") else {
             log_warn(
                 "overlay",

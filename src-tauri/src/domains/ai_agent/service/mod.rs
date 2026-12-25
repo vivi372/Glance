@@ -623,6 +623,13 @@ impl AiAgentService {
         } else {
             false
         };
+        if sent {
+            crate::shared::logger::log_warn(
+                task_id,
+                "ai_agent::service",
+                &format!("taskId={task_id} stage=CancelTokenTriggered reason=abort_task"),
+            );
+        }
 
         if let Ok(mut iw) = self.controls.interview_waiters.lock() {
             iw.remove(task_id);
@@ -683,6 +690,8 @@ impl AiAgentService {
             .repo
             .append_message(&req.session_id, "user", req.text.trim(), None, false)
             .await?;
+
+        let _ = self.webview.clear_captured_region_highlight(&req.tab_id).await;
 
         let task_id = Uuid::new_v4().to_string();
         let (cancel_tx, cancel_rx) = watch::channel(false);
@@ -773,6 +782,14 @@ pub(super) fn emit_error_finish(
     stopped_step_id: Option<String>,
     err: AppError,
 ) {
+    crate::shared::logger::log_error(
+        task_id,
+        "ai_agent::service",
+        &format!(
+            "taskId={task_id} stage=ErrorOrAborted code={} reason={}",
+            err.code, err.message
+        ),
+    );
     let action_type = match err.code.as_str() {
         "AI_INLINE_UNAUTHORIZED" => Some("open_settings".to_string()),
         "AI_INLINE_RATE_LIMITED" | "AI_INLINE_TIMEOUT" => Some("retry".to_string()),

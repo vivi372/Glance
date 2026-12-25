@@ -114,6 +114,14 @@ export const launcherApi = {
     return invokeCommand<BrowserSuccessResponse>('browser_open_external', { url }, options);
   },
 
+  startRegionCapture(tabId?: string, options?: InvokeOptions<boolean>) {
+    return invokeCommand<boolean>('browser_start_region_capture', { tabId }, options);
+  },
+
+  clearCapturedRegionHighlight(tabId?: string, options?: InvokeOptions<boolean>) {
+    return invokeCommand<boolean>('browser_clear_captured_region_highlight', { tabId }, options);
+  },
+
   getSettings(options?: InvokeOptions<{ settings: AppSettingsDto }>) {
     return invokeCommand<{ settings: AppSettingsDto }>('settings_get_all', undefined, options);
   },

@@ -755,6 +755,48 @@ pub async fn browser_set_split_bars_visible(
     }
 }
 
+/// 활성 탭 웹뷰에서 AI 영역 캡처 선택 오버레이를 시작한다.
+#[tauri::command]
+pub async fn browser_start_region_capture(
+    state: State<'_, AppState>,
+    tab_id: Option<String>,
+) -> AppResult<bool> {
+    let trace_id = Uuid::new_v4().to_string();
+    let started = Instant::now();
+    let params = format!("tabId={tab_id:?}");
+    match state.browser.start_region_capture(tab_id).await {
+        Ok(ok) => {
+            log_ipc_ok(&trace_id, "browser::controller", "browser_start_region_capture", &params, &format!("ok={ok}"), started.elapsed().as_millis());
+            Ok(ok)
+        }
+        Err(err) => {
+            log_ipc_err(&trace_id, "browser::controller", "browser_start_region_capture", &params, &err, started.elapsed().as_millis());
+            Err(err)
+        }
+    }
+}
+
+/// 활성 탭 웹뷰에 남아 있는 AI 영역 캡처 잔류 강조 프레임을 해제한다.
+#[tauri::command]
+pub async fn browser_clear_captured_region_highlight(
+    state: State<'_, AppState>,
+    tab_id: Option<String>,
+) -> AppResult<bool> {
+    let trace_id = Uuid::new_v4().to_string();
+    let started = Instant::now();
+    let params = format!("tabId={tab_id:?}");
+    match state.browser.clear_captured_region_highlight(tab_id).await {
+        Ok(ok) => {
+            log_ipc_ok(&trace_id, "browser::controller", "browser_clear_captured_region_highlight", &params, &format!("ok={ok}"), started.elapsed().as_millis());
+            Ok(ok)
+        }
+        Err(err) => {
+            log_ipc_err(&trace_id, "browser::controller", "browser_clear_captured_region_highlight", &params, &err, started.elapsed().as_millis());
+            Err(err)
+        }
+    }
+}
+
 pub mod extras;
 pub use extras::*;
 

@@ -627,6 +627,8 @@ pub fn run() {
             domains::browser::controller::browser_sync_dock_window,
             domains::browser::controller::browser_sync_fx_overlay,
             domains::browser::controller::browser_set_split_bars_visible,
+            domains::browser::controller::browser_start_region_capture,
+            domains::browser::controller::browser_clear_captured_region_highlight,
             domains::ai_agent::controller::ai_set_overlay_window,
             domains::ai_agent::controller::ai_get_active_session,
             domains::ai_agent::controller::ai_reset_session,

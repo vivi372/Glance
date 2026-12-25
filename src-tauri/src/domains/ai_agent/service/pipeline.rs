@@ -24,7 +24,7 @@ use crate::domains::context::service::{CollectedTabContext, ContextService};
 use crate::domains::security::service::SecurityService;
 use crate::domains::settings::service::{ProviderConfigDto, ProviderRole, SettingsService};
 use crate::shared::error::{AppError, AppResult};
-use crate::shared::logger::{log_error, log_info};
+use crate::shared::logger::{log_error, log_info, log_warn};
 
 pub(super) struct PipelineDeps {
     pub(super) repo: Arc<AiAgentRepository>,
@@ -96,6 +96,11 @@ pub(super) async fn run_task_pipeline(
             .await
         {
             Ok(Some(reason)) => {
+                log_warn(
+                    &trace_id,
+                    "ai_agent::service",
+                    &format!("taskId={task_id} stage=SecurityGate code=PROTECTED reason={reason}"),
+                );
                 let _ = deps
                     .repo
                     .update_message_result(&assistant_msg.id, "", true)
@@ -122,6 +127,14 @@ pub(super) async fn run_task_pipeline(
                 return;
             }
             Err(blocked_err) => {
+                log_warn(
+                    &trace_id,
+                    "ai_agent::service",
+                    &format!(
+                        "taskId={task_id} stage=SecurityGate code={} reason={}",
+                        blocked_err.code, blocked_err.message
+                    ),
+                );
                 let _ = deps
                     .repo
                     .update_message_result(&assistant_msg.id, "", true)
@@ -166,6 +179,11 @@ pub(super) async fn run_task_pipeline(
             .await
         {
             Ok(Some(reason)) => {
+                log_warn(
+                    &trace_id,
+                    "ai_agent::service",
+                    &format!("taskId={task_id} stage=SecurityGate code=PROTECTED reason={reason}"),
+                );
                 // 1단계 Auto-Pause 발동 -> 수집 결과 폐기 및 중단
                 let _ = deps
                     .repo
@@ -193,6 +211,14 @@ pub(super) async fn run_task_pipeline(
                 return;
             }
             Err(blocked_err) => {
+                log_warn(
+                    &trace_id,
+                    "ai_agent::service",
+                    &format!(
+                        "taskId={task_id} stage=SecurityGate code={} reason={}",
+                        blocked_err.code, blocked_err.message
+                    ),
+                );
                 let _ = deps
                     .repo
                     .update_message_result(&assistant_msg.id, "", true)
@@ -1561,6 +1587,11 @@ pub(super) async fn run_task_pipeline(
                 return;
             }
             Ok(StreamFinishReason::Aborted) => {
+                log_warn(
+                    &trace_id,
+                    "ai_agent::service",
+                    &format!("taskId={task_id} stage=StreamAborted reason=cancelled_or_aborted"),
+                );
                 let _ = deps.webview.clear_ai_overlays(&current_tab_id).await;
                 if let Some(cur_step) = active_plan_steps.get(plan_step_idx) {
                     stopped_step_id = Some(cur_step.id.clone());

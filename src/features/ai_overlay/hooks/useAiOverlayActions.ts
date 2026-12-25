@@ -1,4 +1,6 @@
 import { useCallback, useRef } from 'react';
+import { launcherApi } from '../../../shared/api/launcherApi';
+import { isTauriRuntime } from '../../../shared/utils/runtime';
 import type { Unit6PublishingBindings } from '../../../shared/types/publishingBindings';
 
 interface UseAiOverlayActionsOptions {
@@ -124,6 +126,11 @@ export function useAiOverlayActions({
 
   const handleResetAiConversation = useCallback(() => {
     void bindings?.aiOverlay?.onResetSession?.();
+    if (isTauriRuntime()) {
+      void launcherApi
+        .clearCapturedRegionHighlight(activeTabId || undefined, { suppressAutoFeedback: true })
+        .catch(() => {});
+    }
     clearTimers();
     setAiCursor(null);
     setInlineApproval(null);
@@ -138,6 +145,7 @@ export function useAiOverlayActions({
     showToast('새 대화를 시작했습니다.');
   }, [
     activateAiMode,
+    activeTabId,
     bindings,
     clearRichEditor,
     clearTimers,

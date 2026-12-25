@@ -241,7 +241,14 @@ export function useGlobalShellShortcuts(opts: UseGlobalShellShortcutsOptions): v
       }
 
       if (e.ctrlKey || e.metaKey) {
-        const key = e.key.toLowerCase();
+        const codeMap: Record<string, string> = {
+          KeyK: 'k', KeyL: 'l', KeyT: 't', KeyW: 'w',
+          KeyJ: 'j', KeyF: 'f', KeyR: 'r', KeyP: 'p',
+          KeyS: 's', KeyD: 'd', Backslash: '\\',
+          Equal: '=', Minus: '-', Digit0: '0', Tab: 'tab',
+        };
+        const rawKey = e.key.toLowerCase();
+        const key = codeMap[e.code] ?? rawKey;
         if (key === 'k') {
           e.preventDefault();
           if (bindings?.isTauri && bindings?.aiOverlay) {

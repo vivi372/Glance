@@ -399,6 +399,11 @@ impl TauriWebviewController {
                                                     .and_then(|n| n.as_u64())
                                                     .unwrap_or(0)
                                                     as u32;
+                                                crate::shared::logger::log_info(
+                                                    "capture",
+                                                    "clients::webview",
+                                                    &format!("region-captured WebMessageReceived tabId={tab_for_wm} x={x} y={y} size={width}x{height}"),
+                                                );
                                                 if width > 0 && height > 0 {
                                                     let app_clone = app_for_wm.clone();
                                                     let tab_clone = tab_for_wm.clone();
@@ -414,10 +419,26 @@ impl TauriWebviewController {
                                                         let b64 = if png_bytes.is_empty() {
                                                             String::new()
                                                         } else {
-                                                            crop_region_to_base64(
+                                                            match crop_region_to_base64(
                                                                 &png_bytes, x, y, width, height,
-                                                            )
-                                                            .unwrap_or_default()
+                                                            ) {
+                                                                Ok(encoded) => {
+                                                                    crate::shared::logger::log_info(
+                                                                        "capture",
+                                                                        "clients::webview",
+                                                                        &format!("영역 크롭 완료 tabId={tab_clone} b64Len={} size={width}x{height}", encoded.len()),
+                                                                    );
+                                                                    encoded
+                                                                }
+                                                                Err(err) => {
+                                                                    crate::shared::logger::log_warn(
+                                                                        "capture",
+                                                                        "clients::webview",
+                                                                        &format!("영역 크롭 실패 tabId={tab_clone} reason={}", err.message),
+                                                                    );
+                                                                    String::new()
+                                                                }
+                                                            }
                                                         };
                                                         if let Ok(guard) = hooks_clone.read() {
                                                             if let Some(hooks) = guard.as_ref() {

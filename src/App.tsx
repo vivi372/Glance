@@ -6,6 +6,7 @@ import type { Unit6PublishingBindings } from '@shared/types/publishingBindings';
 import { FeedbackHost } from '@shared/ui/FeedbackHost';
 import { isTauriRuntime } from '@shared/utils/runtime';
 import { AppShell } from './AppShell';
+import { aiOverlayApi } from './features/ai_overlay/api/aiOverlayApi';
 import { useAiOverlayLifecycle } from './features/ai_overlay/containers/AiOverlayContainer';
 import { useAiCommandBar } from './features/ai_overlay/hooks/useAiCommandBar';
 import { useAiPlanAndInterview } from './features/ai_overlay/hooks/useAiPlanAndInterview';
@@ -251,7 +252,19 @@ export function App() {
         onAbortTask: () => guardTauri(() => aiCommandBar.abortTask()),
         onRetryLastMessage: () => guardTauri(() => aiCommandBar.retryLastMessage()),
         onSetOverlayFocused: (focused) => useAiOverlayStore.getState().setOverlayFocused(focused),
-        onSetOverlayState: (state) => useAiOverlayStore.getState().setOverlayState(state),
+        onSetOverlayState: (state) => {
+          useAiOverlayStore.getState().setOverlayState(state);
+          if (isTauriRuntime()) {
+            void aiOverlayApi
+              .setOverlayWindow(
+                state === 'Idle'
+                  ? { mode: 'hidden', opacity: 0 }
+                  : { mode: 'command_bar', opacity: 0.85 },
+                { suppressAutoFeedback: true },
+              )
+              .catch(() => {});
+          }
+        },
         onOpenSettings: () => {
           if (activeTabId) {
             guardTauri(() => dockNav.navigate('glance://settings', activeTabId));

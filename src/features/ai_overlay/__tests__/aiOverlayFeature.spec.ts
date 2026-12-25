@@ -413,4 +413,26 @@ describe('ai_overlay feature: API, window mode & store', () => {
       opacity: 0.85,
     });
   });
+
+  it('Protected 상태에서 applyTaskFinished(aborted)가 도착해도 Protected를 유지하고, 일반 상태는 ErrorOrAborted로 전환한다', () => {
+    const store = useAiOverlayStore.getState();
+    store.reset();
+    store.setOverlayState('Protected');
+    store.applyTaskFinished({
+      taskId: 'task-prot',
+      sessionId: 'sess-1',
+      messageId: 'msg-1',
+      outcome: 'aborted',
+    });
+    expect(useAiOverlayStore.getState().overlayState).toBe('Protected');
+
+    store.setOverlayState('Collecting');
+    store.applyTaskFinished({
+      taskId: 'task-err',
+      sessionId: 'sess-1',
+      messageId: 'msg-2',
+      outcome: 'aborted',
+    });
+    expect(useAiOverlayStore.getState().overlayState).toBe('ErrorOrAborted');
+  });
 });

@@ -138,6 +138,7 @@
 
   let selectionHost = null;
   let activeCaptureHost = null;
+  let activeCaptureHighlightHost = null;
   let currentTheme = window.__GLANCE_RESOLVED_THEME__ || ('__GLANCE_THEME__' === 'dark' ? 'dark' : 'light');
 
   const getSelectionColors = () =>
@@ -223,7 +224,40 @@
     selectionHost = host;
   });
 
+  function clearCapturedRegionHighlight() {
+    if (activeCaptureHighlightHost && activeCaptureHighlightHost.parentNode) {
+      activeCaptureHighlightHost.parentNode.removeChild(activeCaptureHighlightHost);
+    }
+    activeCaptureHighlightHost = null;
+  }
+
+  function showCapturedRegionHighlight(docLeft, docTop, width, height) {
+    clearCapturedRegionHighlight();
+    const host = document.createElement('div');
+    activeCaptureHighlightHost = host;
+    host.style.position = 'absolute';
+    host.style.left = `${docLeft}px`;
+    host.style.top = `${docTop}px`;
+    host.style.width = `${width}px`;
+    host.style.height = `${height}px`;
+    host.style.zIndex = '2147483646';
+    host.style.pointerEvents = 'none';
+    host.style.borderRadius = '14px';
+    host.style.border = '2px solid rgba(56, 189, 248, 0.92)';
+    host.style.background = 'rgba(56, 189, 248, 0.14)';
+    host.style.boxShadow =
+      '0 0 0 1px rgba(59, 130, 246, 0.45), 0 0 18px rgba(56, 189, 248, 0.42), inset 0 0 14px rgba(56, 189, 248, 0.14)';
+    host.style.transition = 'background 180ms ease-out, box-shadow 220ms ease-out';
+    document.documentElement.appendChild(host);
+    setTimeout(() => {
+      if (activeCaptureHighlightHost === host) {
+        host.style.background = 'rgba(56, 189, 248, 0.05)';
+      }
+    }, 180);
+  }
+
   function startRegionCapture() {
+    clearCapturedRegionHighlight();
     if (activeCaptureHost && activeCaptureHost.parentNode) {
       activeCaptureHost.parentNode.removeChild(activeCaptureHost);
     }
@@ -237,13 +271,16 @@
     const backdrop = document.createElement('div');
     backdrop.style.position = 'fixed';
     backdrop.style.inset = '0';
-    backdrop.style.background = 'rgba(0,0,0,0.25)';
+    backdrop.style.background = 'rgba(15, 23, 42, 0.28)';
     backdrop.style.cursor = 'crosshair';
 
     const box = document.createElement('div');
     box.style.position = 'fixed';
-    box.style.border = '2px solid #60a5fa';
-    box.style.background = 'rgba(96,165,250,0.15)';
+    box.style.borderRadius = '14px';
+    box.style.border = '2px solid rgba(56, 189, 248, 0.95)';
+    box.style.background = 'rgba(56, 189, 248, 0.08)';
+    box.style.boxShadow =
+      '0 0 0 1px rgba(59, 130, 246, 0.6), 0 0 22px rgba(56, 189, 248, 0.55), 0 0 0 9999px rgba(15, 23, 42, 0.36)';
     box.style.display = 'none';
     backdrop.appendChild(box);
     shadow.appendChild(backdrop);
@@ -257,6 +294,7 @@
       dragging = true;
       startX = e.clientX;
       startY = e.clientY;
+      backdrop.style.background = 'transparent';
       box.style.left = `${startX}px`;
       box.style.top = `${startY}px`;
       box.style.width = '0px';
@@ -287,6 +325,8 @@
       if (activeCaptureHost === host) activeCaptureHost = null;
       if (width >= 8 && height >= 8) {
         const dpr = window.devicePixelRatio || 1;
+        const docLeft = Math.round(x + window.scrollX);
+        const docTop = Math.round(y + window.scrollY);
         window.chrome?.webview?.postMessage?.(
           JSON.stringify({
             type: 'glance-region-captured',
@@ -297,6 +337,9 @@
             height: Math.round(height * dpr),
           }),
         );
+        setTimeout(() => {
+          showCapturedRegionHighlight(docLeft, docTop, width, height);
+        }, 80);
       }
     });
 
@@ -408,6 +451,7 @@
     collectDomAndText,
     showCaptureMask,
     startRegionCapture,
+    clearCapturedRegionHighlight,
     sendDomToHost,
     sendHtmlToHost,
   };

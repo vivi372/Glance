@@ -1,6 +1,7 @@
 use tauri::{AppHandle, Manager};
 
 use crate::shared::error::AppResult;
+use crate::shared::logger::{log_info, log_warn};
 
 /// 메인 창 DirectComposition/WebView2 콘텐츠를 캡처하고 대상 자식 웹뷰 영역으로 크롭한 PNG 바이트를 반환한다.
 pub(super) async fn capture_webview_png_with_mask(
@@ -11,6 +12,11 @@ pub(super) async fn capture_webview_png_with_mask(
     if apply_mask {
         if let Some(wv) = app_handle.get_webview(webview_id) {
             let _ = wv.eval("window.__GLANCE_COLLECT_API__?.showCaptureMask?.(50);");
+            log_info(
+                "capture",
+                "clients::webview",
+                &format!("showCaptureMask(50) 실행 webviewId={webview_id}"),
+            );
             tokio::time::sleep(std::time::Duration::from_millis(10)).await;
         }
     }
@@ -35,7 +41,8 @@ pub(super) async fn capture_webview_png_with_mask(
         });
         let hwnd_raw = main_hwnd.0 as isize;
         let _ = scale;
-        return tokio::task::spawn_blocking(move || {
+        let webview_id_log = webview_id.to_string();
+        let bytes = tokio::task::spawn_blocking(move || {
             use std::io::Cursor;
             use windows_sys::Win32::Foundation::RECT;
             use windows_sys::Win32::Graphics::Gdi::{
@@ -146,6 +153,23 @@ pub(super) async fn capture_webview_png_with_mask(
         })
         .await
         .unwrap_or_default();
+        if bytes.is_empty() {
+            log_warn(
+                "capture",
+                "clients::webview",
+                &format!("CapturePreview 실패 webviewId={webview_id_log} reason=empty_png"),
+            );
+        } else {
+            log_info(
+                "capture",
+                "clients::webview",
+                &format!(
+                    "CapturePreview 완료 webviewId={webview_id_log} bytes={} crop={crop_rect:?}",
+                    bytes.len()
+                ),
+            );
+        }
+        return bytes;
     }
     #[cfg(not(windows))]
     {

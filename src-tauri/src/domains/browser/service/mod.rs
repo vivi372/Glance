@@ -734,6 +734,7 @@ impl BrowserService {
         if let Some(prev_id) = prev_active.filter(|id| {
             id != tab_id && !(split_enabled_now && split_tab_id_opt.as_deref() == Some(id.as_str()))
         }) {
+            let _ = self.webview.clear_captured_region_highlight(&prev_id).await;
             let _ = self.webview.set_webview_visible(&prev_id, false).await;
         }
 
@@ -828,6 +829,7 @@ impl BrowserService {
 
     pub async fn navigate(&self, tab_id: &str, input: &str) -> AppResult<String> {
         self.on_user_gesture(tab_id);
+        let _ = self.webview.clear_captured_region_highlight(tab_id).await;
         let search_engine = self.repo.get_default_search_engine().await?;
         let resolved_url = resolve_navigation_input(input, &search_engine)?;
         self.repo.update_tab_url(tab_id, &resolved_url).await?;
@@ -1222,6 +1224,33 @@ impl BrowserService {
     ) -> AppResult<bool> {
         self.webview.sync_fx_overlay_mode(mode).await?;
         Ok(mode != crate::clients::webview::FxOverlayMode::Hidden)
+    }
+
+    /// 활성(또는 지정된) 탭 웹뷰에서 AI 영역 캡처 선택 오버레이를 시작한다.
+    pub async fn start_region_capture(&self, tab_id: Option<String>) -> AppResult<bool> {
+        let target_id = match tab_id.filter(|s| !s.trim().is_empty()) {
+            Some(id) => id,
+            None => self
+                .state
+                .lock()
+                .ok()
+                .and_then(|g| g.active_tab_id.clone())
+                .ok_or_else(|| AppError::validation_failed("활성 탭이 없습니다."))?,
+        };
+        self.webview.start_region_capture(&target_id).await?;
+        Ok(true)
+    }
+
+    /// 활성(또는 지정된) 탭 웹뷰에 남아 있는 영역 캡처 잔류 강조 프레임을 해제한다.
+    pub async fn clear_captured_region_highlight(&self, tab_id: Option<String>) -> AppResult<bool> {
+        let target_id = match tab_id.filter(|s| !s.trim().is_empty()) {
+            Some(id) => Some(id),
+            None => self.state.lock().ok().and_then(|g| g.active_tab_id.clone()),
+        };
+        if let Some(id) = target_id {
+            self.webview.clear_captured_region_highlight(&id).await?;
+        }
+        Ok(true)
     }
 
     /// 백엔드 단일 진실(tabs/groups/activeTab/splitState/readerTabId/preview/history) 스냅샷을 `main`·`dock`에 직접 브로드캐스트한다.

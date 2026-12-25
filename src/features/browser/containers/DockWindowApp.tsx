@@ -98,6 +98,7 @@ export function DockWindowApp() {
   const addressInputRef = useRef<HTMLInputElement | null>(null);
   const dockMeasureRef = useRef<HTMLDivElement | null>(null);
   const lastDockSyncRef = useRef<{ w: number; h: number; visible: boolean } | null>(null);
+  const lastOverlayHiddenAtRef = useRef<number>(0);
 
   // ··· 더보기 메뉴와 주소창 복수 자동완성 상호 배타 규칙
   const setDockExpanded = useCallback((next: boolean | ((prev: boolean) => boolean)) => {
@@ -272,6 +273,9 @@ export function DockWindowApp() {
       });
       const u4 = await listenEvent<{ mode?: string }>('ai:overlay_mode_changed', (payload) => {
         if (cancelled) return;
+        if (payload?.mode === 'hidden') {
+          lastOverlayHiddenAtRef.current = Date.now();
+        }
         setDockState((prev) => ({
           ...prev,
           overlayState: payload?.mode === 'hidden' ? 'Idle' : 'Launcher',
@@ -540,7 +544,12 @@ export function DockWindowApp() {
         return;
       }
       if (e.ctrlKey || e.metaKey) {
-        const lower = e.key.toLowerCase();
+        const codeMap: Record<string, string> = {
+          KeyK: 'k', KeyL: 'l', KeyT: 't', KeyW: 'w',
+          KeyJ: 'j', KeyF: 'f', KeyR: 'r', KeyD: 'd', Tab: 'tab',
+        };
+        const rawLower = e.key.toLowerCase();
+        const lower = codeMap[e.code] ?? rawLower;
         if (lower === 'l') {
           e.preventDefault();
           setDockExpanded(true);
@@ -558,7 +567,7 @@ export function DockWindowApp() {
         if (['k', 't', 'w', 'j', 'r', 'd', 'tab'].includes(lower)) {
           e.preventDefault();
           void emitTo('main', 'browser:shortcut_forwarded', {
-            key: e.key,
+            key: lower === 'tab' ? 'Tab' : lower,
             ctrlKey: true,
             shiftKey: e.shiftKey,
           }).catch(() => {});
@@ -626,6 +635,9 @@ export function DockWindowApp() {
         onRetryLastMessage: () => {},
         onOpenSettings: () => sendMainCommand('openInternalTab', 'settings'),
         onSetOverlayState: (state) => {
+          if (state !== 'Idle' && Date.now() - lastOverlayHiddenAtRef.current < 350) {
+            return;
+          }
           void invokeCommand(
             'ai_set_overlay_window',
             state === 'Idle'
@@ -684,6 +696,9 @@ export function DockWindowApp() {
 
   const handleSetAiStageFromDock = useCallback((stage: string) => {
     if (stage === 'command') {
+      if (Date.now() - lastOverlayHiddenAtRef.current < 350) {
+        return;
+      }
       void invokeCommand(
         'ai_set_overlay_window',
         { mode: 'command_bar', opacity: 0.85 },
