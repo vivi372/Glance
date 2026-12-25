@@ -113,3 +113,79 @@ async fn 사중보안_1_2단계_민감페이지_일회허용_마스킹_및_예�
         })
     ));
 }
+
+#[tokio::test]
+async fn check_page_protection_distinguishes_sensitive_blocked_normal_and_override() {
+    let pool = init_in_memory_pool().await;
+    assert!(pool.is_ok());
+    let Ok(pool) = pool else { return };
+
+    let service = SecurityService::new(SecurityRepository::new(pool));
+
+    // 1. 일반 URL
+    let normal = service
+        .check_page_protection("tab-1", "https://docs.example.com/guide")
+        .await
+        .expect("normal");
+    assert!(!normal.is_sensitive);
+    assert!(!normal.is_blocked_domain);
+    assert!(!normal.has_temporary_override);
+
+    // 2. 민감 경로(/login, /payment) 및 결제 도메인(toss.im, stripe.com)
+    for url in [
+        "https://example.com/login",
+        "https://shop.example.com/payment/step1",
+        "https://pay.toss.im/checkout",
+        "https://checkout.stripe.com/c/pay",
+    ] {
+        let sensitive = service
+            .check_page_protection("tab-1", url)
+            .await
+            .expect("sensitive");
+        assert!(sensitive.is_sensitive, "expected sensitive for {url}");
+        assert!(!sensitive.is_blocked_domain);
+        assert!(!sensitive.has_temporary_override);
+        assert!(sensitive.reason.is_some());
+    }
+
+    // 3. [1회 허용] 부여 후 동일 URL에서는 has_temporary_override = true, URL 변경/초기화 시 false
+    let _ = service
+        .check_page_protection("tab-1", "https://example.com/login")
+        .await
+        .expect("precheck");
+    let _ = service.grant_sensitive_override("tab-1");
+    let overridden = service
+        .check_page_protection("tab-1", "https://example.com/login")
+        .await
+        .expect("overridden");
+    assert!(overridden.is_sensitive);
+    assert!(overridden.has_temporary_override);
+
+    let moved_url = service
+        .check_page_protection("tab-1", "https://shop.example.com/payment/step1")
+        .await
+        .expect("moved_url");
+    assert!(moved_url.is_sensitive);
+    assert!(!moved_url.has_temporary_override);
+
+    let _ = service.grant_sensitive_override("tab-1");
+    service.clear_all_sensitive_overrides();
+    let cleared = service
+        .check_page_protection("tab-1", "https://shop.example.com/payment/step1")
+        .await
+        .expect("cleared");
+    assert!(cleared.is_sensitive);
+    assert!(!cleared.has_temporary_override);
+
+    // 4. 차단 도메인(blocked_domains)
+    service
+        .upsert_blocked_domain("secret.internal", true)
+        .await
+        .expect("upsert");
+    let blocked = service
+        .check_page_protection("tab-1", "https://app.secret.internal/dashboard")
+        .await
+        .expect("blocked");
+    assert!(blocked.is_blocked_domain);
+    assert!(blocked.reason.is_some());
+}

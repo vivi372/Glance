@@ -1,0 +1,522 @@
+use std::sync::Arc;
+use tauri::webview::PageLoadEvent;
+use tauri::{Emitter, LogicalPosition, LogicalSize, Manager, Url, WebviewBuilder, WebviewUrl};
+use uuid::Uuid;
+
+use super::capture::capture_region_jpeg_base64_with_mask;
+use super::scripts::{
+    build_boost_injection_script, AGENT_CURSOR_HITL_SCRIPT_TEMPLATE,
+    CONTEXT_COLLECT_SCRIPT_TEMPLATE, CONTEXT_MENU_SCRIPT_TEMPLATE,
+    SHORTCUT_FORWARD_SCRIPT_TEMPLATE,
+};
+use super::tab_requests::{handle_glance_cmd_navigation, handle_web_resource_request, NavCmdContext};
+use super::{offset_below_header, TauriWebviewController};
+use crate::clients::webview::{RawDomContext, ViewportBounds};
+use crate::shared::error::{AppError, AppResult};
+
+pub(crate) fn is_allowed_new_window_scheme(url: &str) -> bool {
+    let lower = url.trim().to_ascii_lowercase();
+    lower.starts_with("http://") || lower.starts_with("https://") || lower == "about:blank"
+}
+
+fn is_oauth_popup_url(url: &str) -> bool {
+    let lower = url.to_ascii_lowercase();
+    lower.contains("oauth")
+        || lower.contains("accounts.google.com")
+        || lower.contains("login.microsoftonline.com")
+        || lower.contains("github.com/login")
+        || lower.contains("appleid.apple.com")
+}
+
+impl TauriWebviewController {
+    pub(super) async fn ensure_tab_webview_impl(
+        &self,
+        webview_id: &str,
+        url: &str,
+        bounds: ViewportBounds,
+        visible: bool,
+    ) -> AppResult<bool> {
+        let bounds = offset_below_header(bounds);
+        let _create_guard = self.webview_create_lock.lock().await;
+        if let Some(existing) = self.child_webview(webview_id) {
+            let _ = existing.set_position(LogicalPosition::new(bounds.x, bounds.y));
+            let _ = existing.set_size(LogicalSize::new(bounds.width, bounds.height));
+            if visible {
+                let _ = existing.show();
+            } else {
+                let _ = existing.hide();
+            }
+            return Ok(false);
+        }
+
+        let parsed = Url::parse(url)
+            .map_err(|_| AppError::browser_invalid_url("올바르지 않은 페이지 주소입니다."))?;
+        let main_win = self.main_window()?;
+
+        if let Ok(mut hosts) = self.tab_hosts.write() {
+            hosts.insert(
+                webview_id.to_string(),
+                parsed.host_str().unwrap_or_default().to_string(),
+            );
+        }
+
+        let ctx_token = Uuid::new_v4().to_string();
+        let initial_theme = self.current_theme();
+        let boost_script = build_boost_injection_script(&self.boosts);
+        let init_script = format!(
+            "{}\n{}\n{}\n{}\n{}",
+            CONTEXT_MENU_SCRIPT_TEMPLATE
+                .replace("__GLANCE_CTX_TOKEN__", &ctx_token)
+                .replace("__GLANCE_THEME__", &initial_theme),
+            CONTEXT_COLLECT_SCRIPT_TEMPLATE
+                .replace("__GLANCE_CTX_TOKEN__", &ctx_token)
+                .replace("__GLANCE_THEME__", &initial_theme),
+            AGENT_CURSOR_HITL_SCRIPT_TEMPLATE
+                .replace("__GLANCE_CTX_TOKEN__", &ctx_token)
+                .replace("__GLANCE_THEME__", &initial_theme),
+            SHORTCUT_FORWARD_SCRIPT_TEMPLATE.replace("__GLANCE_CTX_TOKEN__", &ctx_token),
+            boost_script
+        );
+
+        if let Ok(mut tokens) = self.tab_ctx_tokens.write() {
+            tokens.insert(webview_id.to_string(), ctx_token.clone());
+        }
+
+        let nav_ctx = Arc::new(NavCmdContext {
+            app: self.app_handle.clone(),
+            tab_id: webview_id.to_string(),
+            ctx_token: ctx_token.clone(),
+            hooks: Arc::clone(&self.hooks),
+            pending_dom: Arc::clone(&self.pending_dom_collect),
+            pending_actions: Arc::clone(&self.pending_dom_actions),
+            pending_diffs: Arc::clone(&self.pending_dom_diffs),
+        });
+        let nav_ctx_for_req = Arc::clone(&nav_ctx);
+        let nav_ctx_for_wm = Arc::clone(&nav_ctx);
+        let hosts_for_nav = Arc::clone(&self.tab_hosts);
+
+        let hooks_for_load = Arc::clone(&self.hooks);
+        let tab_for_load = webview_id.to_string();
+        let ctx_token_for_load = ctx_token.clone();
+        let theme_for_load = Arc::clone(&self.resolved_theme);
+
+        let hosts_for_req = Arc::clone(&self.tab_hosts);
+        let ctx_token_for_wm = ctx_token;
+        let pending_find_for_wm = Arc::clone(&self.pending_find_results);
+        let pending_html_for_wm = Arc::clone(&self.pending_html_collect);
+        let pending_dom_for_wm = Arc::clone(&self.pending_dom_collect);
+        let hooks_for_wm = Arc::clone(&self.hooks);
+        let app_for_wm = self.app_handle.clone();
+        let tab_for_wm = webview_id.to_string();
+        let app_wv2 = self.app_handle.clone();
+        let tab_wv2 = webview_id.to_string();
+        let hooks_for_dl = Arc::clone(&self.hooks);
+        let tab_for_dl = webview_id.to_string();
+        let initial_bg = if self.current_theme() == "dark" {
+            tauri::window::Color(20, 20, 19, 255)
+        } else {
+            tauri::window::Color(244, 244, 242, 255)
+        };
+
+        let builder = WebviewBuilder::new(webview_id, WebviewUrl::External(parsed))
+            .background_color(initial_bg)
+            .initialization_script(&init_script)
+            .on_navigation(move |nav_url| {
+                if nav_url.scheme() == "glance-cmd" {
+                    handle_glance_cmd_navigation(&nav_url, &nav_ctx);
+                    return false;
+                }
+
+                if let Ok(mut hosts) = hosts_for_nav.write() {
+                    hosts.insert(
+                        nav_ctx.tab_id.clone(),
+                        nav_url.host_str().unwrap_or_default().to_string(),
+                    );
+                }
+
+                if let Ok(guard) = nav_ctx.hooks.read() {
+                    if let Some(hooks) = guard.as_ref() {
+                        hooks.on_navigation_started(&nav_ctx.tab_id, nav_url.as_str());
+                        return true;
+                    }
+                }
+                let _ = nav_ctx.app.emit(
+                    "browser:navigation_updated",
+                    serde_json::json!({
+                        "tabId": nav_ctx.tab_id,
+                        "url": nav_url.as_str(),
+                        "title": nav_url.host_str().unwrap_or("페이지"),
+                        "isLoading": true,
+                        "canGoBack": false,
+                        "canGoForward": false
+                    }),
+                );
+                true
+            })
+            .on_page_load(move |webview, payload| {
+                if matches!(payload.event(), PageLoadEvent::Finished) {
+                    if let Ok(guard) = hooks_for_load.read() {
+                        if let Some(hooks) = guard.as_ref() {
+                            hooks.on_navigation_finished(&tab_for_load, payload.url().as_str());
+                        }
+                    }
+                    let title_script = format!(
+                        r#"(function(){{
+  var tok = '{tok}';
+  var send = function(){{
+    var t = (document.title || '').trim();
+    if (!t) return;
+    if (window.__GLANCE_LAST_TITLE__ === t && window.__GLANCE_LAST_URL__ === window.location.href) return;
+    window.__GLANCE_LAST_TITLE__ = t;
+    window.__GLANCE_LAST_URL__ = window.location.href;
+    var img = new Image();
+    img.src = 'https://glance-title.invalid/?token=' + encodeURIComponent(tok) + '&title=' + encodeURIComponent(t) + '&url=' + encodeURIComponent(window.location.href);
+  }};
+  send();
+  if (!window.__GLANCE_TITLE_OBS__) {{
+    window.__GLANCE_TITLE_OBS__ = true;
+    var target = document.querySelector('title') || document.head || document.documentElement;
+    if (target && typeof MutationObserver !== 'undefined') {{
+      new MutationObserver(function(){{ send(); }}).observe(target, {{ childList: true, subtree: true, characterData: true }});
+    }}
+  }}
+}})();"#,
+                        tok = ctx_token_for_load
+                    );
+                    let _ = webview.eval(&title_script);
+                    let current_theme = theme_for_load
+                        .read()
+                        .map(|g| g.clone())
+                        .unwrap_or_else(|_| "light".to_string());
+                    let theme_script = format!(
+                        "window.__GLANCE_SET_THEME__ && window.__GLANCE_SET_THEME__('{current_theme}'); window.__GLANCE_REPORT_THEME_COLOR__ && window.__GLANCE_REPORT_THEME_COLOR__(true);"
+                    );
+                    let _ = webview.eval(&theme_script);
+                    if let Ok(guard) = hooks_for_load.read() {
+                        if let Some(hooks) = guard.as_ref() {
+                            hooks.on_capture_thumbnail_requested(&tab_for_load);
+                        }
+                    }
+                }
+            })
+            .on_web_resource_request(move |req, resp| {
+                let req_url = req.uri().to_string();
+                handle_web_resource_request(
+                    &req_url,
+                    resp,
+                    &nav_ctx_for_req,
+                    &hosts_for_req,
+                );
+            })
+            .on_download(move |_webview, event| {
+                if let tauri::webview::DownloadEvent::Requested { url, .. } = event {
+                    let url_str = url.as_str().to_string();
+                    if url_str.starts_with("http://") || url_str.starts_with("https://") {
+                        if let Ok(guard) = hooks_for_dl.read() {
+                            if let Some(hooks) = guard.as_ref() {
+                                hooks.on_download_requested(&tab_for_dl, &url_str);
+                                return false;
+                            }
+                        }
+                    }
+                }
+                true
+            });
+
+        let webview = main_win
+            .add_child(
+                builder,
+                LogicalPosition::new(bounds.x, bounds.y),
+                LogicalSize::new(bounds.width, bounds.height),
+            )
+            .map_err(|_| {
+                self.notify_crash(webview_id, "웹 페이지 영역을 초기화하지 못했습니다.");
+                AppError::browser_webview_crash(
+                    "웹 페이지를 여는 중 문제가 발생했습니다. 탭을 다시 불러와 주세요.",
+                )
+            })?;
+
+        #[cfg(windows)]
+        {
+            let _ = webview.with_webview(move |platform_wv| {
+                use webview2_com::Microsoft::Web::WebView2::Win32::{
+                    ICoreWebView2NewWindowRequestedEventArgs,
+                    ICoreWebView2WebMessageReceivedEventArgs,
+                };
+                use webview2_com::{
+                    take_pwstr, NewWindowRequestedEventHandler, WebMessageReceivedEventHandler,
+                };
+                use windows_core::{BOOL, PWSTR};
+                unsafe {
+                    let Ok(core) = platform_wv.controller().CoreWebView2() else {
+                        return;
+                    };
+                    let mut wm_token: i64 = 0;
+                    let wm_handler = WebMessageReceivedEventHandler::create(Box::new(
+                        move |_sender, args: Option<ICoreWebView2WebMessageReceivedEventArgs>| {
+                            let Some(args) = args else {
+                                return Ok(());
+                            };
+                            let mut msg_ptr = PWSTR::null();
+                            if args.TryGetWebMessageAsString(&mut msg_ptr).is_ok() {
+                                let msg = take_pwstr(msg_ptr);
+                                if let Ok(v) = serde_json::from_str::<serde_json::Value>(&msg) {
+                                    if v.get("token").and_then(|t| t.as_str())
+                                        == Some(ctx_token_for_wm.as_str())
+                                    {
+                                        match v.get("type").and_then(|t| t.as_str()) {
+                                            Some("glance-bridge-cmd") => {
+                                                if let Some(cmd_url_str) =
+                                                    v.get("url").and_then(|u| u.as_str())
+                                                {
+                                                    if let Ok(parsed_req) = Url::parse(cmd_url_str)
+                                                    {
+                                                        if parsed_req.host_str()
+                                                            == Some("glance-cmd.invalid")
+                                                        {
+                                                            handle_glance_cmd_navigation(
+                                                                &parsed_req,
+                                                                &nav_ctx_for_wm,
+                                                            );
+                                                        } else if parsed_req.host_str()
+                                                            == Some("glance-theme.invalid")
+                                                        {
+                                                            let mut color = String::new();
+                                                            for (k, val) in
+                                                                parsed_req.query_pairs()
+                                                            {
+                                                                if k == "color" {
+                                                                    color = val.into_owned();
+                                                                }
+                                                            }
+                                                            let _ = app_for_wm.emit(
+                                                                "browser:theme_color_changed",
+                                                                serde_json::json!({
+                                                                    "tabId": tab_for_wm,
+                                                                    "themeColor": color,
+                                                                }),
+                                                            );
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                            Some("glance-find-result") => {
+                                                if let Some(req_id) =
+                                                    v.get("requestId").and_then(|r| r.as_str())
+                                                {
+                                                    let active = v
+                                                        .get("activeMatch")
+                                                        .and_then(|n| n.as_u64())
+                                                        .unwrap_or(0)
+                                                        as u32;
+                                                    let total = v
+                                                        .get("totalMatches")
+                                                        .and_then(|n| n.as_u64())
+                                                        .unwrap_or(0)
+                                                        as u32;
+                                                    if let Ok(mut guard) =
+                                                        pending_find_for_wm.write()
+                                                    {
+                                                        if let Some(tx) = guard.remove(req_id) {
+                                                            let _ = tx.send((active, total));
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                            Some("glance-html-collected") => {
+                                                if let Some(req_id) =
+                                                    v.get("requestId").and_then(|r| r.as_str())
+                                                {
+                                                    let html = v
+                                                        .get("html")
+                                                        .and_then(|h| h.as_str())
+                                                        .unwrap_or("")
+                                                        .to_string();
+                                                    if let Ok(mut guard) =
+                                                        pending_html_for_wm.write()
+                                                    {
+                                                        if let Some(tx) = guard.remove(req_id) {
+                                                            let _ = tx.send(html);
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                            Some("glance-dom-collected") => {
+                                                if let Some(req_id) =
+                                                    v.get("requestId").and_then(|r| r.as_str())
+                                                {
+                                                    if let Some(payload) = v.get("payload") {
+                                                        if let Ok(parsed) =
+                                                            serde_json::from_value::<RawDomContext>(
+                                                                payload.clone(),
+                                                            )
+                                                        {
+                                                            if let Ok(mut guard) =
+                                                                pending_dom_for_wm.write()
+                                                            {
+                                                                if let Some(tx) =
+                                                                    guard.remove(req_id)
+                                                                {
+                                                                    let _ = tx.send(parsed);
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                            Some("glance-selection-asked") => {
+                                                if let Some(text) =
+                                                    v.get("text").and_then(|t| t.as_str())
+                                                {
+                                                    if let Ok(guard) = hooks_for_wm.read() {
+                                                        if let Some(hooks) = guard.as_ref() {
+                                                            hooks.on_selection_asked(
+                                                                &tab_for_wm,
+                                                                text,
+                                                            );
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                            Some("glance-region-captured") => {
+                                                let x = v
+                                                    .get("x")
+                                                    .and_then(|n| n.as_u64())
+                                                    .unwrap_or(0)
+                                                    as u32;
+                                                let y = v
+                                                    .get("y")
+                                                    .and_then(|n| n.as_u64())
+                                                    .unwrap_or(0)
+                                                    as u32;
+                                                let width = v
+                                                    .get("width")
+                                                    .and_then(|n| n.as_u64())
+                                                    .unwrap_or(0)
+                                                    as u32;
+                                                let height = v
+                                                    .get("height")
+                                                    .and_then(|n| n.as_u64())
+                                                    .unwrap_or(0)
+                                                    as u32;
+                                                let capture_trace_id =
+                                                    uuid::Uuid::new_v4().to_string();
+                                                crate::shared::logger::log_info(
+                                                    &capture_trace_id,
+                                                    "clients::webview",
+                                                    &format!("region-captured WebMessageReceived tabId={tab_for_wm} x={x} y={y} size={width}x{height}"),
+                                                );
+                                                if width > 0 && height > 0 {
+                                                    let app_clone = app_for_wm.clone();
+                                                    let tab_clone = tab_for_wm.clone();
+                                                    let hooks_clone = Arc::clone(&hooks_for_wm);
+                                                    let trace_clone = capture_trace_id.clone();
+                                                    tauri::async_runtime::spawn(async move {
+                                                        let b64 = match capture_region_jpeg_base64_with_mask(
+                                                            &app_clone,
+                                                            &tab_clone,
+                                                            &trace_clone,
+                                                            x,
+                                                            y,
+                                                            width,
+                                                            height,
+                                                            true,
+                                                        )
+                                                        .await
+                                                        {
+                                                            Ok(encoded) => encoded,
+                                                            Err(err) => {
+                                                                crate::shared::logger::log_warn(
+                                                                    &trace_clone,
+                                                                    "clients::webview",
+                                                                    &format!("영역 크롭 실패 tabId={tab_clone} reason={}", err.message),
+                                                                );
+                                                                String::new()
+                                                            }
+                                                        };
+                                                        if let Ok(guard) = hooks_clone.read() {
+                                                            if let Some(hooks) = guard.as_ref() {
+                                                                hooks.on_region_captured(
+                                                                    &tab_clone, &b64, width, height,
+                                                                );
+                                                            }
+                                                        }
+                                                    });
+                                                }
+                                            }
+                                            _ => {}
+                                        }
+                                    }
+                                }
+                            }
+                            Ok(())
+                        },
+                    ));
+                    let _ = core.add_WebMessageReceived(&wm_handler, &mut wm_token);
+
+                    let mut token: i64 = 0;
+                    let handler = NewWindowRequestedEventHandler::create(Box::new(
+                        move |_sender, args: Option<ICoreWebView2NewWindowRequestedEventArgs>| {
+                            let Some(args) = args else {
+                                return Ok(());
+                            };
+                            let mut uri_ptr = PWSTR::null();
+                            let _ = args.Uri(&mut uri_ptr);
+                            let url_str = take_pwstr(uri_ptr);
+                            if !is_allowed_new_window_scheme(&url_str) {
+                                let _ = args.SetHandled(true);
+                                return Ok(());
+                            }
+                            let has_size = args
+                                .WindowFeatures()
+                                .ok()
+                                .map(|f| {
+                                    let mut hs = BOOL(0);
+                                    let _ = f.HasSize(&mut hs);
+                                    hs.as_bool()
+                                })
+                                .unwrap_or(false);
+
+                            if tab_wv2.starts_with("preview-") {
+                                if is_oauth_popup_url(&url_str) {
+                                    let _ = args.SetHandled(false);
+                                } else {
+                                    let _ = args.SetHandled(true);
+                                    if let (Some(wv), Ok(parsed)) =
+                                        (app_wv2.get_webview(&tab_wv2), Url::parse(&url_str))
+                                    {
+                                        let _ = wv.navigate(parsed);
+                                    }
+                                }
+                                return Ok(());
+                            }
+
+                            if has_size || is_oauth_popup_url(&url_str) {
+                                let _ = args.SetHandled(false);
+                            } else {
+                                let _ = args.SetHandled(true);
+                                let _ = app_wv2.emit(
+                                    "browser:context_menu_action",
+                                    serde_json::json!({
+                                        "tabId": tab_wv2,
+                                        "action": "new_tab",
+                                        "linkUrl": url_str
+                                    }),
+                                );
+                            }
+                            Ok(())
+                        },
+                    ));
+                    let _ = core.add_NewWindowRequested(&handler, &mut token);
+                }
+            });
+        }
+
+        if visible {
+            let _ = webview.show();
+        } else {
+            let _ = webview.hide();
+        }
+        Ok(true)
+    }
+}

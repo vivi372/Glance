@@ -333,7 +333,9 @@ export const useAiOverlayStore = create<AiOverlayState>((set) => ({
         overlayState:
           payload.outcome === 'completed'
             ? 'StreamingOverlay'
-            : 'ErrorOrAborted',
+            : state.overlayState === 'Protected' && !payload.inlineError
+              ? 'Protected'
+              : 'ErrorOrAborted',
         webviewState: 'Idle',
         // 부분 응답과 플랜 단계 상태는 그대로 보존한다
         streamText: state.streamText,

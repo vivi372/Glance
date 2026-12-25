@@ -31,7 +31,6 @@ import { useHitlSync } from './features/hitl/hooks/useHitlSync';
 import { useSettingsStore } from './features/settings/store/settingsStore';
 import { computeDockDownloadProgress, useDownloadsStore } from './features/downloads/store/downloadsStore';
 import { useAppShellSlots } from './hooks/useAppShellSlots';
-import { useShellCommandSearch } from './hooks/useShellCommandSearch';
 
 /**
  * Glance 최상위 UI 조립 Shell (`browser`, `downloads`, `settings`, `ai_overlay`, `hitl` 통합).
@@ -152,8 +151,6 @@ export function AppShell({ bindings }: { bindings?: Unit6PublishingBindings } = 
   const setCmdQuery = useAiOverlayStore((s) => s.setCmdQuery);
   const setCmdSelectedIdx = useAiOverlayStore((s) => s.setCmdSelectedIdx);
   const setProtectedOneTimeAllowed = useAiOverlayStore((s) => s.setProtectedOneTimeAllowed);
-  const setAiPos = useAiOverlayStore((s) => s.setAiPos);
-  const setIsDraggingAi = useAiOverlayStore((s) => s.setIsDraggingAi);
   const setCapturePane = useAiOverlayStore((s) => s.setCapturePane);
   const setCaptureRect = useAiOverlayStore((s) => s.setCaptureRect);
   const setCapturedClip = useAiOverlayStore((s) => s.setCapturedClip);
@@ -206,7 +203,6 @@ export function AppShell({ bindings }: { bindings?: Unit6PublishingBindings } = 
   const pinned = settings.alwaysOnTop;
   const primaryProvider = defaultProvider.model;
   const apiConfigured = defaultProvider.hasApiKey;
-  const distractionExceptions = settings.adblockExceptions;
 
   const isProtectedActive =
     (Boolean((activeTab as any)?.isProtected) ||
@@ -266,15 +262,6 @@ export function AppShell({ bindings }: { bindings?: Unit6PublishingBindings } = 
       defaultProvider: { ...s.defaultProvider, hasApiKey: val },
     }));
   }, []);
-
-  const setDistractionExceptions = useCallback(
-    (val: string[] | ((prev: string[]) => string[])) => {
-      const cur = useSettingsStore.getState();
-      const nextList = typeof val === 'function' ? val(cur.settings.adblockExceptions) : val;
-      applySettingsUpdate({ ...cur.settings, adblockExceptions: nextList }, cur.resolvedTheme);
-    },
-    [applySettingsUpdate],
-  );
 
   const setDownloads = useCallback((updater: any) => {
     if (typeof updater === 'function') {
@@ -457,30 +444,6 @@ export function AppShell({ bindings }: { bindings?: Unit6PublishingBindings } = 
     setStatusChecklistOpen,
     setPlanSteps: setShellPlanSteps,
     setResultFocused,
-  });
-
-  const { commandSearchItems, handleExecuteCommandItem, handleDragAiStart } = useShellCommandSearch({
-    bindings,
-    cmdAiMode,
-    cmdQuery,
-    tabs,
-    activeTab,
-    activeTabId,
-    readerTabId,
-    distractionExceptions,
-    aiContainerRef,
-    setCmdSelectedIdx,
-    setAiStage,
-    setReaderTabId,
-    setDistractionExceptions,
-    setIsDraggingAi,
-    setAiPos,
-    assignActivePaneTab: browserActions.assignActivePaneTab,
-    navigateToUrl: browserActions.navigateToUrl,
-    handleToggleTranslate: browserActions.handleToggleTranslate,
-    handleToggleSplitMode: () => browserActions.handleToggleSplitMode(),
-    openInternalTab: browserActions.openInternalTab,
-    showToast,
   });
 
   const switcherActions = useTabSwitcherActions({
@@ -1181,13 +1144,13 @@ export function AppShell({ bindings }: { bindings?: Unit6PublishingBindings } = 
           cmdInputRef={richEditor.cmdInputRef}
           cmdQuery={cmdQuery}
           cmdSelectedIdx={cmdSelectedIdx}
-          commandSearchItems={commandSearchItems}
+          commandSearchItems={[]}
           editorHasContent={richEditor.editorHasContent}
           errorOrAborted={errorOrAborted}
           focusedPane={focusedPane}
           handleAbortAi={aiDemo.handleAbortAi}
-          handleDragAiStart={handleDragAiStart}
-          handleExecuteCommandItem={handleExecuteCommandItem}
+          handleDragAiStart={() => {}}
+          handleExecuteCommandItem={() => {}}
           handleResetAiConversation={aiDemo.handleResetAiConversation}
           handleRichEditorInput={richEditor.handleRichEditorInput}
           handleSubmitAiPrompt={aiDemo.handleSubmitAiPrompt}

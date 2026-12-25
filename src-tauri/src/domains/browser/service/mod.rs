@@ -166,6 +166,8 @@ pub trait BrowserEventEmitter: Send + Sync {
     fn emit_region_captured(&self, payload: RegionCapturedEvent);
     fn emit_thumbnail_updated(&self, _payload: ThumbnailUpdatedEvent) {}
     fn emit_tab_ready_to_reveal(&self, _tab_id: &str) {}
+    fn emit_reader_state_changed(&self, _reader_tab_id: Option<String>) {}
+    fn emit_bookmarks_changed(&self) {}
     fn emit_state_snapshot(&self, _payload: BrowserStateSnapshotEvent) {}
 }
 
@@ -179,6 +181,7 @@ pub struct MockBrowserEventEmitter {
     pub download_updates: Mutex<Vec<DownloadUpdatedEvent>>,
     pub selection_asked: Mutex<Vec<SelectionAskedEvent>>,
     pub region_captured: Mutex<Vec<RegionCapturedEvent>>,
+    pub bookmarks_changed_count: Mutex<usize>,
 }
 
 impl BrowserEventEmitter for MockBrowserEventEmitter {
@@ -227,6 +230,12 @@ impl BrowserEventEmitter for MockBrowserEventEmitter {
     fn emit_region_captured(&self, payload: RegionCapturedEvent) {
         if let Ok(mut guard) = self.region_captured.lock() {
             guard.push(payload);
+        }
+    }
+
+    fn emit_bookmarks_changed(&self) {
+        if let Ok(mut guard) = self.bookmarks_changed_count.lock() {
+            *guard += 1;
         }
     }
 }
@@ -403,6 +412,19 @@ pub struct BrowserService {
 }
 
 impl BrowserService {
+    /// 현재 메인 뷰포트의 CSS 논리 크기(`ViewportBounds`)를 반환한다.
+    pub fn current_viewport_bounds(&self) -> ViewportBounds {
+        self.state
+            .lock()
+            .map(|g| g.viewport_bounds)
+            .unwrap_or(ViewportBounds {
+                x: 0.0,
+                y: 0.0,
+                width: 0.0,
+                height: 0.0,
+            })
+    }
+
     pub fn new(
         repo: BrowserRepository,
         webview: Arc<dyn WebviewController>,
@@ -681,6 +703,10 @@ impl BrowserService {
         self.adblock_store.update(enabled, exceptions);
     }
 
+    pub fn get_reader_tab_id(&self) -> Option<String> {
+        self.state.lock().ok().and_then(|g| g.reader_tab_id.clone())
+    }
+
     pub async fn activate_tab(&self, tab_id: &str) -> AppResult<TabDto> {
         // 다른 탭으로 전환되면 이전 파생 탭의 뒤늦은 show()/커튼 해제를 차단한다.
         let prev_pending = self
@@ -708,17 +734,25 @@ impl BrowserService {
         if let Some(prev_id) = prev_active.filter(|id| {
             id != tab_id && !(split_enabled_now && split_tab_id_opt.as_deref() == Some(id.as_str()))
         }) {
+            let _ = self.webview.clear_captured_region_highlight(&prev_id).await;
             let _ = self.webview.set_webview_visible(&prev_id, false).await;
         }
 
         let tab = self.repo.set_active_tab(tab_id).await?;
         let is_internal = is_internal_glance_url(&tab.url);
 
+        let mut cleared_reader = false;
         let (bounds, right_opt, right_bounds, global_visible, focused_pane, mut keep_ids) = {
             let mut guard = self
                 .state
                 .lock()
                 .map_err(|_| AppError::internal_toast("브라우저 상태를 갱신할 수 없습니다."))?;
+            if guard.reader_tab_id.as_deref() != Some(tab.id.as_str())
+                && guard.reader_tab_id.is_some()
+            {
+                guard.reader_tab_id = None;
+                cleared_reader = true;
+            }
             if guard.split_tab_id.as_deref() == Some(tab.id.as_str()) {
                 guard.split_enabled = false;
                 guard.split_tab_id = None;
@@ -775,6 +809,9 @@ impl BrowserService {
         } else {
             let _ = self.webview.hide_all_webviews_except(&[]).await;
         }
+        if cleared_reader {
+            self.emitter.emit_reader_state_changed(None);
+        }
 
         self.emitter.emit_tab_state_changed(TabStateChangedEvent {
             tab_id: tab.id.clone(),
@@ -792,6 +829,7 @@ impl BrowserService {
 
     pub async fn navigate(&self, tab_id: &str, input: &str) -> AppResult<String> {
         self.on_user_gesture(tab_id);
+        let _ = self.webview.clear_captured_region_highlight(tab_id).await;
         let search_engine = self.repo.get_default_search_engine().await?;
         let resolved_url = resolve_navigation_input(input, &search_engine)?;
         self.repo.update_tab_url(tab_id, &resolved_url).await?;
@@ -1188,6 +1226,33 @@ impl BrowserService {
         Ok(mode != crate::clients::webview::FxOverlayMode::Hidden)
     }
 
+    /// 활성(또는 지정된) 탭 웹뷰에서 AI 영역 캡처 선택 오버레이를 시작한다.
+    pub async fn start_region_capture(&self, tab_id: Option<String>) -> AppResult<bool> {
+        let target_id = match tab_id.filter(|s| !s.trim().is_empty()) {
+            Some(id) => id,
+            None => self
+                .state
+                .lock()
+                .ok()
+                .and_then(|g| g.active_tab_id.clone())
+                .ok_or_else(|| AppError::validation_failed("활성 탭이 없습니다."))?,
+        };
+        self.webview.start_region_capture(&target_id).await?;
+        Ok(true)
+    }
+
+    /// 활성(또는 지정된) 탭 웹뷰에 남아 있는 영역 캡처 잔류 강조 프레임을 해제한다.
+    pub async fn clear_captured_region_highlight(&self, tab_id: Option<String>) -> AppResult<bool> {
+        let target_id = match tab_id.filter(|s| !s.trim().is_empty()) {
+            Some(id) => Some(id),
+            None => self.state.lock().ok().and_then(|g| g.active_tab_id.clone()),
+        };
+        if let Some(id) = target_id {
+            self.webview.clear_captured_region_highlight(&id).await?;
+        }
+        Ok(true)
+    }
+
     /// 백엔드 단일 진실(tabs/groups/activeTab/splitState/readerTabId/preview/history) 스냅샷을 `main`·`dock`에 직접 브로드캐스트한다.
     pub async fn broadcast_state_snapshot(&self) {
         emit_state_snapshot_from_parts(
@@ -1214,20 +1279,22 @@ impl BrowserService {
 
     /// 리더 모드 점유 탭 ID(`Some(tab_id)` / `None`)를 원자적으로 갱신하고 가시성을 동기화한다.
     pub async fn set_reader_open(&self, tab_id: Option<String>) -> AppResult<bool> {
-        let is_opening = {
+        let (is_opening, next_id) = {
             let mut guard = self
                 .state
                 .lock()
                 .map_err(|_| AppError::internal_toast("리더 모드 상태를 갱신할 수 없습니다."))?;
-            let opening = tab_id.is_some();
-            guard.reader_tab_id = tab_id;
+            let normalized = tab_id.filter(|id| !id.trim().is_empty());
+            let opening = normalized.is_some();
+            guard.reader_tab_id = normalized.clone();
             guard.webview_visible = guard.effective_webview_visible();
-            opening
+            (opening, normalized)
         };
         let res = self.sync_active_webview_visibility().await;
         if is_opening {
             self.webview.focus_main_window().await;
         }
+        self.emitter.emit_reader_state_changed(next_id);
         self.broadcast_state_snapshot().await;
         res
     }

@@ -609,7 +609,9 @@ impl BrowserService {
         } else {
             title.trim()
         };
-        self.repo.toggle_bookmark(parsed.as_str(), clean_title).await
+        let result = self.repo.toggle_bookmark(parsed.as_str(), clean_title).await?;
+        self.emitter.emit_bookmarks_changed();
+        Ok(result)
     }
 
     pub async fn list_history(

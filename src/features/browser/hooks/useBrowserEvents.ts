@@ -280,8 +280,41 @@ export function useBrowserEvents(): void {
           }
         },
       );
+      const u9 = await listenEvent<{ readerTabId?: string | null }>(
+        'browser:reader_state_changed',
+        (payload) => {
+          const nextId = payload?.readerTabId ?? null;
+          const st = useBrowserStore.getState();
+          if (!nextId) {
+            if (st.readerTabId !== null) {
+              st.setReaderView(null, null);
+            }
+            return;
+          }
+          if (st.readerTabId === nextId) return;
+          st.setReaderView(nextId, null);
+          void browserApi
+            .getReaderContent(nextId)
+            .then((content) => {
+              if (useBrowserStore.getState().readerTabId === nextId) {
+                useBrowserStore.getState().setReaderView(nextId, content);
+              }
+            })
+            .catch(() => {
+              useBrowserStore.getState().setReaderView(null, null);
+            });
+        },
+      );
+      const u10 = await listenEvent('browser:bookmarks_changed', () => {
+        void browserApi
+          .listBookmarks(50, undefined, { suppressAutoFeedback: true })
+          .then((res) => {
+            useBrowserStore.getState().setBookmarks(res.items ?? []);
+          })
+          .catch(() => {});
+      });
 
-      const u9 = await listenEvent<BrowserStateSnapshotPayload>(
+      const u11 = await listenEvent<BrowserStateSnapshotPayload>(
         'browser:state_snapshot',
         (payload) => {
           useBrowserStore.getState().applyStateSnapshot(payload);
@@ -298,9 +331,11 @@ export function useBrowserEvents(): void {
         u7();
         u8();
         u9();
+        u10();
+        u11();
         return;
       }
-      unlisteners.push(u1, u2, u3, u4, u5, u6, u7, u8, u9);
+      unlisteners.push(u1, u2, u3, u4, u5, u6, u7, u8, u9, u10, u11);
     };
 
     void register();

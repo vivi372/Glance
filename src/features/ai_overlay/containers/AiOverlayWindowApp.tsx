@@ -1,24 +1,26 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { emit } from '@tauri-apps/api/event';
 import { getCurrentWindow, LogicalSize } from '@tauri-apps/api/window';
-import { invokeCommand, listenEvent } from '../../../shared/api/tauriClient';
+import { listenEvent } from '../../../shared/api/tauriClient';
+import { launcherApi } from '../../../shared/api/launcherApi';
 import { getThemeVars } from '../../../shared/constants/designTokens';
 import { logFrontend } from '../../../shared/utils/frontendLogger';
+import type { OverlayState } from '../../../shared/types/ipc';
 import type { Unit6PublishingBindings } from '../../../shared/types/publishingBindings';
-import type { TabDto } from '../../../shared/types/ipc';
 import { aiOverlayApi } from '../api/aiOverlayApi';
 import { AiFloatingOverlay } from '../components/AiFloatingOverlay';
 import { useAiCommandBar } from '../hooks/useAiCommandBar';
+import { useAiLauncher } from '../hooks/useAiLauncher';
+import {
+  cancelAttachedRegionCapture,
+  type LauncherSearchItem,
+} from '../helpers/launcherHelpers';
 import { useAiOverlayActions } from '../hooks/useAiOverlayActions';
 import { useAiOverlaySync } from '../hooks/useAiOverlaySync';
 import { useAiPlanAndInterview } from '../hooks/useAiPlanAndInterview';
 import { useAiRichEditor } from '../hooks/useAiRichEditor';
 import { useAiOverlayStore } from '../store/aiOverlayStore';
 import { useAiOverlayLifecycle } from './AiOverlayContainer';
-
-interface TabsSnapshotResponse {
-  tabs: TabDto[];
-}
 
 /**
  * 별도 투명 플로팅 `ai_overlay` 창 전용 루트 컴포넌트.
@@ -33,8 +35,8 @@ export function AiOverlayWindowApp() {
   const aiPlanAndInterview = useAiPlanAndInterview();
 
   const [tabs, setTabs] = useState<any[]>([]);
-  const [aiStage, setAiStage] = useState<string>('closed');
-  const [cmdAiMode, setCmdAiMode] = useState<boolean>(true);
+  const [readerTabId, setReaderTabId] = useState<string | null>(null);
+  const [cmdAiMode, setCmdAiMode] = useState<boolean>(false);
   const [aiSweepKey, setAiSweepKey] = useState<number>(0);
   const [cmdQuery, setCmdQuery] = useState<string>('');
   const [cmdSelectedIdx, setCmdSelectedIdx] = useState<number>(0);
@@ -51,51 +53,158 @@ export function AiOverlayWindowApp() {
     text: '대기 중...',
   });
   const [resultContent, setResultContent] = useState<any>(null);
-  const [resultFocused, setResultFocused] = useState<boolean>(true);
   const [errorOrAborted, setErrorOrAborted] = useState<any>(null);
   const [darkMode, setDarkMode] = useState<boolean>(false);
 
+  const stageMap: Record<string, string> = {
+    Idle: 'closed',
+    Launcher: 'command',
+    Protected: 'command',
+    Interviewing: 'interview',
+    Planning: 'plan',
+    Collecting: 'status',
+    StatusBar: 'status',
+    StreamingOverlay: 'result',
+    ErrorOrAborted: 'result',
+  };
+  const aiStage = stageMap[aiOverlayState.overlayState] ?? 'closed';
+  const hasAiReportOrProgress =
+    aiStage === 'result' ||
+    aiStage === 'status' ||
+    aiStage === 'plan' ||
+    aiStage === 'interview' ||
+    (cmdAiMode && Boolean(resultContent || errorOrAborted));
+  const resultFocused = hasAiReportOrProgress ? aiOverlayState.isOverlayFocused : true;
+
+  const setAiStage = useCallback(
+    (stage: string) => {
+      const reverseMap: Record<string, OverlayState> = {
+        closed: 'Idle',
+        command: 'Launcher',
+        interview: 'Interviewing',
+        plan: 'Planning',
+        status: 'StatusBar',
+        result: 'StreamingOverlay',
+      };
+      aiOverlayState.setOverlayState(reverseMap[stage] ?? 'Idle');
+    },
+    [aiOverlayState.setOverlayState],
+  );
+
+  const setResultFocused = useCallback(
+    (focused: boolean) => {
+      aiOverlayState.setOverlayFocused(focused);
+    },
+    [aiOverlayState.setOverlayFocused],
+  );
+  const [pageProtection, setPageProtection] = useState<{
+    isSensitive: boolean;
+    isBlockedDomain: boolean;
+    reason: string | null;
+    hasTemporaryOverride: boolean;
+  }>({
+    isSensitive: false,
+    isBlockedDomain: false,
+    reason: null,
+    hasTemporaryOverride: false,
+  });
+
   const aiContainerRef = useRef<HTMLDivElement | null>(null);
   const timersRef = useRef<any[]>([]);
+  const aiStageRef = useRef<string>(aiStage);
+  aiStageRef.current = aiStage;
+  const overlayStateRef = useRef<OverlayState>(aiOverlayState.overlayState);
+  overlayStateRef.current = aiOverlayState.overlayState;
+  const hasAiReportOrProgressRef = useRef<boolean>(hasAiReportOrProgress);
+  hasAiReportOrProgressRef.current = hasAiReportOrProgress;
+  const resultFocusedRef = useRef<boolean>(resultFocused);
+  resultFocusedRef.current = resultFocused;
+  const startingRegionCaptureRef = useRef<boolean>(false);
+  const activeTabIdRef = useRef<string>('');
+  const richEditorElRef = useRef<HTMLDivElement | null>(null);
+  const syncEditorStateRef = useRef<(() => void) | undefined>(undefined);
+
+  const cancelCaptureOnClose = useCallback(() => {
+    cancelAttachedRegionCapture({
+      tabId: activeTabIdRef.current || undefined,
+      richEditorEl: richEditorElRef.current,
+      setCapturedClip,
+      syncEditorState: () => syncEditorStateRef.current?.(),
+    });
+  }, []);
 
   const clearTimers = useCallback(() => {
     timersRef.current.forEach((id) => clearTimeout(id));
     timersRef.current = [];
   }, []);
 
-  const refreshActiveTabs = useCallback(async () => {
+  const refreshPageProtection = useCallback(async (tabId: string, url: string) => {
+    if (!tabId || !url || url === 'about:blank' || url.startsWith('glance://')) {
+      setPageProtection({
+        isSensitive: false,
+        isBlockedDomain: false,
+        reason: null,
+        hasTemporaryOverride: false,
+      });
+      setProtectedOneTimeAllowed(false);
+      return;
+    }
     try {
-      const res = await invokeCommand<TabsSnapshotResponse>('browser_get_tabs', undefined, {
+      const status = await launcherApi.checkPageProtection(tabId, url, {
         suppressAutoFeedback: true,
       });
+      setPageProtection({
+        isSensitive: status.isSensitive,
+        isBlockedDomain: status.isBlockedDomain,
+        reason: status.reason ?? null,
+        hasTemporaryOverride: status.hasTemporaryOverride,
+      });
+      setProtectedOneTimeAllowed(status.hasTemporaryOverride);
+    } catch {
+      // 보안 상태 조회 실패 시 기존 상태 유지
+    }
+  }, []);
+
+  const refreshActiveTabs = useCallback(async () => {
+    try {
+      const res = await launcherApi.getTabs({ suppressAutoFeedback: true });
       const mapped = (res.tabs ?? []).map((t) => ({
         id: t.id,
         title: t.title || t.url || '새 탭',
         domain: t.url || 'newtab',
         url: t.url,
         isActive: t.isActive,
-        isProtected: t.url.includes('checkout') || t.url.includes('stripe'),
       }));
       setTabs(mapped);
+      if (res.readerTabId !== undefined) {
+        setReaderTabId(res.readerTabId ?? null);
+      }
+      const current = mapped.find((t) => t.isActive) ?? mapped[0];
+      if (current) {
+        void refreshPageProtection(current.id, current.url);
+      }
     } catch {
       // 오버레이 창 초기화 중 일시적 조회 실패는 무시
     }
-  }, []);
+  }, [refreshPageProtection]);
 
   useEffect(() => {
     void refreshActiveTabs();
-    void invokeCommand<{ resolvedTheme?: string }>('settings_get_all', undefined, {
-      suppressAutoFeedback: true,
-    })
+    void launcherApi
+      .getSettings({ suppressAutoFeedback: true })
       .then((res) => {
-        if (!cancelled && res?.resolvedTheme) {
-          setDarkMode(res.resolvedTheme === 'dark');
+        const theme = (res as { resolvedTheme?: string } | undefined)?.resolvedTheme;
+        if (!cancelled && theme) {
+          setDarkMode(theme === 'dark');
         }
       })
       .catch(() => {});
     let unlistenMode: (() => void) | undefined;
+    let unlistenOpenAi: (() => void) | undefined;
     let unlistenTheme: (() => void) | undefined;
     let unlistenTab: (() => void) | undefined;
+    let unlistenReader: (() => void) | undefined;
+    let unlistenRegionCaptured: (() => void) | undefined;
     let cancelled = false;
 
     void listenEvent<{ mode?: string }>('ai:overlay_mode_changed', (payload) => {
@@ -103,6 +212,19 @@ export function AiOverlayWindowApp() {
       logFrontend('INFO', 'lifecycle::ai_overlay', `event=ai:overlay_mode_changed mode=${payload?.mode ?? ''}`);
       void refreshActiveTabs();
       if (payload?.mode === 'command_bar') {
+        if (
+          aiStageRef.current === 'status' ||
+          aiStageRef.current === 'plan' ||
+          aiStageRef.current === 'interview' ||
+          aiStageRef.current === 'result' ||
+          overlayStateRef.current === 'Protected' ||
+          overlayStateRef.current === 'ErrorOrAborted' ||
+          overlayStateRef.current === 'StreamingOverlay'
+        ) {
+          aiOverlayState.setOverlayFocused(true);
+          return;
+        }
+        void refreshActiveTabs();
         void aiOverlayApi
           .getActiveSession({ suppressAutoFeedback: true })
           .then((res) => {
@@ -111,17 +233,34 @@ export function AiOverlayWindowApp() {
             }
           })
           .catch(() => {});
+        aiOverlayState.setOverlayFocused(true);
         aiOverlayState.setOverlayState('Launcher');
-        setCmdAiMode(true);
-        setAiStage('command');
-        setAiSweepKey((k) => k + 1);
+        const storeState = useAiOverlayStore.getState();
+        if (!storeState.regionCropBase64 && !storeState.quoteText) {
+          setCmdAiMode(false);
+          setAiSweepKey((k) => k + 1);
+        }
+        setCmdQuery('');
       } else if (payload?.mode === 'hidden') {
+        if (!startingRegionCaptureRef.current) {
+          cancelCaptureOnClose();
+        }
+        startingRegionCaptureRef.current = false;
+        aiOverlayState.setOverlayFocused(true);
         aiOverlayState.setOverlayState('Idle');
-        setAiStage('closed');
       }
     }).then((fn) => {
       if (cancelled) fn();
       else unlistenMode = fn;
+    });
+
+    void listenEvent('ai:open_ai_mode', () => {
+      if (!cancelled) {
+        setCmdAiMode(true);
+      }
+    }).then((fn) => {
+      if (cancelled) fn();
+      else unlistenOpenAi = fn;
     });
 
     void listenEvent<{ resolvedTheme?: string }>('settings:resolved_theme_changed', (payload) => {
@@ -140,22 +279,56 @@ export function AiOverlayWindowApp() {
       else unlistenTab = fn;
     });
 
+    void listenEvent<{ readerTabId?: string | null }>('browser:reader_state_changed', (payload) => {
+      if (!cancelled) {
+        setReaderTabId(payload?.readerTabId ?? null);
+      }
+    }).then((fn) => {
+      if (cancelled) fn();
+      else unlistenReader = fn;
+    });
+
+    void listenEvent('browser:region_captured', () => {
+      if (!cancelled) {
+        startingRegionCaptureRef.current = false;
+        setCmdAiMode(true);
+        void aiOverlayApi
+          .setOverlayWindow({ mode: 'command_bar', opacity: 0.85 }, { suppressAutoFeedback: true })
+          .catch(() => {});
+      }
+    }).then((fn) => {
+      if (cancelled) fn();
+      else unlistenRegionCaptured = fn;
+    });
+
     return () => {
       cancelled = true;
       unlistenMode?.();
+      unlistenOpenAi?.();
       unlistenTheme?.();
       unlistenTab?.();
+      unlistenReader?.();
+      unlistenRegionCaptured?.();
     };
   }, [refreshActiveTabs]);
 
   useEffect(() => {
     document.title = 'Glance Overlay';
     const onKeyDown = (e: KeyboardEvent) => {
-      const isCtrlK = (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k';
+      const isCtrlK =
+        (e.ctrlKey || e.metaKey) && (e.key.toLowerCase() === 'k' || e.code === 'KeyK');
+      if (isCtrlK && !resultFocusedRef.current) {
+        e.preventDefault();
+        e.stopPropagation();
+        aiOverlayState.setOverlayFocused(true);
+        window.focus();
+        return;
+      }
       if (e.key === 'Escape' || isCtrlK) {
         e.preventDefault();
         e.stopPropagation();
-        setAiStage('closed');
+        cancelCaptureOnClose();
+        aiOverlayState.setOverlayFocused(true);
         aiOverlayState.setOverlayState('Idle');
         void aiOverlayApi
           .setOverlayWindow({ mode: 'hidden', opacity: 0 }, { suppressAutoFeedback: true })
@@ -194,11 +367,74 @@ export function AiOverlayWindowApp() {
     void getCurrentWindow().startDragging().catch(() => {});
   }, []);
 
-  const activeTab = useMemo(
-    () => tabs.find((t) => t.isActive) ?? tabs[0] ?? { id: '', title: '새 탭', url: 'about:blank', domain: '' },
-    [tabs],
-  );
+  useEffect(() => {
+    if (aiStage === 'closed') return;
+    let cancelled = false;
+    let unlistenDismiss: (() => void) | undefined;
+    void listenEvent<{ source?: string }>('ui:dismiss_ephemeral', (payload) => {
+      if (cancelled || payload?.source === 'ai_overlay') return;
+      if (hasAiReportOrProgressRef.current) {
+        aiOverlayState.setOverlayFocused(false);
+        return;
+      }
+      cancelCaptureOnClose();
+      aiOverlayState.setOverlayFocused(true);
+      aiOverlayState.setOverlayState('Idle');
+      void aiOverlayApi
+        .setOverlayWindow({ mode: 'hidden', opacity: 0 }, { suppressAutoFeedback: true })
+        .catch(() => {});
+    }).then((fn) => {
+      if (cancelled) fn();
+      else unlistenDismiss = fn;
+    });
+    return () => {
+      cancelled = true;
+      unlistenDismiss?.();
+    };
+  }, [aiStage, aiOverlayState]);
+
+  const activeTab = useMemo(() => {
+    const base = tabs.find((t) => t.isActive) ?? tabs[0] ?? { id: '', title: '새 탭', url: 'about:blank', domain: '' };
+    return {
+      ...base,
+      isProtected: pageProtection.isSensitive || pageProtection.isBlockedDomain,
+      isBlockedDomain: pageProtection.isBlockedDomain,
+    };
+  }, [tabs, pageProtection.isSensitive, pageProtection.isBlockedDomain]);
   const activeTabId = activeTab.id;
+  activeTabIdRef.current = activeTabId;
+
+  useEffect(() => {
+    void refreshPageProtection(activeTab.id, activeTab.url);
+  }, [activeTab.id, activeTab.url, refreshPageProtection]);
+
+  const launcher = useAiLauncher({
+    aiStage,
+    cmdAiMode,
+    cmdQuery,
+    tabs,
+    activeTab,
+    activeTabId,
+    readerTabId,
+    setAiStage,
+    setReaderTabId,
+    refreshActiveTabs,
+  });
+
+  const handleStartRegionCapture = useCallback(() => {
+    startingRegionCaptureRef.current = true;
+    window.setTimeout(() => {
+      startingRegionCaptureRef.current = false;
+    }, 600);
+    aiOverlayState.setOverlayFocused(true);
+    aiOverlayState.setOverlayState('Idle');
+    void aiOverlayApi
+      .setOverlayWindow({ mode: 'hidden', opacity: 0 }, { suppressAutoFeedback: true })
+      .catch(() => {});
+    void launcherApi
+      .startRegionCapture(activeTabId || undefined, { suppressAutoFeedback: true })
+      .catch(() => {});
+  }, [activeTabId, aiOverlayState]);
 
   const bindings: Unit6PublishingBindings = useMemo(
     () => ({
@@ -208,7 +444,7 @@ export function AiOverlayWindowApp() {
         isConfigured: aiOverlayState.isConfigured,
         isAutonomous: aiOverlayState.isAutonomous,
         overlayState: aiOverlayState.overlayState,
-        protectionReason: aiOverlayState.protectionReason,
+        protectionReason: pageProtection.reason || aiOverlayState.protectionReason,
         switchedModel: aiOverlayState.switchedModel,
         quoteText: aiOverlayState.quoteText,
         regionCropBase64: aiOverlayState.regionCropBase64,
@@ -234,11 +470,18 @@ export function AiOverlayWindowApp() {
         },
         onAbortTask: () => void aiCommandBar.abortTask(),
         onResetSession: () => void aiCommandBar.resetSession(),
-        onGrantSensitiveOverride: (tabId) => void aiCommandBar.grantSensitiveOverride(tabId),
+        onGrantSensitiveOverride: (tabId) => {
+          void aiCommandBar.grantSensitiveOverride(tabId).then(() => {
+            void refreshPageProtection(tabId, activeTab.url);
+          });
+        },
         onSetAutonomousMode: (enabled) => void aiCommandBar.setAutonomousMode(enabled),
         onRetryLastMessage: () => void aiCommandBar.retryLastMessage(),
-        onOpenSettings: () => {},
+        onOpenSettings: () => void launcher.openInternalTab('settings'),
         onSetOverlayState: (state) => {
+          if (state === 'Idle') {
+            cancelCaptureOnClose();
+          }
           aiOverlayState.setOverlayState(state);
           if (state === 'Idle') {
             void aiOverlayApi
@@ -249,7 +492,15 @@ export function AiOverlayWindowApp() {
         onSetOverlayFocused: (focused) => aiOverlayState.setOverlayFocused(focused),
       },
     }),
-    [aiOverlayState, aiCommandBar, aiPlanAndInterview],
+    [
+      aiOverlayState,
+      aiCommandBar,
+      aiPlanAndInterview,
+      launcher.openInternalTab,
+      pageProtection.reason,
+      refreshPageProtection,
+      activeTab.url,
+    ],
   );
 
   const richEditor = useAiRichEditor({
@@ -258,15 +509,23 @@ export function AiOverlayWindowApp() {
     tabs,
     setCmdAiMode,
     setAiSweepKey,
-    onClearCapturedClip: () => setCapturedClip(null),
+    onClearCapturedClip: () => {
+      setCapturedClip(null);
+      if (useAiOverlayStore.getState().regionCropBase64) {
+        aiOverlayState.setRegionCropBase64(null);
+        void launcherApi
+          .clearCapturedRegionHighlight(activeTabId || undefined, { suppressAutoFeedback: true })
+          .catch(() => {});
+      }
+    },
   });
+  richEditorElRef.current = richEditor.richEditorRef.current;
+  syncEditorStateRef.current = richEditor.syncEditorState;
 
   useAiOverlaySync({
     bindings,
-    resultFocused,
     insertInlineChip: richEditor.insertInlineChip,
     setApiConfigured: () => {},
-    setAiStage,
     setCmdAiMode,
     setProtectedOneTimeAllowed,
     setInterviewAnswers,
@@ -308,20 +567,44 @@ export function AiOverlayWindowApp() {
     if (!el || typeof ResizeObserver === 'undefined' || aiStage === 'closed') {
       return;
     }
+    let disposed = false;
+    let sizeSeq = 0;
     const syncSize = () => {
+      if (disposed) return;
       const rect = el.getBoundingClientRect();
       if (rect.width <= 0 || rect.height <= 0) return;
       const targetW = Math.ceil(rect.width + 112);
       const targetH = Math.ceil(rect.height + 112);
+      const seq = ++sizeSeq;
       void getCurrentWindow()
         .setSize(new LogicalSize(targetW, targetH))
+        .then(() => {
+          if (!disposed && seq === sizeSeq) {
+            const latestRect = el.getBoundingClientRect();
+            const latestH = Math.ceil(latestRect.height + 112);
+            if (latestH > targetH) {
+              void getCurrentWindow()
+                .setSize(new LogicalSize(Math.ceil(latestRect.width + 112), latestH))
+                .catch(() => {});
+            }
+          }
+        })
         .catch(() => {});
     };
     syncSize();
+    const raf = requestAnimationFrame(syncSize);
+    const t1 = window.setTimeout(syncSize, 80);
+    const t2 = window.setTimeout(syncSize, 200);
     const observer = new ResizeObserver(syncSize);
     observer.observe(el);
-    return () => observer.disconnect();
-  }, [aiStage, aiOverlayState.overlayState]);
+    return () => {
+      disposed = true;
+      cancelAnimationFrame(raf);
+      window.clearTimeout(t1);
+      window.clearTimeout(t2);
+      observer.disconnect();
+    };
+  }, [aiStage, aiOverlayState.overlayState, cmdAiMode, resultContent, errorOrAborted, protectedOneTimeAllowed]);
 
   const themeVars = getThemeVars(darkMode);
   const allInterviewAnswered = Boolean(
@@ -358,13 +641,13 @@ export function AiOverlayWindowApp() {
         cmdInputRef={richEditor.cmdInputRef}
         cmdQuery={cmdQuery}
         cmdSelectedIdx={cmdSelectedIdx}
-        commandSearchItems={[]}
+        commandSearchItems={launcher.commandSearchItems}
         editorHasContent={richEditor.editorHasContent}
         errorOrAborted={errorOrAborted}
         focusedPane="left"
         handleAbortAi={aiActions.handleAbortAi}
         handleDragAiStart={handleDragAiStart}
-        handleExecuteCommandItem={() => {}}
+        handleExecuteCommandItem={(item: LauncherSearchItem) => void launcher.executeCommandItem(item)}
         handleResetAiConversation={aiActions.handleResetAiConversation}
         handleRichEditorInput={richEditor.handleRichEditorInput}
         handleSubmitAiPrompt={aiActions.handleSubmitAiPrompt}
@@ -372,14 +655,18 @@ export function AiOverlayWindowApp() {
         interviewAnswers={interviewAnswers}
         interviewPrompt={interviewPrompt}
         isDraggingAi={false}
-        isProtectedActive={Boolean(activeTab.isProtected) && !protectedOneTimeAllowed}
+        isProtectedActive={
+          pageProtection.isBlockedDomain ||
+          ((pageProtection.isSensitive || aiOverlayState.overlayState === 'Protected') &&
+            !protectedOneTimeAllowed)
+        }
         isResultReceded={!resultFocused}
         isRunningPlan={isRunningPlan}
         lastRunRef={aiActions.lastRunRef}
         mentionItems={richEditor.mentionItems}
         mentionMenuOpen={richEditor.mentionMenuOpen}
         mentionSelectedIdx={richEditor.mentionSelectedIdx}
-        openInternalTab={() => {}}
+        openInternalTab={(kind: 'settings' | 'downloads') => void launcher.openInternalTab(kind)}
         planPrompt={planPrompt}
         planSteps={planSteps}
         primaryProvider=""
@@ -387,7 +674,7 @@ export function AiOverlayWindowApp() {
         resultContent={resultContent}
         richEditorRef={richEditor.richEditorRef}
         setAiStage={setAiStage}
-        setCapturePane={() => {}}
+        setCapturePane={handleStartRegionCapture}
         setCmdAiMode={setCmdAiMode}
         setCmdQuery={setCmdQuery}
         setCmdSelectedIdx={setCmdSelectedIdx}

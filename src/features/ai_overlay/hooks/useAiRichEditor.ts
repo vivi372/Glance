@@ -52,13 +52,14 @@ export function useAiRichEditor({
   }, [onClearCapturedClip]);
 
   const insertInlineChip = useCallback(
-    (kind: string, rawLabel: string, meta = '') => {
+    (kind: string, rawLabel: string, meta = ''): boolean => {
       const el = richEditorRef.current;
-      if (!el) return;
+      if (!el) return false;
       insertChipElementAtSelection(el, kind, rawLabel, meta, onClearCapturedClip, syncEditorState);
       setMentionMenuOpen(false);
       setMentionFilter('');
       syncEditorState();
+      return true;
     },
     [onClearCapturedClip, syncEditorState],
   );

@@ -1,6 +1,6 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { MarkdownReport } from './MarkdownReport';
 import {
-  X,
   Settings,
   Crop,
   Copy,
@@ -55,7 +55,7 @@ export function AiFloatingOverlay({
   interviewPrompt,
   isDraggingAi,
   isProtectedActive,
-  isResultReceded,
+  isResultReceded = false,
   isRunningPlan,
   lastRunRef,
   mentionItems,
@@ -89,6 +89,14 @@ export function AiFloatingOverlay({
 }: any) {
   const [planReviseOpen, setPlanReviseOpen] = useState(false);
   const [planRevisePrompt, setPlanRevisePrompt] = useState('');
+  const reportScrollRef = useRef<HTMLDivElement | null>(null);
+  const isAiBarActive = cmdAiMode || aiStage === 'result';
+
+  useEffect(() => {
+    if (reportScrollRef.current && aiStage === 'result') {
+      reportScrollRef.current.scrollTop = reportScrollRef.current.scrollHeight;
+    }
+  }, [aiStage, resultContent]);
 
   const isTauriAi = Boolean(bindings?.isTauri && bindings?.aiOverlay);
   const activeInterviewQuestions =
@@ -107,14 +115,6 @@ export function AiFloatingOverlay({
       ? '추가 확인이 필요합니다 — 모든 항목을 선택하면 실행할 수 있습니다'
       : '세부 조건을 확인해 주세요 — 모든 항목을 선택하면 실행할 수 있습니다'
     : `"${interviewPrompt}" — 모든 항목을 선택하면 실행할 수 있습니다`;
-
-  const handleCloseResultClick = () => {
-    setErrorOrAborted(null);
-    setAiStage('closed');
-    if (isTauriAi) {
-      bindings.aiOverlay.onSetOverlayState('Idle');
-    }
-  };
 
   const handleRetryClick = () => {
     setErrorOrAborted(null);
@@ -220,22 +220,23 @@ export function AiFloatingOverlay({
       {aiStage !== 'closed' && (
         <div
           ref={aiContainerRef}
+          onMouseDown={() => {
+            if (isResultReceded) {
+              setResultFocused(true);
+            }
+          }}
           onClick={(e) => e.stopPropagation()}
           style={{
             ...aiPositionStyle,
             width: aiContainerWidth,
             maxWidth: 'calc(100vw - 24px)',
-            opacity: isResultReceded ? 0.1 : 1,
-            transform: isResultReceded
-              ? `${aiPos ? '' : 'translateX(-50%) '}scale(0.985)`
-              : aiPos
-              ? 'scale(1)'
-              : 'translateX(-50%) scale(1)',
+            opacity: isResultReceded ? 0.38 : 1,
+            transform: aiPos ? 'scale(1)' : 'translateX(-50%) scale(1)',
             transition: isDraggingAi
               ? 'none'
               : 'width 450ms cubic-bezier(0.22, 1, 0.36, 1), opacity 360ms ease-out, transform 360ms cubic-bezier(0.22, 1, 0.36, 1)',
           }}
-          className={`fixed z-40 ${isResultReceded ? 'pointer-events-none' : 'pointer-events-auto'}`}
+          className="fixed z-40 pointer-events-auto"
         >
           {/* (c) 축소형 상태 표시줄 (+ 플랜 실행 중 실시간 체크리스트 드롭다운) */}
           {aiStage === 'status' && (
@@ -322,201 +323,16 @@ export function AiFloatingOverlay({
             </div>
           )}
 
-          {/* (d) 컴팩트 마크다운 결과 오버레이 (+ ErrorOrAborted 부분 응답·플랜 상태·복구 액션) */}
-          {aiStage === 'result' && resultContent && (
+          {/* (a) 플로팅 커맨드 바 / 통합 보고서 / 멀티라인 AI 에디터 / (b) 플랜 프리뷰 / 인라인 인터뷰 */}
+          {(aiStage === 'command' ||
+            aiStage === 'result' ||
+            aiStage === 'plan' ||
+            aiStage === 'interview') && (
             <div
-              data-testid="ai-result-overlay"
-              data-dimmed={isResultReceded ? 'true' : 'false'}
-              className="rounded-xl glance-glass-frost ring-1 ring-inset ring-[var(--ring-subtle)] overflow-hidden"
-            >
-              <div
-                onMouseEnter={() => setResultFocused(true)}
-                onMouseDown={handleDragAiStart}
-                className="pointer-events-auto h-9 px-3 bg-[var(--bg-sidebar)] border-b border-[var(--ring-subtle)] flex items-center justify-between gap-2 cursor-grab active:cursor-grabbing"
-              >
-                <div className="flex items-center gap-1.5 min-w-0">
-                  <GripVertical className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" strokeWidth={1.5} />
-                  {errorOrAborted && (
-                    <AlertCircle
-                      className="w-3.5 h-3.5 text-[var(--status-danger)] shrink-0"
-                      strokeWidth={1.75}
-                    />
-                  )}
-                  <span className="text-[11.5px] font-semibold truncate">{resultContent.title}</span>
-                </div>
-                <div
-                  onMouseDown={(e) => e.stopPropagation()}
-                  className="flex items-center gap-1 shrink-0"
-                >
-                  <button
-                    onClick={() => {
-                      navigator.clipboard?.writeText(resultContent.blocks.join('\n\n')).catch(() => {});
-                      showToast('결과를 복사했습니다.');
-                    }}
-                    title="복사"
-                    className="w-6 h-6 rounded-md flex items-center justify-center text-[var(--text-muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
-                  >
-                    <Copy className="w-3 h-3" strokeWidth={1.5} />
-                  </button>
-                  <button
-                    onClick={handleResetAiConversation}
-                    title="새 대화"
-                    className="h-6 px-2 rounded-md text-[11px] font-medium text-[var(--text-muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
-                  >
-                    새 대화
-                  </button>
-                  <button
-                    onClick={handleCloseResultClick}
-                    title="닫기"
-                    className="w-6 h-6 rounded-md flex items-center justify-center text-[var(--text-muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
-                  >
-                    <X className="w-3.5 h-3.5" strokeWidth={1.5} />
-                  </button>
-                </div>
-              </div>
-
-              <div
-                onMouseDown={() => setResultFocused(true)}
-                className={`p-4 max-h-[340px] overflow-y-auto space-y-3 select-text ${
-                  isResultReceded ? 'pointer-events-none' : 'pointer-events-auto'
-                }`}
-              >
-                {resultContent.visionSwitched && (
-                  <div className="text-[11px] font-medium text-[var(--text-muted)]">
-                    화면 분석 모드로 전환됨
-                  </div>
-                )}
-
-                {/* 이미 출력된 부분 응답 유지 */}
-                <div className="space-y-2">
-                  {resultContent.blocks.map((line: any, idx: any) => (
-                    <p
-                      key={idx}
-                      style={{ animationDelay: `${idx * 90}ms` }}
-                      className="text-[13px] leading-[1.65] text-[var(--text-primary)]/90 glance-soft-stream"
-                    >
-                      {line}
-                    </p>
-                  ))}
-                </div>
-
-                {/* 플랜 실행 중 중단/오류 시 단계별 진행 상태 유지 */}
-                {errorOrAborted && isRunningPlan && (
-                  <div className="p-2.5 rounded-lg bg-[var(--bg-sidebar)] ring-1 ring-inset ring-[var(--ring-subtle)] space-y-1.5 text-[11.5px]">
-                    <div className="text-[10.5px] font-semibold text-[var(--text-muted)]">
-                      플랜 진행 상태
-                    </div>
-                    {planSteps
-                      .filter((s: any) => s.enabled)
-                      .map((step: any, idx: any) => (
-                        <div key={step.id} className="flex items-center justify-between gap-2">
-                          <div className="flex items-center gap-2 min-w-0">
-                            <span
-                              className={`w-4 h-4 rounded-full flex items-center justify-center text-[9.5px] font-semibold shrink-0 ${
-                                step.status === 'done'
-                                  ? 'bg-[var(--accent-signal)] text-white'
-                                  : step.status === 'stopped'
-                                  ? 'bg-[var(--status-danger)] text-white'
-                                  : 'bg-[var(--bg-subtle)] text-[var(--text-muted)]'
-                              }`}
-                            >
-                              {step.status === 'done' ? (
-                                <Check className="w-2.5 h-2.5" strokeWidth={2} />
-                              ) : step.status === 'stopped' ? (
-                                <X className="w-2.5 h-2.5" strokeWidth={2} />
-                              ) : (
-                                idx + 1
-                              )}
-                            </span>
-                            <span
-                              className={`truncate ${
-                                step.status === 'done'
-                                  ? 'line-through text-[var(--text-muted)]'
-                                  : step.status === 'stopped'
-                                  ? 'font-medium text-[var(--status-danger)]'
-                                  : 'text-[var(--text-muted)]'
-                              }`}
-                            >
-                              {step.label}
-                            </span>
-                          </div>
-                          {step.status === 'stopped' && (
-                            <span className="font-mono text-[10px] text-[var(--status-danger)] shrink-0">
-                              {step.id}
-                            </span>
-                          )}
-                        </div>
-                      ))}
-                  </div>
-                )}
-
-                {/* ErrorOrAborted 복구 배너 (stoppedStepId + 평문 사유 + 원인별 액션 버튼) */}
-                {errorOrAborted && (
-                  <div className="p-3 rounded-lg bg-[var(--status-danger)]/[0.07] ring-1 ring-inset ring-[var(--status-danger)]/25 space-y-2.5">
-                    <div className="space-y-1">
-                      <div className="flex items-center justify-between gap-2 text-[11px]">
-                        <span className="font-semibold text-[var(--status-danger)]">
-                          멈춘 단계: {errorOrAborted.stoppedStepLabel}
-                        </span>
-                        {errorOrAborted.stoppedStepId && (
-                          <span className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-[var(--bg-surface)] text-[var(--text-muted)]">
-                            {errorOrAborted.stoppedStepId}
-                          </span>
-                        )}
-                      </div>
-                      <p className="text-[12px] leading-relaxed text-[var(--text-primary)]/90">
-                        {errorOrAborted.reason}
-                      </p>
-                    </div>
-
-                    <div className="flex items-center justify-end gap-1.5">
-                      {(errorOrAborted.kind === 'transient' || errorOrAborted.kind === 'aborted') && (
-                        <button
-                          onClick={handleRetryClick}
-                          className="h-7 px-3 rounded-full bg-[var(--bg-dock)] text-[var(--text-on-dock)] text-[11.5px] font-medium inline-flex items-center gap-1"
-                        >
-                          <RefreshCw className="w-3 h-3" strokeWidth={1.75} />
-                          <span>재시도</span>
-                        </button>
-                      )}
-
-                      {errorOrAborted.kind === 'auth_401' && (
-                        <button
-                          onClick={handleOpenSettingsClick}
-                          className="h-7 px-3 rounded-full bg-[var(--bg-dock)] text-[var(--text-on-dock)] text-[11.5px] font-medium inline-flex items-center gap-1"
-                        >
-                          <Settings className="w-3 h-3" strokeWidth={1.75} />
-                          <span>설정 열기</span>
-                        </button>
-                      )}
-
-                      {errorOrAborted.kind === 'context_overflow' && (
-                        <button
-                          onClick={handleResetAiConversation}
-                          className="h-7 px-3 rounded-full bg-[var(--bg-dock)] text-[var(--text-on-dock)] text-[11.5px] font-medium inline-flex items-center gap-1"
-                        >
-                          <span>새 대화</span>
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                )}
-
-                <div className="pt-2 border-t border-[var(--ring-subtle)] flex items-center justify-between text-[10.5px] text-[var(--text-muted)]">
-                  <span>바깥 클릭 시 10% 투명 · 뒤쪽 화면 직접 조작</span>
-                  <span className="font-mono">후속 질문: Ctrl+K</span>
-                </div>
-              </div>
-            </div>
-          )}
-
-          {/* (a) 플로팅 커맨드 바 / 멀티라인 AI 에디터 / (b) 플랜 프리뷰 / 인라인 인터뷰 */}
-          {(aiStage === 'command' || aiStage === 'plan' || aiStage === 'interview') && (
-            <div
-              key={cmdAiMode ? `ai-box-${aiSweepKey}` : 'search-box'}
+              key={isAiBarActive ? `ai-box-${aiSweepKey}` : 'search-box'}
               data-testid="ai-command-surface"
               style={
-                cmdAiMode
+                isAiBarActive
                   ? {
                       border: '1.5px solid #2563EB',
                       boxShadow:
@@ -527,13 +343,13 @@ export function AiFloatingOverlay({
               className="relative p-[1.5px] rounded-xl overflow-visible glance-glass-frost"
             >
               {/* 800ms 광학 엣지 스윕 전용 클립 레이어 */}
-              {cmdAiMode && (
+              {isAiBarActive && (
                 <div className="absolute inset-0 rounded-xl overflow-hidden pointer-events-none glance-perimeter-sweep" />
               )}
 
               <div className="relative rounded-[10.5px] bg-transparent overflow-visible">
                 {/* API 키 미설정 안내 배너 */}
-                {cmdAiMode && !apiConfigured && (
+                {isAiBarActive && !apiConfigured && (
                   <div className="px-3.5 py-2 rounded-t-[10.5px] bg-[var(--status-danger)]/10 border-b border-[var(--ring-subtle)] flex items-center justify-between gap-2 text-[12px]">
                     <span className="text-[var(--status-danger)] font-medium">
                       API 키가 설정되지 않았습니다.
@@ -547,8 +363,8 @@ export function AiFloatingOverlay({
                   </div>
                 )}
 
-                {/* 검색 모드 (1줄) vs AI 모드 (제미나이형 멀티라인 인라인 칩 에디터) */}
-                {!cmdAiMode ? (
+                {/* 검색 모드 (1줄) vs AI 모드 (상단 헤더 ↔ 통합 보고서 ↔ 하단 입력창/툴바) */}
+                {!isAiBarActive ? (
                   <div className="h-12 px-3 flex items-center gap-2">
                     <div
                       onMouseDown={handleDragAiStart}
@@ -615,17 +431,77 @@ export function AiFloatingOverlay({
                         </span>
                         <span className="text-[11px] text-[var(--text-muted)]">{primaryProvider}</span>
                       </div>
-                      <button
+                      <div
                         onMouseDown={(e) => e.stopPropagation()}
-                        onClick={() => {
-                          setCmdAiMode(false);
-                          setAiStage('command');
-                        }}
-                        className="text-[11px] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                        className="flex items-center gap-2"
                       >
-                        검색으로 전환
-                      </button>
+                        {resultContent && (
+                          <button
+                            onClick={() => {
+                              navigator.clipboard?.writeText(resultContent.blocks.join('\n\n')).catch(() => {});
+                              showToast('결과를 복사했습니다.');
+                            }}
+                            title="결과 복사"
+                            className="w-6 h-6 rounded-md flex items-center justify-center text-[var(--text-muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
+                          >
+                            <Copy className="w-3 h-3" strokeWidth={1.5} />
+                          </button>
+                        )}
+                        <button
+                          onClick={() => {
+                            setCmdAiMode(false);
+                            setAiStage('command');
+                          }}
+                          className="text-[11px] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                        >
+                          검색으로 전환
+                        </button>
+                      </div>
                     </div>
+
+                    {/* 통합 보고서 영역 (가장 최근 1건 응답 마크다운 렌더링 + 내부 스크롤) */}
+                    {resultContent && (
+                      <div
+                        ref={reportScrollRef}
+                        data-testid="ai-integrated-report"
+                        className="px-3.5 py-2.5 max-h-[260px] overflow-y-auto border-b border-[var(--ring-subtle)] space-y-2 select-text"
+                      >
+                        {resultContent.visionSwitched && (
+                          <div className="text-[11px] font-medium text-[var(--text-muted)]">
+                            화면 분석 모드로 전환됨
+                          </div>
+                        )}
+                        <MarkdownReport content={resultContent.blocks.join('\n\n')} />
+                        {errorOrAborted && (
+                          <div className="p-2.5 rounded-lg bg-[var(--status-danger)]/[0.07] ring-1 ring-inset ring-[var(--status-danger)]/25 space-y-2">
+                            <div className="flex items-center gap-1.5 text-[11px] font-semibold text-[var(--status-danger)]">
+                              <AlertCircle className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} />
+                              <span>{errorOrAborted.reason}</span>
+                            </div>
+                            <div className="flex items-center justify-end gap-1.5">
+                              {(errorOrAborted.kind === 'transient' || errorOrAborted.kind === 'aborted') && (
+                                <button
+                                  onClick={handleRetryClick}
+                                  className="h-6 px-2.5 rounded-full bg-[var(--bg-dock)] text-[var(--text-on-dock)] text-[11px] font-medium inline-flex items-center gap-1"
+                                >
+                                  <RefreshCw className="w-3 h-3" strokeWidth={1.75} />
+                                  <span>재시도</span>
+                                </button>
+                              )}
+                              {errorOrAborted.kind === 'auth_401' && (
+                                <button
+                                  onClick={handleOpenSettingsClick}
+                                  className="h-6 px-2.5 rounded-full bg-[var(--bg-dock)] text-[var(--text-on-dock)] text-[11px] font-medium inline-flex items-center gap-1"
+                                >
+                                  <Settings className="w-3 h-3" strokeWidth={1.75} />
+                                  <span>설정 열기</span>
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    )}
 
                     {/* 1줄 시작 자동 확장 멀티라인 인라인 칩 에디터 (min 28px ~ max 180px) */}
                     <div className="relative px-3.5 py-2.5">
@@ -661,6 +537,14 @@ export function AiFloatingOverlay({
                               if (picked) insertInlineChip(picked.kind, picked.label, picked.tabId || '');
                               return;
                             }
+                          }
+
+                          // 멘션 메뉴가 닫혀 있을 때 Tab 키 입력 시 일반 모드로 복귀
+                          if (e.key === 'Tab') {
+                            e.preventDefault();
+                            setCmdAiMode(false);
+                            setTimeout(() => cmdInputRef.current?.focus(), 20);
+                            return;
                           }
 
                           // Ctrl+Enter 줄바꿈 (\n)
@@ -774,9 +658,13 @@ export function AiFloatingOverlay({
                           >
                             <Shield className="w-3 h-3 text-[var(--text-muted)]" strokeWidth={1.5} />
                             <span className="font-medium">
-                              {protectedOneTimeAllowed ? '1회 허용됨' : '보안 보호 모드'}
+                              {activeTab?.isBlockedDomain
+                                ? '차단된 도메인'
+                                : protectedOneTimeAllowed
+                                  ? '1회 허용됨'
+                                  : '보안 보호 모드'}
                             </span>
-                            {!protectedOneTimeAllowed && (
+                            {!protectedOneTimeAllowed && !activeTab?.isBlockedDomain && (
                               <button
                                 onClick={handleGrantProtectedOverrideClick}
                                 className="h-5 px-2 rounded-full bg-[var(--bg-dock)] text-[var(--text-on-dock)] text-[10.5px] font-medium"
@@ -789,7 +677,7 @@ export function AiFloatingOverlay({
 
                         <button
                           onClick={() => handleSubmitAiPrompt()}
-                          disabled={!editorHasContent || !apiConfigured}
+                          disabled={!editorHasContent || !apiConfigured || Boolean(activeTab?.isBlockedDomain)}
                           className="h-7 px-3 rounded-full bg-[var(--bg-dock)] text-[var(--text-on-dock)] text-[11.5px] font-medium inline-flex items-center gap-1 disabled:opacity-30"
                         >
                           <span>실행</span>
@@ -942,7 +830,7 @@ export function AiFloatingOverlay({
                 )}
 
                 {/* (a) 검색 결과 리스트 (검색 모드일 때만) */}
-                {aiStage === 'command' && !cmdAiMode && (
+                {aiStage === 'command' && !isAiBarActive && (
                   <div className="border-t border-[var(--ring-subtle)] max-h-[300px] overflow-y-auto p-1.5 space-y-0.5 rounded-b-[10.5px]">
                     {commandSearchItems.length === 0 ? (
                       <div className="py-6 px-3 text-center space-y-1">

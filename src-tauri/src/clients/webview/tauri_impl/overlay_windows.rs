@@ -1,0 +1,844 @@
+use tauri::{Emitter, LogicalSize, Manager};
+
+use super::{
+    focus_webview_window_programmatic, is_overlay_active, set_overlay_active, TauriWebviewController,
+};
+use crate::clients::webview::{FxOverlayMode, OverlayMode, ViewportBounds};
+use crate::shared::error::{AppError, AppResult};
+use crate::shared::logger::{log_info, log_warn};
+
+#[derive(Clone, Copy, Default)]
+pub(crate) struct AiOverlayAttachState {
+    pub detached: bool,
+    pub rel_dx: i32,
+    pub rel_dy: i32,
+    pub has_offset: bool,
+    pub last_programmatic_pos: Option<(i32, i32)>,
+    pub prev_main_pos: Option<(i32, i32)>,
+}
+
+pub(crate) static AI_OVERLAY_ATTACH_STATE: std::sync::Mutex<AiOverlayAttachState> =
+    std::sync::Mutex::new(AiOverlayAttachState {
+        detached: false,
+        rel_dx: 0,
+        rel_dy: 0,
+        has_offset: false,
+        last_programmatic_pos: None,
+        prev_main_pos: None,
+    });
+
+static LAST_DOCK_LOGICAL_SIZE: std::sync::Mutex<(f64, f64)> =
+    std::sync::Mutex::new((360.0, 104.0));
+static LAST_OVERLAY_MODE: std::sync::Mutex<OverlayMode> =
+    std::sync::Mutex::new(OverlayMode::Hidden);
+
+#[cfg(test)]
+pub(crate) fn reset_ai_overlay_attach_state(rel_dx: i32, rel_dy: i32) {
+    if let Ok(mut guard) = AI_OVERLAY_ATTACH_STATE.lock() {
+        *guard = AiOverlayAttachState {
+            detached: false,
+            rel_dx,
+            rel_dy,
+            has_offset: true,
+            last_programmatic_pos: None,
+            prev_main_pos: None,
+        };
+    }
+}
+
+fn init_ai_overlay_attach_state(
+    rel_dx: i32,
+    rel_dy: i32,
+    main_x: i32,
+    main_y: i32,
+    ov_x: i32,
+    ov_y: i32,
+) {
+    if let Ok(mut guard) = AI_OVERLAY_ATTACH_STATE.lock() {
+        *guard = AiOverlayAttachState {
+            detached: false,
+            rel_dx,
+            rel_dy,
+            has_offset: true,
+            last_programmatic_pos: Some((ov_x, ov_y)),
+            prev_main_pos: Some((main_x, main_y)),
+        };
+    }
+}
+
+/// 현재 `scale_factor` 물리 픽셀 기준으로 `dock` 창의 `SetWindowRgn`을 재계산·적용한다.
+#[cfg(windows)]
+pub(crate) fn apply_dock_rgn_for_scale(dock_raw: isize, scale: f64) {
+    const DOCK_CANVAS_W: f64 = 640.0;
+    const DOCK_CANVAS_H: f64 = 520.0;
+    const RGN_PAD: f64 = 32.0;
+
+    let (width, height) = LAST_DOCK_LOGICAL_SIZE
+        .lock()
+        .map(|g| *g)
+        .unwrap_or((360.0, 104.0));
+    let safe_w = (width + RGN_PAD * 2.0).max(160.0).min(DOCK_CANVAS_W);
+    let safe_h = (height + RGN_PAD).max(24.0).min(DOCK_CANVAS_H);
+
+    let canvas_pw = (DOCK_CANVAS_W * scale).round() as i32;
+    let canvas_ph = (DOCK_CANVAS_H * scale).round() as i32;
+    let rgn_w = (safe_w * scale).round() as i32;
+    let rgn_h = (safe_h * scale).round() as i32;
+    let rgn_left = ((canvas_pw - rgn_w) / 2).max(0);
+    let rgn_right = (rgn_left + rgn_w).min(canvas_pw);
+    let rgn_top = (canvas_ph - rgn_h).max(0);
+    let rgn_bottom = canvas_ph;
+    let rgn_radius = (36.0 * scale).round() as i32;
+
+    use windows_sys::Win32::Graphics::Gdi::{CreateRoundRectRgn, SetWindowRgn};
+    unsafe {
+        let hrgn = CreateRoundRectRgn(
+            rgn_left,
+            rgn_top,
+            rgn_right,
+            rgn_bottom,
+            rgn_radius,
+            rgn_radius,
+        );
+        if !hrgn.is_null() {
+            SetWindowRgn(dock_raw as _, hrgn, 1);
+        }
+    }
+}
+
+impl TauriWebviewController {
+    pub(super) async fn set_always_on_top_impl(&self, pinned: bool) -> AppResult<()> {
+        let win = self.main_window()?;
+        win.set_always_on_top(pinned)
+            .map_err(|_| AppError::internal_toast("항상 위 고정 상태를 변경할 수 없습니다."))
+    }
+
+    pub(super) async fn set_overlay_window_impl(
+        &self,
+        mode: OverlayMode,
+        opacity: Option<f64>,
+    ) -> AppResult<()> {
+        let prev_mode = LAST_OVERLAY_MODE
+            .lock()
+            .map(|mut g| {
+                let prev = *g;
+                *g = mode;
+                prev
+            })
+            .unwrap_or(OverlayMode::Hidden);
+        log_info(
+            "overlay",
+            "clients::webview",
+            &format!("오버레이 창 모드 전환 prevMode={prev_mode:?} nextMode={mode:?} opacity={opacity:?}"),
+        );
+        let Some(overlay) = self.app_handle.get_webview_window("ai_overlay") else {
+            log_warn(
+                "overlay",
+                "clients::webview",
+                "ai_overlay 창이 등록되어 있지 않아 상태 변경을 건너뜁니다.",
+            );
+            return Ok(());
+        };
+
+        if mode == OverlayMode::Hidden {
+            let was_active = is_overlay_active();
+            set_overlay_active(false);
+            let _ = overlay.set_ignore_cursor_events(false);
+            overlay
+                .hide()
+                .map_err(|_| AppError::internal_toast("오버레이 창을 숨길 수 없습니다."))?;
+            let _ = self.app_handle.emit(
+                "ai:overlay_mode_changed",
+                serde_json::json!({
+                    "mode": "hidden",
+                    "opacity": 0.0
+                }),
+            );
+            if was_active {
+                focus_webview_window_programmatic(&self.app_handle, "main");
+            }
+            return Ok(());
+        }
+
+        let was_active = is_overlay_active();
+        let _ = overlay.set_ignore_cursor_events(false);
+        let _ = overlay.set_background_color(Some(tauri::window::Color(0, 0, 0, 0)));
+        let _ = overlay.set_always_on_top(false);
+
+        // overlay.show() 이전에 메인 스레드에서 Win32 스타일(WS_POPUP) 및 DWM 속성을 동기화 완료할 때까지 대기
+        #[cfg(windows)]
+        let ov_sync_rx = if let Ok(main_win) = self.main_window() {
+            if let (Ok(main_hwnd), Ok(ov_hwnd)) = (main_win.hwnd(), overlay.hwnd()) {
+                let main_raw = main_hwnd.0 as isize;
+                let ov_raw = ov_hwnd.0 as isize;
+                let (tx, rx) = tokio::sync::oneshot::channel::<()>();
+                let _ = self.app_handle.run_on_main_thread(move || {
+                    use windows_sys::Win32::UI::WindowsAndMessaging::{
+                        GetWindowLongPtrW, SetWindowLongPtrW, SetWindowPos, GWLP_HWNDPARENT,
+                        GWL_EXSTYLE, GWL_STYLE, HWND_TOP, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+                    };
+                    unsafe {
+                        #[link(name = "kernel32")]
+                        extern "system" {
+                            fn LoadLibraryA(lpLibFileName: *const u8) -> *mut core::ffi::c_void;
+                            fn GetProcAddress(
+                                hModule: *mut core::ffi::c_void,
+                                lpProcName: *const u8,
+                            ) -> *mut core::ffi::c_void;
+                        }
+                        type DwmSetAttrFn = unsafe extern "system" fn(
+                            *mut core::ffi::c_void,
+                            u32,
+                            *const core::ffi::c_void,
+                            u32,
+                        ) -> i32;
+                        #[repr(C)]
+                        struct Margins {
+                            left: i32,
+                            right: i32,
+                            top: i32,
+                            bottom: i32,
+                        }
+                        type DwmExtendFn = unsafe extern "system" fn(
+                            *mut core::ffi::c_void,
+                            *const Margins,
+                        ) -> i32;
+                        let dwm = LoadLibraryA(b"dwmapi.dll\0".as_ptr());
+                        if !dwm.is_null() {
+                            let proc = GetProcAddress(dwm, b"DwmSetWindowAttribute\0".as_ptr());
+                            if !proc.is_null() {
+                                let set_attr: DwmSetAttrFn = core::mem::transmute(proc);
+                                let corner_none: u32 = 1;
+                                let _ = set_attr(ov_raw as _, 33, (&corner_none as *const u32).cast(), 4);
+                                let border_none: u32 = 0xFFFFFFFE;
+                                let _ = set_attr(ov_raw as _, 34, (&border_none as *const u32).cast(), 4);
+                            }
+                            let ext_proc = GetProcAddress(dwm, b"DwmExtendFrameIntoClientArea\0".as_ptr());
+                            if !ext_proc.is_null() {
+                                let extend: DwmExtendFn = core::mem::transmute(ext_proc);
+                                let margins = Margins { left: -1, right: -1, top: -1, bottom: -1 };
+                                let _ = extend(ov_raw as _, &margins);
+                            }
+                        }
+                        let cur_style = GetWindowLongPtrW(ov_raw as _, GWL_STYLE);
+                        let clean_style = (cur_style & !(0x00CF_0000isize)) | (0x8000_0000u32 as isize);
+                        SetWindowLongPtrW(ov_raw as _, GWL_STYLE, clean_style);
+                        let cur_ex = GetWindowLongPtrW(ov_raw as _, GWL_EXSTYLE);
+                        let clean_ex = (cur_ex & !(0x0004_0301isize)) | 0x0000_0080isize;
+                        SetWindowLongPtrW(ov_raw as _, GWL_EXSTYLE, clean_ex);
+                        SetWindowLongPtrW(ov_raw as _, GWLP_HWNDPARENT, main_raw);
+                        SetWindowPos(
+                            ov_raw as _,
+                            HWND_TOP,
+                            0,
+                            0,
+                            0,
+                            0,
+                            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | 0x0020,
+                        );
+                    }
+                    let _ = tx.send(());
+                });
+                Some(rx)
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        #[cfg(windows)]
+        if let Some(rx) = ov_sync_rx {
+            let _ = rx.await;
+        }
+
+        if !was_active {
+            if let Ok(main_win) = self.main_window() {
+                if let (Ok(main_pos), Ok(main_size), Ok(ov_size), Ok(scale)) = (
+                    main_win.inner_position(),
+                    main_win.inner_size(),
+                    overlay.outer_size(),
+                    main_win.scale_factor(),
+                ) {
+                    let raw_x = main_pos.x + ((main_size.width as i32 - ov_size.width as i32) / 2);
+                    let x = raw_x
+                        .max(main_pos.x)
+                        .min(main_pos.x + (main_size.width as i32 - ov_size.width as i32).max(0));
+                    let y = main_pos.y + (36.0 * scale) as i32;
+                    init_ai_overlay_attach_state(
+                        x - main_pos.x,
+                        y - main_pos.y,
+                        main_pos.x,
+                        main_pos.y,
+                        x,
+                        y,
+                    );
+                    let _ = overlay.set_position(tauri::PhysicalPosition::new(x, y));
+                }
+            }
+        }
+        set_overlay_active(true);
+        overlay
+            .show()
+            .map_err(|_| AppError::internal_toast("오버레이 창을 표시할 수 없습니다."))?;
+        if !was_active {
+            focus_webview_window_programmatic(&self.app_handle, "ai_overlay");
+            let app_clone = self.app_handle.clone();
+            tauri::async_runtime::spawn(async move {
+                tokio::time::sleep(std::time::Duration::from_millis(45)).await;
+                if is_overlay_active() {
+                    focus_webview_window_programmatic(&app_clone, "ai_overlay");
+                }
+            });
+        } else {
+            focus_webview_window_programmatic(&self.app_handle, "ai_overlay");
+        }
+        let _ = self.app_handle.emit(
+            "ai:overlay_mode_changed",
+            serde_json::json!({
+                "mode": mode,
+                "opacity": opacity.unwrap_or(0.85)
+            }),
+        );
+        log_info(
+            "overlay",
+            "clients::webview",
+            "투명 플로팅 오버레이 창 모드를 전환했습니다.",
+        );
+        Ok(())
+    }
+
+    pub(super) fn raise_dock_on_top(&self) {
+        #[cfg(windows)]
+        if let Some(dock) = self.app_handle.get_webview_window("dock") {
+            if dock.is_visible().unwrap_or(false) {
+                if let Ok(dock_hwnd) = dock.hwnd() {
+                    let dock_raw = dock_hwnd.0 as isize;
+                    let _ = self.app_handle.run_on_main_thread(move || {
+                        use windows_sys::Win32::UI::WindowsAndMessaging::{
+                            SetWindowPos, HWND_TOP, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+                        };
+                        unsafe {
+                            SetWindowPos(
+                                dock_raw as _,
+                                HWND_TOP,
+                                0,
+                                0,
+                                0,
+                                0,
+                                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+                            );
+                        }
+                    });
+                }
+            }
+        }
+    }
+
+    pub(super) async fn sync_dock_window_impl(
+        &self,
+        width: f64,
+        height: f64,
+        visible: bool,
+    ) -> AppResult<()> {
+        const DOCK_CANVAS_W: f64 = 640.0;
+        const DOCK_CANVAS_H: f64 = 520.0;
+        const RGN_PAD: f64 = 32.0;
+
+        if let Ok(mut guard) = LAST_DOCK_LOGICAL_SIZE.lock() {
+            *guard = (width, height);
+        }
+        let Some(dock) = self.app_handle.get_webview_window("dock") else {
+            return Ok(());
+        };
+        let was_visible = dock.is_visible().unwrap_or(false);
+        if !visible {
+            if was_visible {
+                let _ = dock.hide();
+            }
+            return Ok(());
+        }
+        let safe_w = (width + RGN_PAD * 2.0).max(160.0).min(DOCK_CANVAS_W);
+        let safe_h = (height + RGN_PAD).max(24.0).min(DOCK_CANVAS_H);
+
+        #[cfg(windows)]
+        if let Ok(main_win) = self.main_window() {
+            if let (Ok(main_pos), Ok(main_size), Ok(scale), Ok(main_hwnd), Ok(dock_hwnd)) = (
+                main_win.inner_position(),
+                main_win.inner_size(),
+                main_win.scale_factor(),
+                main_win.hwnd(),
+                dock.hwnd(),
+            ) {
+                let canvas_pw = (DOCK_CANVAS_W * scale).round() as i32;
+                let canvas_ph = (DOCK_CANVAS_H * scale).round() as i32;
+                let tx = main_pos.x + ((main_size.width as i32 - canvas_pw) / 2);
+                let ty = main_pos.y + main_size.height as i32 - canvas_ph - (8.0 * scale) as i32;
+                let need_pos = !was_visible
+                    || dock
+                        .outer_position()
+                        .ok()
+                        .is_none_or(|p| p.x != tx || p.y != ty)
+                    || dock
+                        .outer_size()
+                        .ok()
+                        .is_none_or(|s| s.width as i32 != canvas_pw || s.height as i32 != canvas_ph);
+
+                let rgn_w = (safe_w * scale).round() as i32;
+                let rgn_h = (safe_h * scale).round() as i32;
+                let rgn_left = ((canvas_pw - rgn_w) / 2).max(0);
+                let rgn_right = (rgn_left + rgn_w).min(canvas_pw);
+                let rgn_top = (canvas_ph - rgn_h).max(0);
+                let rgn_bottom = canvas_ph;
+                let rgn_radius = (36.0 * scale).round() as i32;
+
+                if !was_visible {
+                    let _ = dock.set_always_on_top(false);
+                }
+                let main_raw = main_hwnd.0 as isize;
+                let dock_raw = dock_hwnd.0 as isize;
+                let show_flag = if !was_visible { 0x0040u32 } else { 0u32 };
+                let _ = self.app_handle.run_on_main_thread(move || {
+                    use windows_sys::Win32::Graphics::Gdi::{CreateRoundRectRgn, SetWindowRgn};
+                    use windows_sys::Win32::UI::WindowsAndMessaging::{
+                        GetWindow, SetWindowLongPtrW, SetWindowPos, GWLP_HWNDPARENT, GW_OWNER,
+                        HWND_TOP, SWP_NOACTIVATE,
+                    };
+                    unsafe {
+                        let owner = GetWindow(dock_raw as _, GW_OWNER) as isize;
+                        let owner_changed = owner != main_raw;
+                        if owner_changed {
+                            SetWindowLongPtrW(dock_raw as _, GWLP_HWNDPARENT, main_raw);
+                        }
+                        if need_pos || owner_changed || !was_visible {
+                            SetWindowPos(
+                                dock_raw as _,
+                                HWND_TOP,
+                                tx,
+                                ty,
+                                canvas_pw,
+                                canvas_ph,
+                                SWP_NOACTIVATE | show_flag,
+                            );
+                        } else {
+                            SetWindowPos(
+                                dock_raw as _,
+                                HWND_TOP,
+                                0,
+                                0,
+                                0,
+                                0,
+                                0x0001 | 0x0002 | SWP_NOACTIVATE,
+                            );
+                        }
+                        let hrgn = CreateRoundRectRgn(
+                            rgn_left,
+                            rgn_top,
+                            rgn_right,
+                            rgn_bottom,
+                            rgn_radius,
+                            rgn_radius,
+                        );
+                        if !hrgn.is_null() {
+                            SetWindowRgn(dock_raw as _, hrgn, 1);
+                        }
+                    }
+                });
+                return Ok(());
+            }
+        }
+        let safe_h = (height + RGN_PAD).max(24.0).min(DOCK_CANVAS_H);
+
+        #[cfg(windows)]
+        if let Ok(main_win) = self.main_window() {
+            if let (Ok(main_pos), Ok(main_size), Ok(scale), Ok(main_hwnd), Ok(dock_hwnd)) = (
+                main_win.inner_position(),
+                main_win.inner_size(),
+                main_win.scale_factor(),
+                main_win.hwnd(),
+                dock.hwnd(),
+            ) {
+                let canvas_pw = (DOCK_CANVAS_W * scale).round() as i32;
+                let canvas_ph = (DOCK_CANVAS_H * scale).round() as i32;
+                let tx = main_pos.x + ((main_size.width as i32 - canvas_pw) / 2);
+                let ty = main_pos.y + main_size.height as i32 - canvas_ph - (8.0 * scale) as i32;
+                let need_pos = !was_visible
+                    || dock
+                        .outer_position()
+                        .ok()
+                        .is_none_or(|p| p.x != tx || p.y != ty)
+                    || dock
+                        .outer_size()
+                        .ok()
+                        .is_none_or(|s| s.width as i32 != canvas_pw || s.height as i32 != canvas_ph);
+
+                let rgn_w = (safe_w * scale).round() as i32;
+                let rgn_h = (safe_h * scale).round() as i32;
+                let rgn_left = ((canvas_pw - rgn_w) / 2).max(0);
+                let rgn_right = (rgn_left + rgn_w).min(canvas_pw);
+                let rgn_top = (canvas_ph - rgn_h).max(0);
+                let rgn_bottom = canvas_ph;
+                let rgn_radius = (18.0 * scale).round() as i32;
+
+                if !was_visible {
+                    let _ = dock.set_always_on_top(false);
+                }
+                let main_raw = main_hwnd.0 as isize;
+                let dock_raw = dock_hwnd.0 as isize;
+                let show_flag = if !was_visible { 0x0040u32 } else { 0u32 };
+                let _ = self.app_handle.run_on_main_thread(move || {
+                    use windows_sys::Win32::Graphics::Gdi::{CreateRoundRectRgn, SetWindowRgn};
+                    use windows_sys::Win32::UI::WindowsAndMessaging::{
+                        GetWindow, SetWindowLongPtrW, SetWindowPos, GWLP_HWNDPARENT, GW_OWNER,
+                        HWND_TOP, SWP_NOACTIVATE, SWP_NOZORDER,
+                    };
+                    unsafe {
+                        let owner = GetWindow(dock_raw as _, GW_OWNER) as isize;
+                        let owner_changed = owner != main_raw;
+                        if owner_changed {
+                            SetWindowLongPtrW(dock_raw as _, GWLP_HWNDPARENT, main_raw);
+                        }
+                        if need_pos || owner_changed {
+                            let z_flag = if !was_visible || owner_changed {
+                                0
+                            } else {
+                                SWP_NOZORDER
+                            };
+                            SetWindowPos(
+                                dock_raw as _,
+                                HWND_TOP,
+                                tx,
+                                ty,
+                                canvas_pw,
+                                canvas_ph,
+                                SWP_NOACTIVATE | show_flag | z_flag,
+                            );
+                        }
+                        let hrgn = CreateRoundRectRgn(
+                            rgn_left,
+                            rgn_top,
+                            rgn_right,
+                            rgn_bottom,
+                            rgn_radius,
+                            rgn_radius,
+                        );
+                        if !hrgn.is_null() {
+                            SetWindowRgn(dock_raw as _, hrgn, 1);
+                        }
+                    }
+                });
+                return Ok(());
+            }
+        }
+
+        let _ = dock.set_size(LogicalSize::new(safe_w, safe_h));
+        if let Ok(main_win) = self.main_window() {
+            if let (Ok(main_pos), Ok(main_size), Ok(scale)) = (
+                main_win.inner_position(),
+                main_win.inner_size(),
+                main_win.scale_factor(),
+            ) {
+                let phys_w = (safe_w * scale).round() as i32;
+                let phys_h = (safe_h * scale).round() as i32;
+                let x = main_pos.x + ((main_size.width as i32 - phys_w) / 2);
+                let y = main_pos.y + main_size.height as i32 - phys_h - (8.0 * scale) as i32;
+                let _ = dock.set_position(tauri::PhysicalPosition::new(x, y));
+            }
+        }
+        if !was_visible {
+            let _ = dock.set_always_on_top(false);
+            let _ = dock.show();
+        }
+        Ok(())
+    }
+
+    pub(super) async fn sync_split_bars_impl(
+        &self,
+        visible: bool,
+        left_bounds: Option<ViewportBounds>,
+        right_bounds: Option<ViewportBounds>,
+    ) -> AppResult<()> {
+        const BAR_W: f64 = 260.0;
+        const BAR_H: f64 = 36.0;
+        const INSET: f64 = 12.0;
+
+        let pairs = [
+            ("split_bar_left", left_bounds),
+            ("split_bar_right", right_bounds),
+        ];
+
+        let Ok(main_win) = self.main_window() else {
+            return Ok(());
+        };
+        let Ok(main_pos) = main_win.inner_position() else {
+            return Ok(());
+        };
+        let Ok(scale) = main_win.scale_factor() else {
+            return Ok(());
+        };
+
+        for (label, bounds_opt) in pairs {
+            let Some(win) = self.app_handle.get_webview_window(label) else {
+                continue;
+            };
+            if !visible {
+                if win.is_visible().unwrap_or(false) {
+                    let _ = win.hide();
+                }
+                continue;
+            }
+            let Some(b) = bounds_opt else {
+                if win.is_visible().unwrap_or(false) {
+                    let _ = win.hide();
+                }
+                continue;
+            };
+            let bar_w = BAR_W.min((b.width - INSET * 2.0).max(160.0));
+            let lx = (b.x + b.width - bar_w - INSET).max(b.x + 4.0);
+            let ly = b.y + INSET;
+            let px = main_pos.x + (lx * scale).round() as i32;
+            let py = main_pos.y + (ly * scale).round() as i32;
+            let pw = (bar_w * scale).round() as u32;
+            let ph = (BAR_H * scale).round() as u32;
+
+            #[cfg(windows)]
+            if let (Ok(main_hwnd), Ok(bar_hwnd)) = (main_win.hwnd(), win.hwnd()) {
+                let main_raw = main_hwnd.0 as isize;
+                let bar_raw = bar_hwnd.0 as isize;
+                let need_show = !win.is_visible().unwrap_or(false);
+                let _ = self.app_handle.run_on_main_thread(move || {
+                    use windows_sys::Win32::UI::WindowsAndMessaging::{
+                        GetWindow, SetWindowLongPtrW, SetWindowPos, GWLP_HWNDPARENT, GW_OWNER,
+                        HWND_TOP, SWP_NOACTIVATE, SWP_NOZORDER, SWP_SHOWWINDOW,
+                    };
+                    unsafe {
+                        if GetWindow(bar_raw as _, GW_OWNER) != main_raw as _ {
+                            SetWindowLongPtrW(bar_raw as _, GWLP_HWNDPARENT, main_raw);
+                        }
+                        let mut flags = SWP_NOACTIVATE | SWP_NOZORDER;
+                        if need_show {
+                            flags |= SWP_SHOWWINDOW;
+                        }
+                        SetWindowPos(
+                            bar_raw as _,
+                            HWND_TOP,
+                            px,
+                            py,
+                            pw as i32,
+                            ph as i32,
+                            flags,
+                        );
+                    }
+                });
+                continue;
+            }
+            let _ = win.set_size(tauri::PhysicalSize::new(pw, ph));
+            let _ = win.set_position(tauri::PhysicalPosition::new(px, py));
+            if !win.is_visible().unwrap_or(false) {
+                let _ = win.set_always_on_top(false);
+                let _ = win.show();
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) async fn sync_fx_overlay_mode_impl(&self, mode: FxOverlayMode) -> AppResult<()> {
+        let Some(fx) = self.app_handle.get_webview_window("fx_overlay") else {
+            return Ok(());
+        };
+        let was_visible = fx.is_visible().unwrap_or(false);
+        if mode == FxOverlayMode::Hidden {
+            #[cfg(windows)]
+            if let Ok(fx_hwnd) = fx.hwnd() {
+                let fx_raw = fx_hwnd.0 as isize;
+                let fx_hide = fx.clone();
+                let _ = self.app_handle.run_on_main_thread(move || {
+                    use windows_sys::Win32::UI::WindowsAndMessaging::{
+                        IsWindowVisible, SetWindowPos, ShowWindow, SWP_HIDEWINDOW, SWP_NOACTIVATE,
+                        SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SW_HIDE,
+                    };
+                    let _ = fx_hide.hide();
+                    unsafe {
+                        if IsWindowVisible(fx_raw as _) != 0 {
+                            ShowWindow(fx_raw as _, SW_HIDE);
+                            SetWindowPos(
+                                fx_raw as _,
+                                std::ptr::null_mut(),
+                                0,
+                                0,
+                                0,
+                                0,
+                                SWP_HIDEWINDOW | SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOMOVE | SWP_NOSIZE,
+                            );
+                        }
+                    }
+                });
+                return Ok(());
+            }
+            if was_visible {
+                let fx_hide = fx.clone();
+                let _ = self.app_handle.run_on_main_thread(move || {
+                    let _ = fx_hide.hide();
+                });
+            }
+            return Ok(());
+        }
+        if let Ok(main_win) = self.main_window() {
+            if let (Ok(main_pos), Ok(main_size), Ok(scale)) = (
+                main_win.inner_position(),
+                main_win.inner_size(),
+                main_win.scale_factor(),
+            ) {
+                let target_h = match mode {
+                    FxOverlayMode::LoadingBar => (4.0 * scale).round().max(4.0) as i32,
+                    FxOverlayMode::Full => main_size.height as i32,
+                    FxOverlayMode::Hidden => 0,
+                };
+                #[cfg(windows)]
+                if let (Ok(main_hwnd), Ok(fx_hwnd)) = (main_win.hwnd(), fx.hwnd()) {
+                    let main_raw = main_hwnd.0 as isize;
+                    let fx_raw = fx_hwnd.0 as isize;
+                    let fx_win = fx.clone();
+                    let need_show = !was_visible;
+                    let _ = self.app_handle.run_on_main_thread(move || {
+                        use windows_sys::Win32::UI::WindowsAndMessaging::{
+                            GetWindow, GetWindowLongPtrW, SetWindowLongPtrW, SetWindowPos,
+                            GWLP_HWNDPARENT, GWL_EXSTYLE, GWL_STYLE, GW_OWNER, SWP_NOACTIVATE,
+                            SWP_NOZORDER, SWP_SHOWWINDOW, WS_EX_NOACTIVATE, WS_EX_TRANSPARENT,
+                        };
+                        let _ = fx_win.set_ignore_cursor_events(true);
+                        unsafe {
+                            let cur_style = GetWindowLongPtrW(fx_raw as _, GWL_STYLE);
+                            let clean_style = (cur_style & !(0x00CF_0000isize)) | (0x8800_0000u32 as isize);
+                            if clean_style != cur_style {
+                                SetWindowLongPtrW(fx_raw as _, GWL_STYLE, clean_style);
+                            }
+                            let cur_ex = GetWindowLongPtrW(fx_raw as _, GWL_EXSTYLE);
+                            let clean_ex = cur_ex | (WS_EX_TRANSPARENT as isize) | (WS_EX_NOACTIVATE as isize);
+                            if clean_ex != cur_ex {
+                                SetWindowLongPtrW(fx_raw as _, GWL_EXSTYLE, clean_ex);
+                            }
+                            if GetWindow(fx_raw as _, GW_OWNER) != main_raw as _ {
+                                SetWindowLongPtrW(fx_raw as _, GWLP_HWNDPARENT, main_raw);
+                            }
+                            let mut flags = SWP_NOACTIVATE | SWP_NOZORDER;
+                            if need_show {
+                                flags |= SWP_SHOWWINDOW;
+                            }
+                            SetWindowPos(
+                                fx_raw as _,
+                                std::ptr::null_mut(),
+                                main_pos.x,
+                                main_pos.y,
+                                main_size.width as i32,
+                                target_h,
+                                flags,
+                            );
+                        }
+                    });
+                    return Ok(());
+                }
+                let _ = fx.set_position(main_pos);
+                let _ = fx.set_size(tauri::PhysicalSize::new(main_size.width, target_h as u32));
+            }
+        }
+        if !was_visible {
+            let _ = fx.set_ignore_cursor_events(true);
+            let _ = fx.set_always_on_top(false);
+            let _ = fx.show();
+        }
+        Ok(())
+    }
+}
+
+/// 미니 프리뷰 자식 WebView2 HWND에 현재 모니터 DPI 물리 픽셀 기준 하단 `radius_logical`px 곡률(`SetWindowRgn`)을 적용한다.
+pub(super) fn apply_preview_bottom_rounded_rgn(
+    app_handle: &tauri::AppHandle,
+    webview_id: &str,
+    radius_logical: f64,
+) {
+    #[cfg(windows)]
+    {
+        let Some(main_win) = app_handle.get_window("main") else {
+            return;
+        };
+        let Some(wv) = app_handle.get_webview(webview_id) else {
+            return;
+        };
+        let (Ok(main_hwnd), Ok(pos), Ok(size)) = (main_win.hwnd(), wv.position(), wv.size()) else {
+            return;
+        };
+        let scale = main_win.scale_factor().unwrap_or(1.0);
+        let radius_px = (radius_logical * scale).round().max(1.0) as i32;
+        let main_raw = main_hwnd.0 as isize;
+        let tx = pos.x;
+        let ty = pos.y;
+        let tw = size.width as i32;
+        let th = size.height as i32;
+        let _ = app_handle.run_on_main_thread(move || {
+            use windows_sys::Win32::Foundation::{BOOL, LPARAM, POINT, RECT};
+            use windows_sys::Win32::Graphics::Gdi::{ClientToScreen, CreateRoundRectRgn, SetWindowRgn};
+            use windows_sys::Win32::UI::WindowsAndMessaging::{EnumChildWindows, GetWindowRect};
+
+            struct Ctx {
+                target_left: i32,
+                target_top: i32,
+                tw: i32,
+                th: i32,
+                radius: i32,
+            }
+            unsafe extern "system" fn enum_cb(
+                hwnd: *mut core::ffi::c_void,
+                lparam: LPARAM,
+            ) -> BOOL {
+                let ctx = &*(lparam as *const Ctx);
+                let mut r = RECT {
+                    left: 0,
+                    top: 0,
+                    right: 0,
+                    bottom: 0,
+                };
+                if GetWindowRect(hwnd as _, &mut r) != 0 {
+                    let w = r.right - r.left;
+                    let h = r.bottom - r.top;
+                    if (r.left - ctx.target_left).abs() <= 4
+                        && (r.top - ctx.target_top).abs() <= 4
+                        && (w - ctx.tw).abs() <= 4
+                        && (h - ctx.th).abs() <= 4
+                    {
+                        let hrgn = CreateRoundRectRgn(
+                            0,
+                            -ctx.radius,
+                            w + 1,
+                            h + 1,
+                            ctx.radius * 2,
+                            ctx.radius * 2,
+                        );
+                        if !hrgn.is_null() {
+                            SetWindowRgn(hwnd as _, hrgn, 1);
+                        }
+                        return 0;
+                    }
+                }
+                1
+            }
+
+            unsafe {
+                let mut origin = POINT { x: 0, y: 0 };
+                if ClientToScreen(main_raw as _, &mut origin) != 0 {
+                    let ctx = Ctx {
+                        target_left: origin.x + tx,
+                        target_top: origin.y + ty,
+                        tw,
+                        th,
+                        radius: radius_px,
+                    };
+                    EnumChildWindows(main_raw as _, Some(enum_cb), (&ctx as *const Ctx) as LPARAM);
+                }
+            }
+        });
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (app_handle, webview_id, radius_logical);
+    }
+}

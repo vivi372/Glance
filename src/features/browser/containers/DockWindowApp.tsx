@@ -89,6 +89,7 @@ export function DockWindowApp() {
   const [suggestionIdx, setSuggestionIdx] = useState(-1);
   const [findBarOpen, setFindBarOpen] = useState(false);
   const [findQuery, setFindQuery] = useState('');
+  const [bookmarkedUrls, setBookmarkedUrls] = useState<string[]>([]);
   const [remoteAutocomplete, setRemoteAutocomplete] = useState<{
     inlineSuggestion?: string;
     items: Array<{ kind: string; url: string; title?: string }>;
@@ -97,6 +98,7 @@ export function DockWindowApp() {
   const addressInputRef = useRef<HTMLInputElement | null>(null);
   const dockMeasureRef = useRef<HTMLDivElement | null>(null);
   const lastDockSyncRef = useRef<{ w: number; h: number; visible: boolean } | null>(null);
+  const lastOverlayHiddenAtRef = useRef<number>(0);
 
   // ··· 더보기 메뉴와 주소창 복수 자동완성 상호 배타 규칙
   const setDockExpanded = useCallback((next: boolean | ((prev: boolean) => boolean)) => {
@@ -145,10 +147,13 @@ export function DockWindowApp() {
     const setup = async () => {
       const u1 = await listen<Partial<DockSyncPayload>>('browser:dock_state', (event) => {
         if (!cancelled && event.payload) {
-          setDockState((prev) => ({
-            ...prev,
-            ...event.payload,
-          }));
+          const patch = event.payload;
+          setDockState((prev) => {
+            const changed = (Object.keys(patch) as (keyof DockSyncPayload)[]).some(
+              (k) => prev[k] !== patch[k],
+            );
+            return changed ? { ...prev, ...patch } : prev;
+          });
         }
       });
       const uSnap = await listenEvent<BrowserStateSnapshotPayload>(
@@ -174,25 +179,45 @@ export function DockWindowApp() {
                 : !url || url === 'about:blank'
                   ? 'newtab'
                   : 'web';
-          setDockState((prev) => ({
-            ...prev,
-            tabCount: snap.tabs.length,
-            activeTabId: active?.id ?? '',
-            readerTabId: snap.readerTabId ?? null,
-            splitTabId: snap.splitState?.enabled ? snap.splitState.splitTabId ?? null : null,
-            activeTab: active
-              ? {
-                  id: active.id,
-                  title: active.title || '새 탭',
-                  url,
-                  domain,
-                  type: tabType,
-                  translated: Boolean(prev.translatedByTab?.[active.id]),
-                  canGoBack: Boolean(snap.canGoBackByTab?.[active.id]),
-                  canGoForward: Boolean(snap.canGoForwardByTab?.[active.id]),
-                }
-              : EMPTY_ACTIVE_TAB,
-          }));
+          setDockState((prev) => {
+            const nextReaderId = snap.readerTabId ?? null;
+            const nextSplitId = snap.splitState?.enabled ? snap.splitState.splitTabId ?? null : null;
+            const nextActiveId = active?.id ?? '';
+            const nextTitle = active?.title || '새 탭';
+            const nextCanGoBack = Boolean(active && snap.canGoBackByTab?.[active.id]);
+            const nextCanGoForward = Boolean(active && snap.canGoForwardByTab?.[active.id]);
+            if (
+              prev.tabCount === snap.tabs.length &&
+              prev.activeTabId === nextActiveId &&
+              prev.readerTabId === nextReaderId &&
+              prev.splitTabId === nextSplitId &&
+              prev.activeTab?.url === url &&
+              prev.activeTab?.title === nextTitle &&
+              prev.activeTab?.canGoBack === nextCanGoBack &&
+              prev.activeTab?.canGoForward === nextCanGoForward
+            ) {
+              return prev;
+            }
+            return {
+              ...prev,
+              tabCount: snap.tabs.length,
+              activeTabId: nextActiveId,
+              readerTabId: nextReaderId,
+              splitTabId: nextSplitId,
+              activeTab: active
+                ? {
+                    id: active.id,
+                    title: nextTitle,
+                    url,
+                    domain,
+                    type: tabType,
+                    translated: Boolean(prev.translatedByTab?.[active.id]),
+                    canGoBack: nextCanGoBack,
+                    canGoForward: nextCanGoForward,
+                  }
+                : EMPTY_ACTIVE_TAB,
+            };
+          });
         },
       );
       const u2 = await listen('browser:dock_focus_address', () => {
@@ -248,6 +273,9 @@ export function DockWindowApp() {
       });
       const u4 = await listenEvent<{ mode?: string }>('ai:overlay_mode_changed', (payload) => {
         if (cancelled) return;
+        if (payload?.mode === 'hidden') {
+          lastOverlayHiddenAtRef.current = Date.now();
+        }
         setDockState((prev) => ({
           ...prev,
           overlayState: payload?.mode === 'hidden' ? 'Idle' : 'Launcher',
@@ -266,6 +294,20 @@ export function DockWindowApp() {
         if (cancelled || event.payload?.source === 'dock') return;
         setDockExpandedState(false);
         setDockMoreOpenState(false);
+      });
+      const refreshBookmarks = () => {
+        void browserApi
+          .listBookmarks(50, undefined, { suppressAutoFeedback: true })
+          .then((res) => {
+            if (!cancelled) {
+              setBookmarkedUrls((res.items ?? []).map((b) => b.url));
+            }
+          })
+          .catch(() => {});
+      };
+      refreshBookmarks();
+      const u9 = await listenEvent('browser:bookmarks_changed', () => {
+        if (!cancelled) refreshBookmarks();
       });
       const u8 = await listenEvent<{ resolvedTheme?: string }>(
         'settings:resolved_theme_changed',
@@ -290,9 +332,10 @@ export function DockWindowApp() {
         u6();
         u7();
         u8();
+        u9();
         return;
       }
-      unlisteners.push(u1, uSnap, u2, u3, uCloseFind, uFindRes, u4, u5, u6, u7, u8);
+      unlisteners.push(u1, uSnap, u2, u3, uCloseFind, uFindRes, u4, u5, u6, u7, u8, u9);
       setDockReady(true);
       void emitTo('main', 'browser:dock_ready', {}).catch(() => {});
 
@@ -398,8 +441,8 @@ export function DockWindowApp() {
       const hasToasts = Boolean(dockState.toasts && dockState.toasts.length > 0);
       const visible = dockState.dockVisible || dockExpanded || dockMoreOpen || findBarOpen || hasToasts;
       const effectiveVisible = visible || dockState.dockAutoHide;
-      const w = Math.max(260, Math.ceil(rect.width + 64));
-      const h = visible ? Math.max(96, Math.ceil(rect.height + 56)) : 12;
+      const w = Math.max(300, Math.ceil(rect.width + 96));
+      const h = visible ? Math.max(100, Math.ceil(rect.height + 80)) : 12;
       const prev = lastDockSyncRef.current;
       if (prev && prev.w === w && prev.h === h && prev.visible === effectiveVisible) {
         return;
@@ -501,7 +544,12 @@ export function DockWindowApp() {
         return;
       }
       if (e.ctrlKey || e.metaKey) {
-        const lower = e.key.toLowerCase();
+        const codeMap: Record<string, string> = {
+          KeyK: 'k', KeyL: 'l', KeyT: 't', KeyW: 'w',
+          KeyJ: 'j', KeyF: 'f', KeyR: 'r', KeyD: 'd', Tab: 'tab',
+        };
+        const rawLower = e.key.toLowerCase();
+        const lower = codeMap[e.code] ?? rawLower;
         if (lower === 'l') {
           e.preventDefault();
           setDockExpanded(true);
@@ -516,10 +564,10 @@ export function DockWindowApp() {
           setFindBarOpen((prev) => !prev);
           return;
         }
-        if (['k', 't', 'w', 'j', 'r', 'tab'].includes(lower)) {
+        if (['k', 't', 'w', 'j', 'r', 'd', 'tab'].includes(lower)) {
           e.preventDefault();
           void emitTo('main', 'browser:shortcut_forwarded', {
-            key: e.key,
+            key: lower === 'tab' ? 'Tab' : lower,
             ctrlKey: true,
             shiftKey: e.shiftKey,
           }).catch(() => {});
@@ -587,6 +635,9 @@ export function DockWindowApp() {
         onRetryLastMessage: () => {},
         onOpenSettings: () => sendMainCommand('openInternalTab', 'settings'),
         onSetOverlayState: (state) => {
+          if (state !== 'Idle' && Date.now() - lastOverlayHiddenAtRef.current < 350) {
+            return;
+          }
           void invokeCommand(
             'ai_set_overlay_window',
             state === 'Idle'
@@ -645,11 +696,16 @@ export function DockWindowApp() {
 
   const handleSetAiStageFromDock = useCallback((stage: string) => {
     if (stage === 'command') {
+      if (Date.now() - lastOverlayHiddenAtRef.current < 350) {
+        return;
+      }
       void invokeCommand(
         'ai_set_overlay_window',
         { mode: 'command_bar', opacity: 0.85 },
         { suppressAutoFeedback: true },
-      ).catch(() => {});
+      )
+        .then(() => emitTo('ai_overlay', 'ai:open_ai_mode', {}))
+        .catch(() => {});
     }
   }, []);
 
@@ -736,7 +792,7 @@ export function DockWindowApp() {
       onPointerDown={() => {
         void emit('ui:dismiss_ephemeral', { source: 'dock' }).catch(() => {});
       }}
-      className={`w-screen h-screen flex items-end justify-center pb-7 px-8 bg-transparent text-[var(--text-primary)] overflow-hidden select-none ${
+      className={`w-screen h-screen flex items-end justify-center pb-8 px-8 bg-transparent text-[var(--text-primary)] overflow-hidden select-none ${
         dockState.darkMode ? 'dark' : ''
       }`}
     >
@@ -828,7 +884,26 @@ export function DockWindowApp() {
           handleToggleSplitMode={() => sendMainCommand('toggleSplit')}
           handleToggleTranslate={() => sendMainCommand('toggleTranslate')}
           isLoadingPage={dockState.isLoadingPage}
+          isBookmarked={Boolean(
+            activeTab.url &&
+              /^https?:\/\//i.test(activeTab.url) &&
+              bookmarkedUrls.includes(activeTab.url),
+          )}
           navigateToUrl={handleNavigateToUrl}
+          onToggleBookmark={() => {
+            if (!activeTab.url || !/^https?:\/\//i.test(activeTab.url)) return;
+            void browserApi
+              .toggleBookmark(activeTab.url, activeTab.title || activeTab.url, {
+                suppressAutoFeedback: true,
+              })
+              .then((res) => {
+                sendMainCommand(
+                  'toast',
+                  res.isBookmarked ? '북마크에 추가했습니다.' : '북마크에서 해제했습니다.',
+                );
+              })
+              .catch(() => {});
+          }}
           onToggleReaderMode={() => {
             setDockMoreOpen(false);
             sendMainCommand('toggleReader');

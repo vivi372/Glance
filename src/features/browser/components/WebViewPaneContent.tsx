@@ -51,7 +51,7 @@ interface WebViewPaneContentProps {
 }
 
 function resolvePaneBubbleLabel(tab: any): string {
-  if (tab.url === 'glance://settings') return '글랜스 설정';
+  if (typeof tab.url === 'string' && tab.url.startsWith('glance://settings')) return '글랜스 설정';
   if (tab.url === 'glance://downloads') return '다운로드';
   if (tab.url === 'about:blank') return '새 탭';
   if (tab.title && tab.title !== tab.url) return tab.title;

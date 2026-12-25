@@ -93,6 +93,19 @@ impl BrowserEventEmitter for TauriBrowserEmitter {
         let _ = self.app_handle.emit("browser:thumbnail_updated", payload);
     }
 
+    fn emit_reader_state_changed(&self, reader_tab_id: Option<String>) {
+        let _ = self.app_handle.emit(
+            "browser:reader_state_changed",
+            serde_json::json!({ "readerTabId": reader_tab_id }),
+        );
+    }
+
+    fn emit_bookmarks_changed(&self) {
+        let _ = self
+            .app_handle
+            .emit("browser:bookmarks_changed", serde_json::json!({}));
+    }
+
     fn emit_tab_ready_to_reveal(&self, tab_id: &str) {
         let _ = self.app_handle.emit(
             "browser:tab_ready_to_reveal",
@@ -507,6 +520,11 @@ pub fn run() {
                                     if label == "ai_overlay" {
                                         install_frameless_subclass(child_hwnd.0 as isize);
                                     }
+                                    let flags = SWP_NOMOVE
+                                        | SWP_NOSIZE
+                                        | SWP_NOZORDER
+                                        | SWP_NOACTIVATE
+                                        | if label == "ai_overlay" { 0x0020 } else { 0 };
                                     SetWindowPos(
                                         child_hwnd.0 as _,
                                         std::ptr::null_mut(),
@@ -514,13 +532,13 @@ pub fn run() {
                                         0,
                                         0,
                                         0,
-                                        SWP_NOMOVE
-                                            | SWP_NOSIZE
-                                            | SWP_NOZORDER
-                                            | SWP_NOACTIVATE,
+                                        flags,
                                     );
                                 }
                             }
+                        }
+                        if let Ok(main_hwnd) = main_win.hwnd() {
+                            install_main_mouse_nav_subclass(main_hwnd.0 as isize);
                         }
                     }
                     if let (Some(dock), Ok(mp), Ok(ms), Ok(ds), Ok(scale)) = (
@@ -559,6 +577,7 @@ pub fn run() {
             domains::security::controller::security_list_blocked_domains,
             domains::security::controller::security_upsert_blocked_domain,
             domains::security::controller::security_delete_blocked_domain,
+            domains::security::controller::security_check_page_protection,
             domains::browser::controller::browser_create_tab,
             domains::browser::controller::browser_activate_tab,
             domains::browser::controller::browser_navigate,
@@ -586,6 +605,7 @@ pub fn run() {
             domains::browser::controller::browser_assign_tab_group,
             domains::browser::controller::browser_get_autocomplete,
             domains::browser::controller::browser_get_reader_content,
+            domains::browser::controller::browser_set_reader_open,
             domains::browser::controller::browser_list_boosts,
             domains::browser::controller::browser_upsert_boost,
             domains::browser::controller::browser_delete_boost,
@@ -607,6 +627,8 @@ pub fn run() {
             domains::browser::controller::browser_sync_dock_window,
             domains::browser::controller::browser_sync_fx_overlay,
             domains::browser::controller::browser_set_split_bars_visible,
+            domains::browser::controller::browser_start_region_capture,
+            domains::browser::controller::browser_clear_captured_region_highlight,
             domains::ai_agent::controller::ai_set_overlay_window,
             domains::ai_agent::controller::ai_get_active_session,
             domains::ai_agent::controller::ai_reset_session,
@@ -1035,9 +1057,25 @@ unsafe extern "system" fn frameless_overlay_wndproc(
     wparam: usize,
     lparam: isize,
 ) -> isize {
+    const WM_STYLECHANGING: u32 = 0x007C;
     const WM_NCCALCSIZE: u32 = 0x0083;
     const WM_NCPAINT: u32 = 0x0085;
     const WM_NCACTIVATE: u32 = 0x0086;
+    const WM_NCLBUTTONDBLCLK: u32 = 0x00A3;
+    const WM_DPICHANGED: u32 = 0x02E0;
+    const GWL_STYLE_VAL: usize = (-16isize) as usize;
+    if msg == WM_STYLECHANGING && wparam == GWL_STYLE_VAL && lparam != 0 {
+        #[repr(C)]
+        struct StyleStruct {
+            style_old: u32,
+            style_new: u32,
+        }
+        let ss = &mut *(lparam as *mut StyleStruct);
+        ss.style_new = (ss.style_new & !0x00CF_0000u32) | 0x8000_0000u32;
+    }
+    if msg == WM_NCLBUTTONDBLCLK {
+        return 0;
+    }
     if msg == WM_NCCALCSIZE && wparam != 0 {
         return 0;
     }
@@ -1073,7 +1111,26 @@ unsafe extern "system" fn frameless_overlay_wndproc(
                 lParam: isize,
             ) -> isize;
         }
-        return CallWindowProcW(orig, hwnd, msg, wparam, lparam);
+        let res = CallWindowProcW(orig, hwnd, msg, wparam, lparam);
+        if msg == WM_DPICHANGED {
+            use windows_sys::Win32::UI::WindowsAndMessaging::{
+                GetWindowLongPtrW, SetWindowLongPtrW, SetWindowPos, GWL_STYLE, SWP_FRAMECHANGED,
+                SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
+            };
+            let cur = GetWindowLongPtrW(hwnd as _, GWL_STYLE);
+            let clean = (cur & !(0x00CF_0000isize)) | (0x8000_0000u32 as isize);
+            SetWindowLongPtrW(hwnd as _, GWL_STYLE, clean);
+            SetWindowPos(
+                hwnd as _,
+                std::ptr::null_mut(),
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+            );
+        }
+        return res;
     }
     0
 }
@@ -1097,6 +1154,99 @@ fn install_frameless_subclass(hwnd_raw: isize) {
             if prev != 0 {
                 guard.insert(hwnd_raw, prev);
             }
+        }
+    }
+}
+
+#[cfg(windows)]
+static ORIG_MAIN_MOUSE_WNDPROC: std::sync::atomic::AtomicIsize =
+    std::sync::atomic::AtomicIsize::new(0);
+
+/// `main` HWND `WndProc` 서브클래싱으로 자식 WebView2에서 `SendMessage`로 올라오는 `WM_APPCOMMAND`(측면 버튼)를 포착해 단일 `browser:mouse_nav`를 발행한다.
+#[cfg(windows)]
+unsafe extern "system" fn main_mouse_nav_wndproc(
+    hwnd: *mut core::ffi::c_void,
+    msg: u32,
+    wparam: usize,
+    lparam: isize,
+) -> isize {
+    const WM_XBUTTONUP: u32 = 0x020C;
+    const WM_APPCOMMAND: u32 = 0x0319;
+    let dir: Option<&str> = if msg == WM_APPCOMMAND {
+        let cmd = ((lparam >> 16) as u16) & 0x0FFF;
+        if cmd == 1 {
+            Some("back")
+        } else if cmd == 2 {
+            Some("forward")
+        } else {
+            None
+        }
+    } else if msg == WM_XBUTTONUP {
+        let xbtn = (wparam >> 16) & 0xFFFF;
+        if xbtn == 1 {
+            Some("back")
+        } else if xbtn == 2 {
+            Some("forward")
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+
+    if let Some(direction) = dir {
+        let now_ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis() as u64)
+            .unwrap_or(0);
+        let prev = LAST_THREAD_MOUSE_NAV_MS.load(std::sync::atomic::Ordering::Relaxed);
+        if now_ms.saturating_sub(prev) >= 120 {
+            LAST_THREAD_MOUSE_NAV_MS.store(now_ms, std::sync::atomic::Ordering::Relaxed);
+            if let Some(app) = THREAD_MOUSE_NAV_APP.get() {
+                let app_c = app.clone();
+                let d_owned = direction.to_string();
+                tauri::async_runtime::spawn(async move {
+                    let _ = app_c.emit(
+                        "browser:mouse_nav",
+                        serde_json::json!({ "direction": d_owned }),
+                    );
+                });
+            }
+        }
+        return 1;
+    }
+
+    let orig = ORIG_MAIN_MOUSE_WNDPROC.load(std::sync::atomic::Ordering::Acquire);
+    if orig != 0 {
+        #[link(name = "user32")]
+        extern "system" {
+            fn CallWindowProcW(
+                lpPrevWndFunc: isize,
+                hWnd: *mut core::ffi::c_void,
+                Msg: u32,
+                wParam: usize,
+                lParam: isize,
+            ) -> isize;
+        }
+        return CallWindowProcW(orig, hwnd, msg, wparam, lparam);
+    }
+    0
+}
+
+#[cfg(windows)]
+fn install_main_mouse_nav_subclass(main_hwnd_raw: isize) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{SetWindowLongPtrW, GWLP_WNDPROC};
+    if ORIG_MAIN_MOUSE_WNDPROC.load(std::sync::atomic::Ordering::Acquire) != 0 {
+        return;
+    }
+    unsafe {
+        let prev = SetWindowLongPtrW(
+            main_hwnd_raw as _,
+            GWLP_WNDPROC,
+            main_mouse_nav_wndproc as *const () as isize,
+        );
+        if prev != 0 {
+            ORIG_MAIN_MOUSE_WNDPROC.store(prev, std::sync::atomic::Ordering::Release);
         }
     }
 }

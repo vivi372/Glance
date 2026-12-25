@@ -44,6 +44,11 @@ export function useAiOverlayEvents(): void {
           setRegionCropBase64(p.cropImageBase64);
           setOverlayState('Launcher');
         }),
+        listenEvent<{ mode?: string }>('ai:overlay_mode_changed', (p) => {
+          if (p?.mode === 'hidden') {
+            setOverlayState('Idle');
+          }
+        }),
         listenEvent<AiStatusChangedPayload>('ai:status_changed', (p) => applyStatusChanged(p)),
         listenEvent<AiInterviewRequestedPayload>('ai:interview_requested', (p) =>
           applyInterviewRequested(p),

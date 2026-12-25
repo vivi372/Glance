@@ -954,6 +954,7 @@ async fn 일반_10스텝상한_외부도메인_강제승인_및_비민감_type_t
                     role: Some("searchbox".to_string()),
                     input_type: Some("text".to_string()),
                     label: Some("검색어".to_string()),
+                    bounds: None,
                 }],
                 ..Default::default()
             },
@@ -1181,6 +1182,9 @@ async fn wait_for_중단_플랜_돌발상황_인터뷰복구_및_탭전환_보�
         });
     }
     h.llm.push_next_response(vec![
+        r#"[{"title":"현재 화면 맥락 분석"},{"title":"상품 담기 실행"}]"#.to_string(),
+    ]);
+    h.llm.push_next_response(vec![
         r#"{"tool":"click_element","args":{"aiId":"ai-buy","label":"담기"}}"#.to_string(),
     ]);
     h.llm.push_next_response(vec!["대안 상품으로 안내해 드렸습니다.".to_string()]);
@@ -1252,6 +1256,7 @@ async fn select_option_수정_도구모음_dom_diff_첨부_및_플랜_20스텝_�
                     role: None,
                     input_type: None,
                     label: Some("배송 옵션".to_string()),
+                    bounds: None,
                 }],
                 ..Default::default()
             },
@@ -1361,6 +1366,9 @@ async fn select_option_수정_도구모음_dom_diff_첨부_및_플랜_20스텝_�
         *d = 250;
     }
     h.llm.push_next_response(vec![
+        r#"[{"title":"첫 단계 스크롤"},{"title":"둘째 단계 스크롤"}]"#.to_string(),
+    ]);
+    h.llm.push_next_response(vec![
         r#"{"tool":"scroll","args":{"deltaY":100}}"#.to_string(),
     ]);
     h.llm.push_next_response(vec![
@@ -1409,6 +1417,9 @@ async fn select_option_수정_도구모음_dom_diff_첨부_및_플랜_20스텝_�
     if let Ok(mut d) = h.webview.mock_action_delay_ms.lock() {
         *d = 0;
     }
+    h.llm.push_next_response(vec![
+        r#"[{"title":"반복 스크롤"},{"title":"결과 확인"}]"#.to_string(),
+    ]);
     for _ in 0..21 {
         h.llm.push_next_response(vec![
             r#"{"tool":"scroll","args":{"deltaY":50}}"#.to_string(),
@@ -1565,4 +1576,125 @@ async fn abort_tasks_for_tab_호출시_크래시_탭의_작업만_중단하고_�
         .map(|g| g.contains_key("task-healthy") && !g.contains_key("task-crash"))
         .unwrap_or(false);
     assert!(remaining_has_healthy);
+}
+
+#[test]
+fn 시스템_프롬프트에_10종_도구명과_json_규격이_포함된다() {
+    for tool in [
+        "navigate",
+        "open_new_tab",
+        "switch_tab",
+        "click_element",
+        "type_text",
+        "press_key",
+        "select_option",
+        "scroll",
+        "read_page_text",
+        "wait_for",
+    ] {
+        assert!(
+            super::STATIC_SYSTEM_PREFIX.contains(tool),
+            "STATIC_SYSTEM_PREFIX에 도구 {tool} 누락"
+        );
+    }
+    assert!(super::STATIC_SYSTEM_PREFIX.contains(r#"{"tool": "<도구명>", "args": { ... }}"#));
+    assert!(super::STATIC_SYSTEM_PREFIX.contains("data-ai-id"));
+}
+
+#[test]
+fn parse_tool_call_from_text가_순수_json과_코드펜스_json을_모두_파싱한다() {
+    let pure = r#"{"tool":"type_text","args":{"aiId":"ai-1","text":"날씨","replace":true}}"#;
+    let parsed_pure = super::tool_loop::parse_tool_call_from_text(pure);
+    assert!(parsed_pure.is_some());
+    if let Some(tc) = parsed_pure {
+        assert_eq!(tc.tool, "type_text");
+        assert_eq!(tc.args.get("aiId").and_then(|v| v.as_str()), Some("ai-1"));
+        assert_eq!(tc.args.get("text").and_then(|v| v.as_str()), Some("날씨"));
+    }
+
+    let fenced = "```json\n{\"tool\":\"click_element\",\"args\":{\"aiId\":\"ai-2\"}}\n```";
+    let parsed_fenced = super::tool_loop::parse_tool_call_from_text(fenced);
+    assert!(parsed_fenced.is_some());
+    if let Some(tc) = parsed_fenced {
+        assert_eq!(tc.tool, "click_element");
+        assert_eq!(tc.args.get("aiId").and_then(|v| v.as_str()), Some("ai-2"));
+    }
+}
+
+#[test]
+fn parse_plan_steps_from_text_정상_파싱_및_실패시_none을_반환한다() {
+    let raw = r#"```json
+[
+  {"title": "검색창 찾기", "description": "ai-search 입력란 확인"},
+  {"title": "검색어 입력 및 실행", "description": "type_text 후 Enter"}
+]
+```"#;
+    let parsed = super::pipeline::parse_plan_steps_from_text(raw, "tab-1");
+    assert!(parsed.is_some());
+    if let Some(steps) = parsed {
+        assert_eq!(steps.len(), 2);
+        assert_eq!(steps[0].id, "step-1");
+        assert_eq!(steps[0].title, "검색창 찾기");
+        assert_eq!(steps[1].order, 2);
+        assert_eq!(steps[1].target_tab_id.as_deref(), Some("tab-1"));
+    }
+
+    assert!(super::pipeline::parse_plan_steps_from_text("계획을 세울 수 없습니다.", "tab-1").is_none());
+    assert!(super::pipeline::parse_plan_steps_from_text("[]", "tab-1").is_none());
+}
+
+#[test]
+fn stream_output_filter가_도구_json은_억제하고_일반_한국어는_즉시_스트리밍한다() {
+    let mut json_filter = super::pipeline::StreamOutputFilter::default();
+    assert_eq!(json_filter.push("  "), None);
+    assert_eq!(json_filter.push("{\"tool\":"), None);
+    assert_eq!(json_filter.push("\"type_text\"}"), None);
+    assert!(json_filter.was_suppressed());
+
+    let mut fenced_filter = super::pipeline::StreamOutputFilter::default();
+    assert_eq!(fenced_filter.push("```"), None);
+    assert_eq!(fenced_filter.push("json\n"), None);
+    assert_eq!(fenced_filter.push("{\"tool\":\"scroll\"}"), None);
+    assert!(fenced_filter.was_suppressed());
+
+    let mut text_filter = super::pipeline::StreamOutputFilter::default();
+    assert_eq!(text_filter.push("  안"), Some("  안".to_string()));
+    assert_eq!(text_filter.push("녕하세요"), Some("녕하세요".to_string()));
+    assert!(!text_filter.was_suppressed());
+}
+
+#[test]
+fn hitl_커서_좌표가_요소_bounds_중심과_비전_역변환을_정확히_계산한다() {
+    let el = crate::clients::webview::RawDomElement {
+        ai_id: "ai-5".to_string(),
+        tag: "input".to_string(),
+        role: None,
+        input_type: Some("search".to_string()),
+        label: Some("검색어를 입력해 주세요.".to_string()),
+        bounds: Some(crate::clients::webview::ElementBounds {
+            x: 400,
+            y: 120,
+            width: 320,
+            height: 44,
+        }),
+    };
+    let coord = super::tool_loop::resolve_hitl_cursor_coord(
+        Some(&el),
+        &serde_json::json!({ "aiId": "ai-5", "text": "날씨" }),
+    );
+    assert_eq!(coord.x, 560);
+    assert_eq!(coord.y, 142);
+
+    // bounds가 없으면 args.x/y, 둘 다 없으면 (240, 180)
+    let from_args = super::tool_loop::resolve_hitl_cursor_coord(
+        None,
+        &serde_json::json!({ "x": 700, "y": 300 }),
+    );
+    assert_eq!(from_args.x, 700);
+    assert_eq!(from_args.y, 300);
+
+    // 비전 1280x720 리사이즈 이미지 좌표 -> 1920x1080 뷰포트 CSS 좌표 역변환
+    let scaled = super::tool_loop::scale_vision_coord_to_viewport(640, 360, 1280, 720, 1920.0, 1080.0);
+    assert_eq!(scaled.x, 960);
+    assert_eq!(scaled.y, 540);
 }

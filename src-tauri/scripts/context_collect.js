@@ -138,6 +138,7 @@
 
   let selectionHost = null;
   let activeCaptureHost = null;
+  let activeCaptureHighlightHost = null;
   let currentTheme = window.__GLANCE_RESOLVED_THEME__ || ('__GLANCE_THEME__' === 'dark' ? 'dark' : 'light');
 
   const getSelectionColors = () =>
@@ -210,15 +211,53 @@
     btn.addEventListener('click', (e) => {
       e.stopPropagation();
       removeSelectionBtn();
-      const params = new URLSearchParams({ token: CTX_TOKEN, text: sel.slice(0, 2000) });
-      window.location.href = `glance-cmd://selection-asked?${params.toString()}`;
+      window.chrome?.webview?.postMessage?.(
+        JSON.stringify({
+          type: 'glance-selection-asked',
+          token: CTX_TOKEN,
+          text: sel.slice(0, 2000),
+        }),
+      );
     });
     shadow.appendChild(btn);
     document.documentElement.appendChild(host);
     selectionHost = host;
   });
 
+  function clearCapturedRegionHighlight() {
+    if (activeCaptureHighlightHost && activeCaptureHighlightHost.parentNode) {
+      activeCaptureHighlightHost.parentNode.removeChild(activeCaptureHighlightHost);
+    }
+    activeCaptureHighlightHost = null;
+  }
+
+  function showCapturedRegionHighlight(docLeft, docTop, width, height) {
+    clearCapturedRegionHighlight();
+    const host = document.createElement('div');
+    activeCaptureHighlightHost = host;
+    host.style.position = 'absolute';
+    host.style.left = `${docLeft}px`;
+    host.style.top = `${docTop}px`;
+    host.style.width = `${width}px`;
+    host.style.height = `${height}px`;
+    host.style.zIndex = '2147483646';
+    host.style.pointerEvents = 'none';
+    host.style.borderRadius = '14px';
+    host.style.border = '2px solid rgba(56, 189, 248, 0.92)';
+    host.style.background = 'rgba(56, 189, 248, 0.14)';
+    host.style.boxShadow =
+      '0 0 0 1px rgba(59, 130, 246, 0.45), 0 0 18px rgba(56, 189, 248, 0.42), inset 0 0 14px rgba(56, 189, 248, 0.14)';
+    host.style.transition = 'background 180ms ease-out, box-shadow 220ms ease-out';
+    document.documentElement.appendChild(host);
+    setTimeout(() => {
+      if (activeCaptureHighlightHost === host) {
+        host.style.background = 'rgba(56, 189, 248, 0.05)';
+      }
+    }, 180);
+  }
+
   function startRegionCapture() {
+    clearCapturedRegionHighlight();
     if (activeCaptureHost && activeCaptureHost.parentNode) {
       activeCaptureHost.parentNode.removeChild(activeCaptureHost);
     }
@@ -232,13 +271,23 @@
     const backdrop = document.createElement('div');
     backdrop.style.position = 'fixed';
     backdrop.style.inset = '0';
-    backdrop.style.background = 'rgba(0,0,0,0.25)';
-    backdrop.style.cursor = 'crosshair';
+    backdrop.style.background = 'rgba(15, 23, 42, 0.28)';
+    const cursorSvg =
+      "<svg xmlns='http://www.w3.org/2000/svg' width='28' height='28' viewBox='0 0 28 28'>" +
+      "<path d='M14 2v8M14 18v8M2 14h8M18 14h8' stroke='%230f172a' stroke-width='4' stroke-linecap='round'/>" +
+      "<path d='M14 2v8M14 18v8M2 14h8M18 14h8' stroke='%23ffffff' stroke-width='2' stroke-linecap='round'/>" +
+      "<path d='M14 4v5M14 19v5M4 14h5M19 14h5' stroke='%2338bdf8' stroke-width='1.2' stroke-linecap='round'/>" +
+      "<circle cx='14' cy='14' r='2.5' fill='%2338bdf8' stroke='%230f172a' stroke-width='1.2'/>" +
+      '</svg>';
+    backdrop.style.cursor = `url("data:image/svg+xml,${cursorSvg}") 14 14, crosshair`;
 
     const box = document.createElement('div');
     box.style.position = 'fixed';
-    box.style.border = '2px solid #60a5fa';
-    box.style.background = 'rgba(96,165,250,0.15)';
+    box.style.borderRadius = '14px';
+    box.style.border = '2px solid rgba(56, 189, 248, 0.95)';
+    box.style.background = 'rgba(56, 189, 248, 0.08)';
+    box.style.boxShadow =
+      '0 0 0 1px rgba(59, 130, 246, 0.6), 0 0 22px rgba(56, 189, 248, 0.55), 0 0 0 9999px rgba(15, 23, 42, 0.36)';
     box.style.display = 'none';
     backdrop.appendChild(box);
     shadow.appendChild(backdrop);
@@ -252,6 +301,7 @@
       dragging = true;
       startX = e.clientX;
       startY = e.clientY;
+      backdrop.style.background = 'transparent';
       box.style.left = `${startX}px`;
       box.style.top = `${startY}px`;
       box.style.width = '0px';
@@ -282,14 +332,21 @@
       if (activeCaptureHost === host) activeCaptureHost = null;
       if (width >= 8 && height >= 8) {
         const dpr = window.devicePixelRatio || 1;
-        const params = new URLSearchParams({
-          token: CTX_TOKEN,
-          x: String(Math.round(x * dpr)),
-          y: String(Math.round(y * dpr)),
-          width: String(Math.round(width * dpr)),
-          height: String(Math.round(height * dpr)),
-        });
-        window.location.href = `glance-cmd://region-captured?${params.toString()}`;
+        const docLeft = Math.round(x + window.scrollX);
+        const docTop = Math.round(y + window.scrollY);
+        window.chrome?.webview?.postMessage?.(
+          JSON.stringify({
+            type: 'glance-region-captured',
+            token: CTX_TOKEN,
+            x: Math.round(x * dpr),
+            y: Math.round(y * dpr),
+            width: Math.round(width * dpr),
+            height: Math.round(height * dpr),
+          }),
+        );
+        setTimeout(() => {
+          showCapturedRegionHighlight(docLeft, docTop, width, height);
+        }, 80);
       }
     });
 
@@ -298,12 +355,14 @@
 
   function sendDomToHost(requestId) {
     const data = collectDomAndText();
-    const params = new URLSearchParams({
-      token: CTX_TOKEN,
-      requestId: String(requestId || ''),
-      payload: JSON.stringify(data),
-    });
-    window.location.href = `glance-cmd://dom-collected?${params.toString()}`;
+    window.chrome?.webview?.postMessage?.(
+      JSON.stringify({
+        type: 'glance-dom-collected',
+        token: CTX_TOKEN,
+        requestId: String(requestId || ''),
+        payload: data,
+      }),
+    );
   }
 
   function sendHtmlToHost(requestId) {
@@ -375,30 +434,23 @@
         (authorMeta ? `<meta name="author" content="${escAttr(authorMeta)}">` : '') +
         (siteMeta ? `<meta property="og:site_name" content="${escAttr(siteMeta)}">` : '') +
         `</head><body>${iframeMarker}<article>${bodyHtml.slice(0, 150000)}</article></body></html>`;
-      if (window.chrome && window.chrome.webview && typeof window.chrome.webview.postMessage === 'function') {
-        window.chrome.webview.postMessage(
-          JSON.stringify({
-            type: 'glance-html-collected',
-            token: CTX_TOKEN,
-            requestId: String(requestId || ''),
-            html: assembled,
-          }),
-        );
-        return;
-      }
-      const params = new URLSearchParams({
-        token: CTX_TOKEN,
-        requestId: String(requestId || ''),
-        html: assembled,
-      });
-      window.location.href = `glance-cmd://html-collected?${params.toString()}`;
+      window.chrome?.webview?.postMessage?.(
+        JSON.stringify({
+          type: 'glance-html-collected',
+          token: CTX_TOKEN,
+          requestId: String(requestId || ''),
+          html: assembled,
+        }),
+      );
     } catch {
-      const params = new URLSearchParams({
-        token: CTX_TOKEN,
-        requestId: String(requestId || ''),
-        html: '',
-      });
-      window.location.href = `glance-cmd://html-collected?${params.toString()}`;
+      window.chrome?.webview?.postMessage?.(
+        JSON.stringify({
+          type: 'glance-html-collected',
+          token: CTX_TOKEN,
+          requestId: String(requestId || ''),
+          html: '',
+        }),
+      );
     }
   }
 
@@ -406,6 +458,7 @@
     collectDomAndText,
     showCaptureMask,
     startRegionCapture,
+    clearCapturedRegionHighlight,
     sendDomToHost,
     sendHtmlToHost,
   };

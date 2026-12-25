@@ -68,6 +68,8 @@ pub struct GetTabsResponse {
     pub tabs: Vec<TabDto>,
     pub groups: Vec<TabGroupDto>,
     pub split_state: SplitStateDto,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reader_tab_id: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -198,6 +200,7 @@ pub async fn browser_activate_tab(
     let params = format!("tabId={tab_id}");
     match state.browser.activate_tab(&tab_id).await {
         Ok(tab) => {
+            state.security.clear_all_sensitive_overrides();
             log_ipc_ok(
                 &trace_id,
                 "browser::controller",
@@ -233,6 +236,7 @@ pub async fn browser_navigate(
     let params = format!("tabId={tab_id},input={input}");
     match state.browser.navigate(&tab_id, &input).await {
         Ok(resolved_url) => {
+            state.security.clear_sensitive_override(&tab_id);
             log_ipc_ok(
                 &trace_id,
                 "browser::controller",
@@ -428,6 +432,7 @@ pub async fn browser_history_action(
     let params = format!("tabId={tab_id},action={action:?}");
     match state.browser.history_action(&tab_id, action).await {
         Ok(success) => {
+            state.security.clear_sensitive_override(&tab_id);
             log_ipc_ok(&trace_id, "browser::controller", "browser_history_action", &params, &format!("success={success}"), started.elapsed().as_millis());
             Ok(BrowserSuccessResponse { success })
         }
@@ -605,6 +610,7 @@ pub async fn browser_get_tabs(state: State<'_, AppState>) -> AppResult<GetTabsRe
                 tabs,
                 groups,
                 split_state,
+                reader_tab_id: state.browser.get_reader_tab_id(),
             })
         }
         Err(err) => {
@@ -631,6 +637,7 @@ pub async fn browser_close_tab(
     let params = format!("tabId={tab_id}");
     match state.browser.close_tab(&tab_id).await {
         Ok(next_active_tab_id) => {
+            state.security.clear_sensitive_override(&tab_id);
             log_ipc_ok(&trace_id, "browser::controller", "browser_close_tab", &params, &format!("nextActive={next_active_tab_id:?}"), started.elapsed().as_millis());
             Ok(CloseTabResponse { next_active_tab_id })
         }
@@ -743,6 +750,48 @@ pub async fn browser_set_split_bars_visible(
         }
         Err(err) => {
             log_ipc_err(&trace_id, "browser::controller", "browser_set_split_bars_visible", &params, &err, started.elapsed().as_millis());
+            Err(err)
+        }
+    }
+}
+
+/// 활성 탭 웹뷰에서 AI 영역 캡처 선택 오버레이를 시작한다.
+#[tauri::command]
+pub async fn browser_start_region_capture(
+    state: State<'_, AppState>,
+    tab_id: Option<String>,
+) -> AppResult<bool> {
+    let trace_id = Uuid::new_v4().to_string();
+    let started = Instant::now();
+    let params = format!("tabId={tab_id:?}");
+    match state.browser.start_region_capture(tab_id).await {
+        Ok(ok) => {
+            log_ipc_ok(&trace_id, "browser::controller", "browser_start_region_capture", &params, &format!("ok={ok}"), started.elapsed().as_millis());
+            Ok(ok)
+        }
+        Err(err) => {
+            log_ipc_err(&trace_id, "browser::controller", "browser_start_region_capture", &params, &err, started.elapsed().as_millis());
+            Err(err)
+        }
+    }
+}
+
+/// 활성 탭 웹뷰에 남아 있는 AI 영역 캡처 잔류 강조 프레임을 해제한다.
+#[tauri::command]
+pub async fn browser_clear_captured_region_highlight(
+    state: State<'_, AppState>,
+    tab_id: Option<String>,
+) -> AppResult<bool> {
+    let trace_id = Uuid::new_v4().to_string();
+    let started = Instant::now();
+    let params = format!("tabId={tab_id:?}");
+    match state.browser.clear_captured_region_highlight(tab_id).await {
+        Ok(ok) => {
+            log_ipc_ok(&trace_id, "browser::controller", "browser_clear_captured_region_highlight", &params, &format!("ok={ok}"), started.elapsed().as_millis());
+            Ok(ok)
+        }
+        Err(err) => {
+            log_ipc_err(&trace_id, "browser::controller", "browser_clear_captured_region_highlight", &params, &err, started.elapsed().as_millis());
             Err(err)
         }
     }

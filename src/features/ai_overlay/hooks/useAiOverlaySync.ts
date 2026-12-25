@@ -26,10 +26,10 @@ const AI_STATUS_LABEL_MAP: Record<string, string> = {
 
 interface UseAiOverlaySyncOptions {
   bindings?: Unit6PublishingBindings;
-  resultFocused: boolean;
-  insertInlineChip: (kind: string, rawLabel: string, meta?: string) => void;
+  resultFocused?: boolean;
+  insertInlineChip: (kind: string, rawLabel: string, meta?: string) => boolean | void;
   setApiConfigured: (v: boolean) => void;
-  setAiStage: (v: string) => void;
+  setAiStage?: (v: string) => void;
   setCmdAiMode: (v: boolean) => void;
   setProtectedOneTimeAllowed: (v: boolean) => void;
   setInterviewAnswers: (v: Record<string, string>) => void;
@@ -108,7 +108,7 @@ export function useAiOverlaySync({
       StreamingOverlay: 'result',
       ErrorOrAborted: 'result',
     };
-    setAiStage(stageMap[ai.overlayState] || 'closed');
+    setAiStage?.(stageMap[ai.overlayState] || 'closed');
 
     if (ai.overlayState === 'Protected') {
       setCmdAiMode(true);
@@ -172,7 +172,14 @@ export function useAiOverlaySync({
       lastSyncedCropRef.current = ai.regionCropBase64;
       setCmdAiMode(true);
       setCapturedClip({ label: '영역 캡처', rect: { x: 0, y: 0, w: 0, h: 0 }, pane: 'left' });
-      setTimeout(() => insertInlineChip('capture', '영역 캡처'), 20);
+      const tryInsert = (attempt: number) => {
+        if (useAiOverlayStore.getState().regionCropBase64 !== ai.regionCropBase64) return;
+        const inserted = insertInlineChip('capture', '영역 캡처');
+        if (inserted === false && attempt < 4) {
+          setTimeout(() => tryInsert(attempt + 1), 60 * (attempt + 1));
+        }
+      };
+      setTimeout(() => tryInsert(0), 20);
     } else if (!ai.regionCropBase64) {
       lastSyncedCropRef.current = null;
     }
@@ -181,9 +188,15 @@ export function useAiOverlaySync({
       const latest = ai.toolSteps[ai.toolSteps.length - 1];
       const toolText = AI_TOOL_LABEL_MAP[latest.toolName] ?? '작업 처리';
       const stateText = AI_STATUS_LABEL_MAP[latest.status] ?? '진행 중';
+      const includedSteps = ai.planSteps.filter((s) => s.included);
+      const runningIdx = includedSteps.findIndex((s) => ai.planStepStatuses[s.id] === 'running');
+      const planPrefix =
+        includedSteps.length > 0 && runningIdx >= 0
+          ? `[${runningIdx + 1}/${includedSteps.length}] `
+          : '';
       setStatusStep({
         key: latest.step,
-        text: `[${latest.step}/${latest.maxSteps}] ${toolText}: ${latest.detail || stateText}`,
+        text: `${planPrefix}${toolText}: ${latest.detail || stateText}`,
       });
     } else if (ai.switchedModel) {
       setStatusStep({
@@ -260,7 +273,7 @@ export function useAiOverlaySync({
   setOverlayFocusedRef.current = bindings?.aiOverlay?.onSetOverlayFocused;
   const isTauriEnv = Boolean(bindings?.isTauri);
   useEffect(() => {
-    if (!isTauriEnv || !setOverlayFocusedRef.current) return;
+    if (!isTauriEnv || !setOverlayFocusedRef.current || resultFocused === undefined) return;
     setOverlayFocusedRef.current(resultFocused);
   }, [isTauriEnv, resultFocused]);
 }

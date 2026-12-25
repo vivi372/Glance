@@ -98,7 +98,7 @@ describe('ai_overlay lifecycle integration', () => {
       useAiOverlayStore.getState().setOverlayFocused(false);
     });
     expect(windowSpy).toHaveBeenLastCalledWith(
-      { mode: 'markdown_overlay', opacity: 0.1 },
+      { mode: 'markdown_overlay', opacity: 0.85 },
       { suppressAutoFeedback: true },
     );
 
@@ -521,6 +521,386 @@ describe('ai_overlay lifecycle integration', () => {
       cancelPlanBtn?.click();
     });
     expect(onResolvePlan).toHaveBeenCalledWith('cancel');
+
+    await act(async () => {
+      root.unmount();
+    });
+    container.remove();
+  });
+
+  it('Tab 양방향 전환(자동완성 열림 시 자동완성 우선) 및 ? 입력 시 0건 전환 힌트를 렌더링한다', async () => {
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = createRoot(container);
+
+    const activateAiMode = vi.fn();
+    const setCmdAiMode = vi.fn();
+    const insertInlineChip = vi.fn();
+
+    const baseProps = {
+      activeTabId: 'tab-1',
+      activeTab: { id: 'tab-1', isProtected: false },
+      aiContainerRef: { current: null },
+      aiContainerWidth: 540,
+      aiPos: null,
+      aiPositionStyle: {},
+      aiSweepKey: 1,
+      apiConfigured: true,
+      clearRichEditor: vi.fn(),
+      cmdInputRef: { current: null },
+      cmdQuery: '?',
+      cmdSelectedIdx: 0,
+      commandSearchItems: [],
+      editorHasContent: false,
+      focusedPane: 'left',
+      handleAbortAi: vi.fn(),
+      handleDragAiStart: vi.fn(),
+      handleExecuteCommandItem: vi.fn(),
+      handleResetAiConversation: vi.fn(),
+      handleRichEditorInput: vi.fn(),
+      handleSubmitAiPrompt: vi.fn(),
+      insertInlineChip,
+      interviewAnswers: {},
+      interviewPrompt: '',
+      isDraggingAi: false,
+      isProtectedActive: false,
+      isResultReceded: false,
+      isRunningPlan: false,
+      lastRunRef: { current: null },
+      mentionItems: [{ id: 'm1', kind: 'tab', label: 'NAVER', tabId: 'tab-1' }],
+      mentionMenuOpen: false,
+      mentionSelectedIdx: 0,
+      openInternalTab: vi.fn(),
+      planPrompt: '',
+      planSteps: [],
+      primaryProvider: null,
+      protectedOneTimeAllowed: false,
+      resultContent: null,
+      richEditorRef: { current: null },
+      setAiStage: vi.fn(),
+      setCapturePane: vi.fn(),
+      setCmdAiMode,
+      setCmdQuery: vi.fn(),
+      setCmdSelectedIdx: vi.fn(),
+      setErrorOrAborted: vi.fn(),
+      setMentionFilter: vi.fn(),
+      setMentionMenuOpen: vi.fn(),
+      setMentionSelectedIdx: vi.fn(),
+      setPlanSteps: vi.fn(),
+      setProtectedOneTimeAllowed: vi.fn(),
+      setResultFocused: vi.fn(),
+      setStatusChecklistOpen: vi.fn(),
+      showToast: vi.fn(),
+      simulateErrorFlow: vi.fn(),
+      splitTabId: null,
+      startCursorActionFlow: vi.fn(),
+      statusChecklistOpen: false,
+      statusStep: { key: 1, text: '대기 중' },
+      syncEditorState: vi.fn(),
+      activateAiMode,
+    };
+
+    // 1) 일반 모드에서 검색 결과 0건('?')일 때 전환 힌트 노출 및 Tab -> AI 모드 전환
+    await act(async () => {
+      root.render(<AiFloatingOverlay {...baseProps} aiStage="command" cmdAiMode={false} />);
+    });
+    expect(container.textContent).toContain('Tab 또는 ? 로 AI에게 묻기');
+    const searchInput = container.querySelector('input[type="text"]') as HTMLInputElement;
+    await act(async () => {
+      searchInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }));
+    });
+    expect(activateAiMode).toHaveBeenCalledWith('?');
+
+    // 2) AI 모드에서 멘션 자동완성 열림 시 Tab -> 자동완성 선택 우선
+    await act(async () => {
+      root.render(
+        <AiFloatingOverlay {...baseProps} aiStage="command" cmdAiMode={true} mentionMenuOpen={true} />,
+      );
+    });
+    const editor = container.querySelector('[contenteditable="true"]') as HTMLElement;
+    await act(async () => {
+      editor.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }));
+    });
+    expect(insertInlineChip).toHaveBeenCalledWith('tab', 'NAVER', 'tab-1');
+    expect(setCmdAiMode).not.toHaveBeenCalledWith(false);
+
+    // 3) AI 모드에서 멘션 자동완성 닫힘 시 Tab -> 일반 모드로 복귀
+    await act(async () => {
+      root.render(
+        <AiFloatingOverlay {...baseProps} aiStage="command" cmdAiMode={true} mentionMenuOpen={false} />,
+      );
+    });
+    const editor2 = container.querySelector('[contenteditable="true"]') as HTMLElement;
+    await act(async () => {
+      editor2.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }));
+    });
+    expect(setCmdAiMode).toHaveBeenCalledWith(false);
+
+    await act(async () => {
+      root.unmount();
+    });
+    container.remove();
+  });
+
+  it('main 창에서는 Collecting·StatusBar 상태에서 ai_set_overlay_window를 중복 호출하지 않는다', async () => {
+    const prevTauri = (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__;
+    (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__ = {
+      metadata: { currentWindow: { label: 'main' } },
+      invoke: vi.fn(),
+    };
+    const setOverlaySpy = vi
+      .spyOn(aiOverlayApi, 'setOverlayWindow')
+      .mockResolvedValue({ success: true });
+
+    function WindowSyncProbe() {
+      useAiOverlayWindow();
+      return null;
+    }
+
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = createRoot(container);
+
+    await act(async () => {
+      useAiOverlayStore.getState().setOverlayState('Collecting');
+      root.render(<WindowSyncProbe />);
+    });
+    await act(async () => {
+      useAiOverlayStore.getState().setOverlayState('StatusBar');
+    });
+    expect(setOverlaySpy).not.toHaveBeenCalled();
+
+    await act(async () => {
+      root.unmount();
+    });
+    container.remove();
+    setOverlaySpy.mockRestore();
+    (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__ = prevTauri;
+  });
+
+  it('통합 보고서에서 ### 원문 없이 마크다운을 렌더링하고, 새 대화 시 보고서를 초기화한다', async () => {
+    const handleResetAiConversation = vi.fn();
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = createRoot(container);
+
+    const props: any = {
+      activeTabId: 'tab-1',
+      aiStage: 'result',
+      aiSweepKey: 0,
+      aiContainerRef: { current: null },
+      aiContainerWidth: 560,
+      aiPositionStyle: {},
+      activateAiMode: vi.fn(),
+      allInterviewAnswered: false,
+      apiConfigured: true,
+      bindings: { isTauri: false },
+      capturedClip: null,
+      clearRichEditor: vi.fn(),
+      cmdAiMode: true,
+      cmdInputRef: { current: null },
+      cmdQuery: '',
+      cmdSelectedIdx: 0,
+      commandSearchItems: [],
+      contextSummary: { textLength: 0, elemCount: 0, quoteText: null },
+      editorHasContent: false,
+      errorOrAborted: null,
+      focusedPane: 'left',
+      handleAbortAi: vi.fn(),
+      handleDragAiStart: vi.fn(),
+      handleExecuteCommandItem: vi.fn(),
+      handleResetAiConversation,
+      handleRichEditorInput: vi.fn(),
+      handleSubmitAiPrompt: vi.fn(),
+      insertInlineChip: vi.fn(),
+      interviewAnswers: {},
+      interviewPrompt: null,
+      isDraggingAi: false,
+      isProtectedActive: false,
+      isResultReceded: false,
+      isRunningPlan: false,
+      lastRunRef: { current: null },
+      mentionItems: [],
+      mentionMenuOpen: false,
+      mentionSelectedIdx: 0,
+      openInternalTab: vi.fn(),
+      planPrompt: null,
+      planSteps: [],
+      primaryProvider: 'Google',
+      protectedOneTimeAllowed: false,
+      resultContent: {
+        title: 'AI 응답',
+        visionSwitched: false,
+        blocks: ['### 핵심 요약\n\n- **첫 번째** 항목\n- `코드` 예시'],
+      },
+      richEditorRef: { current: null },
+      setAiStage: vi.fn(),
+      setCapturePane: vi.fn(),
+      setCmdAiMode: vi.fn(),
+      setCmdQuery: vi.fn(),
+      setCmdSelectedIdx: vi.fn(),
+      setErrorOrAborted: vi.fn(),
+      setMentionFilter: vi.fn(),
+      setMentionMenuOpen: vi.fn(),
+      setMentionSelectedIdx: vi.fn(),
+      setPlanSteps: vi.fn(),
+      setProtectedOneTimeAllowed: vi.fn(),
+      setResultFocused: vi.fn(),
+      setStatusChecklistOpen: vi.fn(),
+      showToast: vi.fn(),
+      splitTabId: null,
+      statusChecklistOpen: false,
+      statusStep: { key: 0, text: '' },
+      syncEditorState: vi.fn(),
+    };
+
+    await act(async () => {
+      root.render(<AiFloatingOverlay {...props} />);
+    });
+
+    const report = container.querySelector('[data-testid="ai-integrated-report"]');
+    expect(report).not.toBeNull();
+    expect(report?.querySelector('h3')?.textContent).toBe('핵심 요약');
+    expect(report?.querySelector('strong')?.textContent).toBe('첫 번째');
+    expect(report?.querySelector('code')?.textContent).toBe('코드');
+    expect(report?.textContent).not.toContain('###');
+    expect(container.querySelector('[contenteditable="true"]')).not.toBeNull();
+
+    const resetBtn = Array.from(container.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('새 대화'),
+    );
+    expect(resetBtn).not.toBeUndefined();
+    await act(async () => {
+      resetBtn?.click();
+    });
+    expect(handleResetAiConversation).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      root.unmount();
+    });
+    container.remove();
+  });
+
+  it('main 창에서는 Launcher·Idle 상태에서도 ai_set_overlay_window를 호출하지 않는다', async () => {
+    const prevTauri = (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__;
+    (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__ = {
+      metadata: { currentWindow: { label: 'main' } },
+      invoke: vi.fn(),
+    };
+    const setOverlaySpy = vi
+      .spyOn(aiOverlayApi, 'setOverlayWindow')
+      .mockResolvedValue({ success: true });
+
+    function WindowSyncProbe() {
+      useAiOverlayWindow();
+      return null;
+    }
+
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = createRoot(container);
+
+    await act(async () => {
+      useAiOverlayStore.getState().setOverlayState('Launcher');
+      root.render(<WindowSyncProbe />);
+    });
+    await act(async () => {
+      useAiOverlayStore.getState().setOverlayState('Idle');
+    });
+    expect(setOverlaySpy).not.toHaveBeenCalled();
+
+    await act(async () => {
+      root.unmount();
+    });
+    container.remove();
+    setOverlaySpy.mockRestore();
+    (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__ = prevTauri;
+  });
+
+  it('AI 보고서 표시 중 isResultReceded가 true이면 반투명(0.38)이 되고 카드 mousedown 시 setResultFocused(true)를 호출한다', async () => {
+    const setResultFocused = vi.fn();
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = createRoot(container);
+
+    const props: any = {
+      activeTabId: 'tab-1',
+      aiStage: 'result',
+      aiSweepKey: 0,
+      aiContainerRef: { current: null },
+      aiContainerWidth: 560,
+      aiPositionStyle: {},
+      activateAiMode: vi.fn(),
+      allInterviewAnswered: false,
+      apiConfigured: true,
+      bindings: { isTauri: false },
+      capturedClip: null,
+      clearRichEditor: vi.fn(),
+      cmdAiMode: true,
+      cmdInputRef: { current: null },
+      cmdQuery: '',
+      cmdSelectedIdx: 0,
+      commandSearchItems: [],
+      contextSummary: { textLength: 0, elemCount: 0, quoteText: null },
+      editorHasContent: false,
+      errorOrAborted: null,
+      focusedPane: 'left',
+      handleAbortAi: vi.fn(),
+      handleDragAiStart: vi.fn(),
+      handleExecuteCommandItem: vi.fn(),
+      handleResetAiConversation: vi.fn(),
+      handleRichEditorInput: vi.fn(),
+      handleSubmitAiPrompt: vi.fn(),
+      insertInlineChip: vi.fn(),
+      interviewAnswers: {},
+      interviewPrompt: '',
+      isDraggingAi: false,
+      isProtectedActive: false,
+      isResultReceded: true,
+      isRunningPlan: false,
+      lastRunRef: { current: null },
+      mentionItems: [],
+      mentionMenuOpen: false,
+      mentionSelectedIdx: 0,
+      openInternalTab: vi.fn(),
+      planPrompt: '',
+      planSteps: [],
+      primaryProvider: '',
+      protectedOneTimeAllowed: false,
+      resultContent: { title: 'AI 응답', visionSwitched: false, blocks: ['요약 결과'] },
+      richEditorRef: { current: null },
+      setAiStage: vi.fn(),
+      setCapturePane: vi.fn(),
+      setCmdAiMode: vi.fn(),
+      setCmdQuery: vi.fn(),
+      setCmdSelectedIdx: vi.fn(),
+      setErrorOrAborted: vi.fn(),
+      setMentionFilter: vi.fn(),
+      setMentionMenuOpen: vi.fn(),
+      setMentionSelectedIdx: vi.fn(),
+      setPlanSteps: vi.fn(),
+      setProtectedOneTimeAllowed: vi.fn(),
+      setResultFocused,
+      setStatusChecklistOpen: vi.fn(),
+      showToast: vi.fn(),
+      splitTabId: null,
+      statusChecklistOpen: false,
+      statusStep: { key: 0, text: '' },
+      syncEditorState: vi.fn(),
+    };
+
+    await act(async () => {
+      root.render(<AiFloatingOverlay {...props} />);
+    });
+
+    const card = container.querySelector('.pointer-events-auto') as HTMLElement | null;
+    expect(card).not.toBeNull();
+    expect(card?.style.opacity).toBe('0.38');
+
+    await act(async () => {
+      card?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+    });
+    expect(setResultFocused).toHaveBeenCalledWith(true);
 
     await act(async () => {
       root.unmount();

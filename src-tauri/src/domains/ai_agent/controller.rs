@@ -65,12 +65,14 @@ pub struct AiAutonomousResponse {
 #[tauri::command]
 pub async fn ai_set_overlay_window(
     state: State<'_, AppState>,
+    webview: tauri::Webview,
     mode: OverlayMode,
     opacity: Option<f64>,
 ) -> AppResult<AiOverlayResponse> {
     let trace_id = Uuid::new_v4().to_string();
     let started = Instant::now();
-    let params = format!("mode={mode:?},opacity={opacity:?}");
+    let caller_window = webview.label();
+    let params = format!("callerWindow={caller_window},mode={mode:?},opacity={opacity:?}");
     match state.ai_agent.set_overlay_window(mode, opacity).await {
         Ok(success) => {
             log_ipc_ok(&trace_id, "ai_agent::controller", "ai_set_overlay_window", &params, &format!("success={success}"), started.elapsed().as_millis());

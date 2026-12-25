@@ -42,3 +42,5 @@
 | `features/browser/components/TabSwitcherOverlay.tsx` | `getNativePageCardMeta` | 네이티브 페이지(`glance://settings`, `glance://downloads`, `about:blank`)의 스위처 표시 제목·전용 아이콘 메타 반환 |
 | `clients/llm/mod.rs` | `build_openai_compat_payload` | OpenAI 호환 채팅 요청 JSON 조립 및 `k-exaone`/`api.exaone.ai` 전용 파라미터(`temperature`, `top_p`, `reasoning_effort`) 조건부 주입 |
 | `features/settings/components/SettingsAiSection.tsx` | `inferProviderOption` | 저장된 프로바이더 설정(`providerType`, `model`, `baseUrl`)에서 4종 BYOK 드롭다운 옵션(`k-exaone`/`openai_compat`/`ollama`/`gemini`) 추론 |
+| `shared/api/launcherApi.ts` | `launcherApi` | `ai_overlay` 런처가 타 feature를 직접 import하지 않고 공용 브라우저/설정 IPC를 호출하기 위한 어댑터 |
+| `features/ai_overlay/helpers/launcherHelpers.ts` | `buildLauncherSearchItems`, `extractHostname`, `isInternalBrowserUrl` | `Ctrl+K` 일반 모드(런처) 열린 탭·방문기록·북마크 검색 필터링 및 브라우저 액션 6종 가시성·라벨 계산 |

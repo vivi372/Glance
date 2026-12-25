@@ -347,11 +347,6 @@
   opacity: 1 !important;
 }
 
-[data-testid="ai-result-overlay"][data-dimmed="true"] {
-  opacity: 0.1;
-  box-shadow: none !important;
-}
-
 .glance-reader-curtain-enter {
   animation: glancePaperCurtain 110ms var(--ease-liquid) forwards;
 }

@@ -1081,6 +1081,58 @@ async fn 썸네일_디스크_캐시_영속화_재로드_복원_및_닫기_초기
 }
 
 #[tokio::test]
+async fn 리더_모드_상태_갱신_및_다른_탭_전환_시_자동_해제를_검증한다() {
+    let Some((service, _repo, _webview, _emitter)) = create_test_browser().await else {
+        panic!("서비스 초기화 실패");
+    };
+    let Ok(t1) = service
+        .create_tab(Some("https://example.com/1".to_string()), None, Some(true))
+        .await
+    else {
+        panic!("탭1 생성 실패");
+    };
+    let Ok(t2) = service
+        .create_tab(Some("https://example.com/2".to_string()), None, Some(false))
+        .await
+    else {
+        panic!("탭2 생성 실패");
+    };
+
+    let Ok(_) = service.set_reader_open(Some(t1.id.clone())).await else {
+        panic!("리더 모드 설정 실패");
+    };
+    assert_eq!(service.get_reader_tab_id(), Some(t1.id.clone()));
+
+    let Ok(_) = service.activate_tab(&t2.id).await else {
+        panic!("탭2 전환 실패");
+    };
+    assert_eq!(service.get_reader_tab_id(), None);
+}
+
+#[tokio::test]
+async fn 북마크_토글_시_브로드캐스트가_발행되고_내부_페이지는_차단된다() {
+    let Some((service, _repo, _webview, emitter)) = create_test_browser().await else {
+        panic!("서비스 초기화 실패");
+    };
+    assert!(service.toggle_bookmark("glance://settings", "설정").await.is_err());
+
+    let Ok((added, _)) = service.toggle_bookmark("https://example.com/bm", "BM").await else {
+        panic!("북마크 추가 실패");
+    };
+    assert!(added);
+    let Ok((removed, _)) = service.toggle_bookmark("https://example.com/bm", "BM").await else {
+        panic!("북마크 해제 실패");
+    };
+    assert!(!removed);
+    let count = emitter
+        .bookmarks_changed_count
+        .lock()
+        .map(|g| *g)
+        .unwrap_or(0);
+    assert_eq!(count, 2);
+}
+
+#[tokio::test]
 async fn 내부_페이지에서_외부_url_이동_시_웹뷰가_즉시_다시_표시된다() {
     let Some((service, _repo, webview, _emitter)) = create_test_browser().await else {
         panic!("테스트 브라우저 초기화 실패");
