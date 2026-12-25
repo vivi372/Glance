@@ -399,8 +399,10 @@ impl TauriWebviewController {
                                                     .and_then(|n| n.as_u64())
                                                     .unwrap_or(0)
                                                     as u32;
+                                                let capture_trace_id =
+                                                    uuid::Uuid::new_v4().to_string();
                                                 crate::shared::logger::log_info(
-                                                    "capture",
+                                                    &capture_trace_id,
                                                     "clients::webview",
                                                     &format!("region-captured WebMessageReceived tabId={tab_for_wm} x={x} y={y} size={width}x{height}"),
                                                 );
@@ -408,10 +410,12 @@ impl TauriWebviewController {
                                                     let app_clone = app_for_wm.clone();
                                                     let tab_clone = tab_for_wm.clone();
                                                     let hooks_clone = Arc::clone(&hooks_for_wm);
+                                                    let trace_clone = capture_trace_id.clone();
                                                     tauri::async_runtime::spawn(async move {
                                                         let b64 = match capture_region_jpeg_base64_with_mask(
                                                             &app_clone,
                                                             &tab_clone,
+                                                            &trace_clone,
                                                             x,
                                                             y,
                                                             width,
@@ -423,7 +427,7 @@ impl TauriWebviewController {
                                                             Ok(encoded) => encoded,
                                                             Err(err) => {
                                                                 crate::shared::logger::log_warn(
-                                                                    "capture",
+                                                                    &trace_clone,
                                                                     "clients::webview",
                                                                     &format!("영역 크롭 실패 tabId={tab_clone} reason={}", err.message),
                                                                 );

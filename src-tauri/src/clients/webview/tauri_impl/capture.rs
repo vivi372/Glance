@@ -195,6 +195,7 @@ pub fn crop_region_to_base64(
 pub(super) async fn capture_region_jpeg_base64_with_mask(
     app_handle: &AppHandle,
     webview_id: &str,
+    trace_id: &str,
     x: u32,
     y: u32,
     width: u32,
@@ -208,7 +209,7 @@ pub(super) async fn capture_region_jpeg_base64_with_mask(
         if let Some(wv) = app_handle.get_webview(webview_id) {
             let _ = wv.eval("window.__GLANCE_COLLECT_API__?.showCaptureMask?.(50);");
             log_info(
-                "capture",
+                trace_id,
                 "clients::webview",
                 &format!("showCaptureMask(50) 실행 webviewId={webview_id}"),
             );
@@ -235,6 +236,7 @@ pub(super) async fn capture_region_jpeg_base64_with_mask(
         });
         let hwnd_raw = main_hwnd.0 as isize;
         let webview_id_log = webview_id.to_string();
+        let trace_id_log = trace_id.to_string();
         return tokio::task::spawn_blocking(move || {
             use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
             use image::codecs::jpeg::JpegEncoder;
@@ -349,7 +351,7 @@ pub(super) async fn capture_region_jpeg_base64_with_mask(
                     .map_err(|_| AppError::internal_toast("영역 이미지를 변환할 수 없습니다."))?;
                 let encoded = BASE64.encode(cursor.into_inner());
                 log_info(
-                    "capture",
+                    &trace_id_log,
                     "clients::webview",
                     &format!(
                         "영역 직접 크롭 완료 webviewId={webview_id_log} b64Len={} size={region_w}x{region_h}",

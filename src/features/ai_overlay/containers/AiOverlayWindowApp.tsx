@@ -238,9 +238,9 @@ export function AiOverlayWindowApp() {
         const storeState = useAiOverlayStore.getState();
         if (!storeState.regionCropBase64 && !storeState.quoteText) {
           setCmdAiMode(false);
+          setAiSweepKey((k) => k + 1);
         }
         setCmdQuery('');
-        setAiSweepKey((k) => k + 1);
       } else if (payload?.mode === 'hidden') {
         if (!startingRegionCaptureRef.current) {
           cancelCaptureOnClose();
