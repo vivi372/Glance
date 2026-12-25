@@ -493,6 +493,7 @@ pub fn run() {
             domains::security::controller::security_list_blocked_domains,
             domains::security::controller::security_upsert_blocked_domain,
             domains::security::controller::security_delete_blocked_domain,
+            domains::security::controller::security_check_page_protection,
             domains::browser::controller::browser_create_tab,
             domains::browser::controller::browser_activate_tab,
             domains::browser::controller::browser_navigate,

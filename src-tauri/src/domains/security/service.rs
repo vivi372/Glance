@@ -20,6 +20,15 @@ const SENSITIVE_HOSTS: &[&str] = &[
 
 const SENSITIVE_PATH_PREFIXES: &[&str] = &["/checkout", "/payment", "/login", "/oauth", "/signin"];
 
+#[derive(Debug, Clone, serde::Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct PageProtectionStatus {
+    pub is_sensitive: bool,
+    pub is_blocked_domain: bool,
+    pub reason: Option<String>,
+    pub has_temporary_override: bool,
+}
+
 pub struct SecurityService {
     repo: SecurityRepository,
     sensitive_overrides: Mutex<HashSet<String>>,
@@ -113,6 +122,42 @@ impl SecurityService {
             }
         }
         Ok(None)
+    }
+
+    /// 1단계 보안: 현재 탭 URL의 민감 페이지·차단 도메인·임시 허용 상태를 조회합니다(`[1회 허용]` 토큰을 소모하지 않음).
+    pub async fn check_page_protection(
+        &self,
+        tab_id: &str,
+        url: &str,
+    ) -> AppResult<PageProtectionStatus> {
+        let host = Url::parse(url)
+            .ok()
+            .and_then(|u| u.host_str().map(|h| h.to_ascii_lowercase()))
+            .unwrap_or_default();
+
+        let is_blocked_domain = self.is_host_blocked(&host).await?;
+        let sensitive_reason = detect_sensitive_reason(url, &host, false);
+        let is_sensitive = sensitive_reason.is_some();
+        let has_temporary_override = if is_sensitive {
+            self.sensitive_overrides
+                .lock()
+                .map(|set| set.contains(tab_id))
+                .unwrap_or(false)
+        } else {
+            false
+        };
+        let reason = if is_blocked_domain {
+            Some("보안 차단 도메인에서는 페이지 정보를 수집할 수 없습니다.".to_string())
+        } else {
+            sensitive_reason
+        };
+
+        Ok(PageProtectionStatus {
+            is_sensitive,
+            is_blocked_domain,
+            reason,
+            has_temporary_override,
+        })
     }
 
     /// 1단계 보안: 사용자 차단 도메인 및 민감 페이지(Auto-Pause) 여부를 검사합니다.

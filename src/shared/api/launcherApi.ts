@@ -18,6 +18,13 @@ export interface LauncherTabsResponse {
   readerTabId?: string | null;
 }
 
+export interface PageProtectionStatusDto {
+  isSensitive: boolean;
+  isBlockedDomain: boolean;
+  reason?: string | null;
+  hasTemporaryOverride: boolean;
+}
+
 /**
  * `ai_overlay` 런처(일반 모드)가 다른 feature(`browser`, `settings`)를 직접 import하지 않고
  * 공용 Tauri IPC를 호출할 수 있도록 제공하는 어댑터.
@@ -116,5 +123,17 @@ export const launcherApi = {
     options?: InvokeOptions<{ settings: AppSettingsDto }>,
   ) {
     return invokeCommand<{ settings: AppSettingsDto }>('settings_update', { patch }, options);
+  },
+
+  checkPageProtection(
+    tabId: string,
+    url: string,
+    options?: InvokeOptions<PageProtectionStatusDto>,
+  ) {
+    return invokeCommand<PageProtectionStatusDto>(
+      'security_check_page_protection',
+      { tabId, url },
+      options,
+    );
   },
 };

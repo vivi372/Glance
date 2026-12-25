@@ -375,4 +375,35 @@ describe('ai_overlay feature: API, window mode & store', () => {
     });
     expect(bookmarkedItems.find((i) => i.actionId === 'bookmark')?.label).toBe('북마크 해제');
   });
+
+  it('1단계 보안 사전 조회 IPC(checkPageProtection)와 결과 오버레이 10% 투시 파라미터를 검증한다', async () => {
+    const checkSpy = vi.spyOn(launcherApi, 'checkPageProtection').mockResolvedValue({
+      isSensitive: true,
+      isBlockedDomain: false,
+      reason: '로그인/결제 경로 감지',
+      hasTemporaryOverride: false,
+    });
+
+    const status = await launcherApi.checkPageProtection('tab-1', 'https://example.com/login');
+    expect(checkSpy).toHaveBeenCalledWith('tab-1', 'https://example.com/login');
+    expect(status.isSensitive).toBe(true);
+    expect(status.isBlockedDomain).toBe(false);
+
+    expect(resolveOverlayWindowParams('StreamingOverlay', true)).toEqual({
+      mode: 'markdown_overlay',
+      opacity: 0.85,
+    });
+    expect(resolveOverlayWindowParams('StreamingOverlay', false)).toEqual({
+      mode: 'markdown_overlay',
+      opacity: 0.1,
+    });
+    expect(resolveOverlayWindowParams('ErrorOrAborted', false)).toEqual({
+      mode: 'markdown_overlay',
+      opacity: 0.1,
+    });
+    expect(resolveOverlayWindowParams('Launcher', false)).toEqual({
+      mode: 'command_bar',
+      opacity: 0.85,
+    });
+  });
 });

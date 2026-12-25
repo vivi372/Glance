@@ -166,6 +166,13 @@ export function useGlobalShellShortcuts(opts: UseGlobalShellShortcutsOptions): v
         if (key === 'k') {
           e.preventDefault();
           if (bindings?.isTauri && bindings?.aiOverlay) {
+            if (
+              bindings.aiOverlay.overlayState === 'StreamingOverlay' ||
+              bindings.aiOverlay.overlayState === 'ErrorOrAborted'
+            ) {
+              void emitTo('ai_overlay', 'ai:restore_result_overlay', {}).catch(() => {});
+              return;
+            }
             const nextState =
               bindings.aiOverlay.overlayState === 'Idle' ? 'Launcher' : 'Idle';
             bindings.aiOverlay.onSetOverlayState(nextState);

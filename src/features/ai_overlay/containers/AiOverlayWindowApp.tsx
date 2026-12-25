@@ -53,13 +53,56 @@ export function AiOverlayWindowApp() {
   const [resultFocused, setResultFocused] = useState<boolean>(true);
   const [errorOrAborted, setErrorOrAborted] = useState<any>(null);
   const [darkMode, setDarkMode] = useState<boolean>(false);
+  const [pageProtection, setPageProtection] = useState<{
+    isSensitive: boolean;
+    isBlockedDomain: boolean;
+    reason: string | null;
+    hasTemporaryOverride: boolean;
+  }>({
+    isSensitive: false,
+    isBlockedDomain: false,
+    reason: null,
+    hasTemporaryOverride: false,
+  });
 
   const aiContainerRef = useRef<HTMLDivElement | null>(null);
   const timersRef = useRef<any[]>([]);
+  const aiStageRef = useRef<string>(aiStage);
+  aiStageRef.current = aiStage;
+  const resultFocusedRef = useRef<boolean>(resultFocused);
+  resultFocusedRef.current = resultFocused;
+  const ignoreBlurUntilRef = useRef<number>(0);
 
   const clearTimers = useCallback(() => {
     timersRef.current.forEach((id) => clearTimeout(id));
     timersRef.current = [];
+  }, []);
+
+  const refreshPageProtection = useCallback(async (tabId: string, url: string) => {
+    if (!tabId || !url || url === 'about:blank' || url.startsWith('glance://')) {
+      setPageProtection({
+        isSensitive: false,
+        isBlockedDomain: false,
+        reason: null,
+        hasTemporaryOverride: false,
+      });
+      setProtectedOneTimeAllowed(false);
+      return;
+    }
+    try {
+      const status = await launcherApi.checkPageProtection(tabId, url, {
+        suppressAutoFeedback: true,
+      });
+      setPageProtection({
+        isSensitive: status.isSensitive,
+        isBlockedDomain: status.isBlockedDomain,
+        reason: status.reason ?? null,
+        hasTemporaryOverride: status.hasTemporaryOverride,
+      });
+      setProtectedOneTimeAllowed(status.hasTemporaryOverride);
+    } catch {
+      // 보안 상태 조회 실패 시 기존 상태 유지
+    }
   }, []);
 
   const refreshActiveTabs = useCallback(async () => {
@@ -71,20 +114,24 @@ export function AiOverlayWindowApp() {
         domain: t.url || 'newtab',
         url: t.url,
         isActive: t.isActive,
-        isProtected: t.url.includes('checkout') || t.url.includes('stripe'),
       }));
       setTabs(mapped);
       if (res.readerTabId !== undefined) {
         setReaderTabId(res.readerTabId ?? null);
       }
+      const current = mapped.find((t) => t.isActive) ?? mapped[0];
+      if (current) {
+        void refreshPageProtection(current.id, current.url);
+      }
     } catch {
       // 오버레이 창 초기화 중 일시적 조회 실패는 무시
     }
-  }, []);
+  }, [refreshPageProtection]);
 
   useEffect(() => {
     void refreshActiveTabs();
     let unlistenMode: (() => void) | undefined;
+    let unlistenRestore: (() => void) | undefined;
     let unlistenTheme: (() => void) | undefined;
     let unlistenTab: (() => void) | undefined;
     let unlistenReader: (() => void) | undefined;
@@ -95,6 +142,13 @@ export function AiOverlayWindowApp() {
       logFrontend('INFO', 'lifecycle::ai_overlay', `event=ai:overlay_mode_changed mode=${payload?.mode ?? ''}`);
       void refreshActiveTabs();
       if (payload?.mode === 'command_bar') {
+        if (aiStageRef.current === 'result' && !resultFocusedRef.current) {
+          ignoreBlurUntilRef.current = Date.now() + 350;
+          setResultFocused(true);
+          aiOverlayState.setOverlayFocused(true);
+          return;
+        }
+        void refreshActiveTabs();
         void aiOverlayApi
           .getActiveSession({ suppressAutoFeedback: true })
           .then((res) => {
@@ -142,9 +196,21 @@ export function AiOverlayWindowApp() {
       else unlistenReader = fn;
     });
 
+    void listenEvent('ai:restore_result_overlay', () => {
+      if (!cancelled && aiStageRef.current === 'result' && !resultFocusedRef.current) {
+        ignoreBlurUntilRef.current = Date.now() + 350;
+        setResultFocused(true);
+        aiOverlayState.setOverlayFocused(true);
+      }
+    }).then((fn) => {
+      if (cancelled) fn();
+      else unlistenRestore = fn;
+    });
+
     return () => {
       cancelled = true;
       unlistenMode?.();
+      unlistenRestore?.();
       unlistenTheme?.();
       unlistenTab?.();
       unlistenReader?.();
@@ -177,11 +243,48 @@ export function AiOverlayWindowApp() {
     void getCurrentWindow().startDragging().catch(() => {});
   }, []);
 
-  const activeTab = useMemo(
-    () => tabs.find((t) => t.isActive) ?? tabs[0] ?? { id: '', title: '새 탭', url: 'about:blank', domain: '' },
-    [tabs],
-  );
+  useEffect(() => {
+    if (aiStage !== 'result') {
+      setResultFocused(true);
+      return;
+    }
+    ignoreBlurUntilRef.current = Date.now() + 350;
+    let cancelled = false;
+    let unlistenDismiss: (() => void) | undefined;
+    void listenEvent<{ source?: string }>('ui:dismiss_ephemeral', (payload) => {
+      if (!cancelled && payload?.source !== 'ai_overlay' && Date.now() >= ignoreBlurUntilRef.current) {
+        setResultFocused(false);
+      }
+    }).then((fn) => {
+      if (cancelled) fn();
+      else unlistenDismiss = fn;
+    });
+    const onBlur = () => {
+      if (Date.now() >= ignoreBlurUntilRef.current) {
+        setResultFocused(false);
+      }
+    };
+    window.addEventListener('blur', onBlur);
+    return () => {
+      cancelled = true;
+      unlistenDismiss?.();
+      window.removeEventListener('blur', onBlur);
+    };
+  }, [aiStage]);
+
+  const activeTab = useMemo(() => {
+    const base = tabs.find((t) => t.isActive) ?? tabs[0] ?? { id: '', title: '새 탭', url: 'about:blank', domain: '' };
+    return {
+      ...base,
+      isProtected: pageProtection.isSensitive || pageProtection.isBlockedDomain,
+      isBlockedDomain: pageProtection.isBlockedDomain,
+    };
+  }, [tabs, pageProtection.isSensitive, pageProtection.isBlockedDomain]);
   const activeTabId = activeTab.id;
+
+  useEffect(() => {
+    void refreshPageProtection(activeTab.id, activeTab.url);
+  }, [activeTab.id, activeTab.url, refreshPageProtection]);
 
   const launcher = useAiLauncher({
     aiStage,
@@ -204,7 +307,7 @@ export function AiOverlayWindowApp() {
         isConfigured: aiOverlayState.isConfigured,
         isAutonomous: aiOverlayState.isAutonomous,
         overlayState: aiOverlayState.overlayState,
-        protectionReason: aiOverlayState.protectionReason,
+        protectionReason: pageProtection.reason || aiOverlayState.protectionReason,
         switchedModel: aiOverlayState.switchedModel,
         quoteText: aiOverlayState.quoteText,
         regionCropBase64: aiOverlayState.regionCropBase64,
@@ -230,7 +333,11 @@ export function AiOverlayWindowApp() {
         },
         onAbortTask: () => void aiCommandBar.abortTask(),
         onResetSession: () => void aiCommandBar.resetSession(),
-        onGrantSensitiveOverride: (tabId) => void aiCommandBar.grantSensitiveOverride(tabId),
+        onGrantSensitiveOverride: (tabId) => {
+          void aiCommandBar.grantSensitiveOverride(tabId).then(() => {
+            void refreshPageProtection(tabId, activeTab.url);
+          });
+        },
         onSetAutonomousMode: (enabled) => void aiCommandBar.setAutonomousMode(enabled),
         onRetryLastMessage: () => void aiCommandBar.retryLastMessage(),
         onOpenSettings: () => void launcher.openInternalTab('settings'),
@@ -365,7 +472,10 @@ export function AiOverlayWindowApp() {
         interviewAnswers={interviewAnswers}
         interviewPrompt={interviewPrompt}
         isDraggingAi={false}
-        isProtectedActive={Boolean(activeTab.isProtected) && !protectedOneTimeAllowed}
+        isProtectedActive={
+          pageProtection.isBlockedDomain ||
+          (pageProtection.isSensitive && !protectedOneTimeAllowed)
+        }
         isResultReceded={!resultFocused}
         isRunningPlan={isRunningPlan}
         lastRunRef={aiActions.lastRunRef}

@@ -45,6 +45,15 @@ export function useAiOverlayWindow(): void {
   const lastParamsRef = useRef<string>('');
 
   useEffect(() => {
+    const currentLabel = (window as unknown as {
+      __TAURI_INTERNALS__?: { metadata?: { currentWindow?: { label?: string } } };
+    })?.__TAURI_INTERNALS__?.metadata?.currentWindow?.label;
+    if (
+      currentLabel === 'main' &&
+      (overlayState === 'StreamingOverlay' || overlayState === 'ErrorOrAborted')
+    ) {
+      return;
+    }
     const params = resolveOverlayWindowParams(overlayState, isOverlayFocused);
     const key = `${params.mode}:${params.opacity}`;
     if (lastParamsRef.current === key) {

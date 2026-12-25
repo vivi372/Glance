@@ -780,9 +780,13 @@ export function AiFloatingOverlay({
                           >
                             <Shield className="w-3 h-3 text-[var(--text-muted)]" strokeWidth={1.5} />
                             <span className="font-medium">
-                              {protectedOneTimeAllowed ? '1회 허용됨' : '보안 보호 모드'}
+                              {activeTab?.isBlockedDomain
+                                ? '차단된 도메인'
+                                : protectedOneTimeAllowed
+                                  ? '1회 허용됨'
+                                  : '보안 보호 모드'}
                             </span>
-                            {!protectedOneTimeAllowed && (
+                            {!protectedOneTimeAllowed && !activeTab?.isBlockedDomain && (
                               <button
                                 onClick={handleGrantProtectedOverrideClick}
                                 className="h-5 px-2 rounded-full bg-[var(--bg-dock)] text-[var(--text-on-dock)] text-[10.5px] font-medium"
@@ -795,7 +799,7 @@ export function AiFloatingOverlay({
 
                         <button
                           onClick={() => handleSubmitAiPrompt()}
-                          disabled={!editorHasContent || !apiConfigured}
+                          disabled={!editorHasContent || !apiConfigured || Boolean(activeTab?.isBlockedDomain)}
                           className="h-7 px-3 rounded-full bg-[var(--bg-dock)] text-[var(--text-on-dock)] text-[11.5px] font-medium inline-flex items-center gap-1 disabled:opacity-30"
                         >
                           <span>실행</span>

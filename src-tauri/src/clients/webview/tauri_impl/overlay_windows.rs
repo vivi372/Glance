@@ -31,6 +31,7 @@ impl TauriWebviewController {
         if mode == OverlayMode::Hidden {
             let was_active = is_overlay_active();
             set_overlay_active(false);
+            let _ = overlay.set_ignore_cursor_events(false);
             overlay
                 .hide()
                 .map_err(|_| AppError::internal_toast("오버레이 창을 숨길 수 없습니다."))?;
@@ -47,18 +48,21 @@ impl TauriWebviewController {
             return Ok(());
         }
 
+        let was_active = is_overlay_active();
         let click_through = opacity.is_some_and(|val| val <= 0.15);
         let _ = overlay.set_ignore_cursor_events(click_through);
-        if let Ok(main_win) = self.main_window() {
-            if let (Ok(main_pos), Ok(main_size), Ok(ov_size), Ok(scale)) = (
-                main_win.inner_position(),
-                main_win.inner_size(),
-                overlay.outer_size(),
-                main_win.scale_factor(),
-            ) {
-                let x = main_pos.x + ((main_size.width as i32 - ov_size.width as i32) / 2);
-                let y = main_pos.y + (64.0 * scale) as i32;
-                let _ = overlay.set_position(tauri::PhysicalPosition::new(x, y));
+        if !was_active {
+            if let Ok(main_win) = self.main_window() {
+                if let (Ok(main_pos), Ok(main_size), Ok(ov_size), Ok(scale)) = (
+                    main_win.inner_position(),
+                    main_win.inner_size(),
+                    overlay.outer_size(),
+                    main_win.scale_factor(),
+                ) {
+                    let x = main_pos.x + ((main_size.width as i32 - ov_size.width as i32) / 2);
+                    let y = main_pos.y + (64.0 * scale) as i32;
+                    let _ = overlay.set_position(tauri::PhysicalPosition::new(x, y));
+                }
             }
         }
         set_overlay_active(true);

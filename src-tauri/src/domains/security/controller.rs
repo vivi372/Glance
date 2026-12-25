@@ -4,6 +4,7 @@ use tauri::State;
 use uuid::Uuid;
 
 use crate::domains::security::repository::BlockedDomainDto;
+use crate::domains::security::service::PageProtectionStatus;
 use crate::shared::error::AppResult;
 use crate::shared::logger::{log_ipc_err, log_ipc_ok};
 use crate::AppState;
@@ -122,6 +123,45 @@ pub async fn security_delete_blocked_domain(
                 &trace_id,
                 "security::controller",
                 "security_delete_blocked_domain",
+                &params,
+                &err,
+                started.elapsed().as_millis(),
+            );
+            Err(err)
+        }
+    }
+}
+
+/// 1단계 보안: 활성 탭의 민감 페이지·차단 도메인·임시 허용 여부를 조회합니다.
+#[tauri::command]
+pub async fn security_check_page_protection(
+    state: State<'_, AppState>,
+    tab_id: String,
+    url: String,
+) -> AppResult<PageProtectionStatus> {
+    let trace_id = Uuid::new_v4().to_string();
+    let started = Instant::now();
+    let params = format!("tabId={tab_id}");
+    match state.security.check_page_protection(&tab_id, &url).await {
+        Ok(status) => {
+            log_ipc_ok(
+                &trace_id,
+                "security::controller",
+                "security_check_page_protection",
+                &params,
+                &format!(
+                    "sensitive={} blocked={} override={}",
+                    status.is_sensitive, status.is_blocked_domain, status.has_temporary_override
+                ),
+                started.elapsed().as_millis(),
+            );
+            Ok(status)
+        }
+        Err(err) => {
+            log_ipc_err(
+                &trace_id,
+                "security::controller",
+                "security_check_page_protection",
                 &params,
                 &err,
                 started.elapsed().as_millis(),
