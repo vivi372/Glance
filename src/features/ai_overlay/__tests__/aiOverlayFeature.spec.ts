@@ -405,5 +405,13 @@ describe('ai_overlay feature: API, window mode & store', () => {
       mode: 'command_bar',
       opacity: 0.85,
     });
+    expect(resolveOverlayWindowParams('Collecting', true)).toEqual({
+      mode: 'status_bar',
+      opacity: 0.85,
+    });
+    expect(resolveOverlayWindowParams('StatusBar', true)).toEqual({
+      mode: 'status_bar',
+      opacity: 0.85,
+    });
   });
 });

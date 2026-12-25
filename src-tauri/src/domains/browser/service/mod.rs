@@ -412,6 +412,19 @@ pub struct BrowserService {
 }
 
 impl BrowserService {
+    /// 현재 메인 뷰포트의 CSS 논리 크기(`ViewportBounds`)를 반환한다.
+    pub fn current_viewport_bounds(&self) -> ViewportBounds {
+        self.state
+            .lock()
+            .map(|g| g.viewport_bounds)
+            .unwrap_or(ViewportBounds {
+                x: 0.0,
+                y: 0.0,
+                width: 0.0,
+                height: 0.0,
+            })
+    }
+
     pub fn new(
         repo: BrowserRepository,
         webview: Arc<dyn WebviewController>,

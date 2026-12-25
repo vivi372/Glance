@@ -641,4 +641,40 @@ describe('ai_overlay lifecycle integration', () => {
     });
     container.remove();
   });
+
+  it('main 창에서는 Collecting·StatusBar 상태에서 ai_set_overlay_window를 중복 호출하지 않는다', async () => {
+    const prevTauri = (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__;
+    (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__ = {
+      metadata: { currentWindow: { label: 'main' } },
+      invoke: vi.fn(),
+    };
+    const setOverlaySpy = vi
+      .spyOn(aiOverlayApi, 'setOverlayWindow')
+      .mockResolvedValue({ success: true });
+
+    function WindowSyncProbe() {
+      useAiOverlayWindow();
+      return null;
+    }
+
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = createRoot(container);
+
+    await act(async () => {
+      useAiOverlayStore.getState().setOverlayState('Collecting');
+      root.render(<WindowSyncProbe />);
+    });
+    await act(async () => {
+      useAiOverlayStore.getState().setOverlayState('StatusBar');
+    });
+    expect(setOverlaySpy).not.toHaveBeenCalled();
+
+    await act(async () => {
+      root.unmount();
+    });
+    container.remove();
+    setOverlaySpy.mockRestore();
+    (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__ = prevTauri;
+  });
 });

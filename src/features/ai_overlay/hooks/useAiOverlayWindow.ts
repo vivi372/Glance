@@ -20,8 +20,8 @@ export function resolveOverlayWindowParams(
     case 'Interviewing':
     case 'Planning':
     case 'Protected':
-    case 'Collecting':
       return { mode: 'command_bar', opacity: OVERLAY_ACTIVE_OPACITY };
+    case 'Collecting':
     case 'StatusBar':
       return { mode: 'status_bar', opacity: OVERLAY_ACTIVE_OPACITY };
     case 'StreamingOverlay':
@@ -50,7 +50,8 @@ export function useAiOverlayWindow(): void {
     })?.__TAURI_INTERNALS__?.metadata?.currentWindow?.label;
     if (
       currentLabel === 'main' &&
-      (overlayState === 'StreamingOverlay' || overlayState === 'ErrorOrAborted')
+      overlayState !== 'Idle' &&
+      overlayState !== 'Launcher'
     ) {
       return;
     }

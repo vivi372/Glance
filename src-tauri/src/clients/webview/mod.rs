@@ -72,12 +72,23 @@ pub struct HitlCursorCoord {
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
+pub struct ElementBounds {
+    pub x: i32,
+    pub y: i32,
+    pub width: i32,
+    pub height: i32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
 pub struct RawDomElement {
     pub ai_id: String,
     pub tag: String,
     pub role: Option<String>,
     pub input_type: Option<String>,
     pub label: Option<String>,
+    #[serde(default)]
+    pub bounds: Option<ElementBounds>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]

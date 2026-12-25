@@ -7,7 +7,7 @@ use super::{
     emit_status, AiCursorMovedEvent, AiToolStepEvent, HitlApprovalRequestedEvent,
     HitlResolutionInput, ParsedToolCall, DOM_STABILIZE_MS,
 };
-use crate::clients::webview::{DomActionRequest, HitlCursorCoord, HitlPopoverRequest};
+use crate::clients::webview::{DomActionRequest, HitlCursorCoord, HitlPopoverRequest, RawDomElement};
 use crate::domains::security::service::ToolGateDecision;
 use crate::shared::error::{AppError, AppResult};
 
@@ -16,6 +16,49 @@ pub(super) enum ToolStepOutcome {
     UnexpectedBlocker(String),
     Protected,
     Aborted,
+}
+
+/// DOM 요소의 실제 `bounds` 중심 좌표를 우선 사용하고, 없을 때만 `args.x/y` 및 기본 폴백 좌표를 반환한다.
+pub(super) fn resolve_hitl_cursor_coord(
+    matched_el: Option<&RawDomElement>,
+    args: &serde_json::Value,
+) -> HitlCursorCoord {
+    if let Some(b) = matched_el.and_then(|el| el.bounds.as_ref()) {
+        if b.width > 0 && b.height > 0 {
+            return HitlCursorCoord {
+                x: b.x + b.width / 2,
+                y: b.y + b.height / 2,
+            };
+        }
+    }
+    if let (Some(x), Some(y)) = (
+        args.get("x").and_then(|v| v.as_i64()),
+        args.get("y").and_then(|v| v.as_i64()),
+    ) {
+        return HitlCursorCoord {
+            x: x as i32,
+            y: y as i32,
+        };
+    }
+    HitlCursorCoord { x: 240, y: 180 }
+}
+
+/// 비전 폴백으로 리사이즈된 캡처 이미지(긴 변 `1280px`) 기준 좌표를 실제 뷰포트 CSS 논리 좌표로 역변환한다.
+pub(super) fn scale_vision_coord_to_viewport(
+    vx: i32,
+    vy: i32,
+    capture_w: u32,
+    capture_h: u32,
+    viewport_w: f64,
+    viewport_h: f64,
+) -> HitlCursorCoord {
+    if capture_w > 0 && capture_h > 0 && viewport_w > 0.0 && viewport_h > 0.0 {
+        return HitlCursorCoord {
+            x: ((vx as f64) * viewport_w / (capture_w as f64)).round() as i32,
+            y: ((vy as f64) * viewport_h / (capture_h as f64)).round() as i32,
+        };
+    }
+    HitlCursorCoord { x: vx, y: vy }
 }
 
 pub(super) fn parse_tool_call_from_text(text: &str) -> Option<ParsedToolCall> {
@@ -235,10 +278,7 @@ pub(super) async fn execute_agent_tool(
         security_reason,
     } = gate
     {
-        let coord = HitlCursorCoord {
-            x: args.get("x").and_then(|v| v.as_i64()).unwrap_or(240) as i32,
-            y: args.get("y").and_then(|v| v.as_i64()).unwrap_or(180) as i32,
-        };
+        let coord = resolve_hitl_cursor_coord(matched_el, args);
         let initial_input_val = if tool == "select_option" {
             effective_value.clone()
         } else {
@@ -547,9 +587,24 @@ pub(super) async fn execute_agent_tool(
             }
 
             if !last_res.ok && can_vision_fallback {
-                let coord = HitlCursorCoord {
-                    x: base_req.x.unwrap_or(320),
-                    y: base_req.y.unwrap_or(240),
+                let vision_jpeg = deps
+                    .context
+                    .capture_vision_jpeg(current_tab_id)
+                    .await
+                    .unwrap_or_default();
+                let vp = deps.browser.current_viewport_bounds();
+                let coord = if let (Some(vx), Some(vy)) = (base_req.x, base_req.y) {
+                    let (cap_w, cap_h) = image::load_from_memory(&vision_jpeg)
+                        .map(|img| image::GenericImageView::dimensions(&img))
+                        .unwrap_or((0, 0));
+                    scale_vision_coord_to_viewport(vx, vy, cap_w, cap_h, vp.width, vp.height)
+                } else if vp.width > 0.0 && vp.height > 0.0 {
+                    HitlCursorCoord {
+                        x: (vp.width / 2.0).round() as i32,
+                        y: (vp.height / 2.0).round() as i32,
+                    }
+                } else {
+                    HitlCursorCoord { x: 320, y: 240 }
                 };
                 let gate_fb = deps
                     .security
@@ -605,7 +660,6 @@ pub(super) async fn execute_agent_tool(
                     status: "retrying".to_string(),
                     detail: Some("비전 좌표 폴백 1회 시도".to_string()),
                 });
-                let _ = deps.context.capture_vision_jpeg(current_tab_id).await;
                 let coord_req = DomActionRequest {
                     tool_name: "click_element".to_string(),
                     ai_id: None,

@@ -157,6 +157,7 @@ async fn 절전탭_폴백_비전리사이즈_크롭_및_인메모리_썸네일_�
             role: None,
             input_type: None,
             label: Some("버튼".to_string()),
+            bounds: None,
         })
         .collect();
     if let Ok(mut map) = webview.mock_dom_by_tab.lock() {

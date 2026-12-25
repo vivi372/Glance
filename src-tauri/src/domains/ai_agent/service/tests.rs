@@ -954,6 +954,7 @@ async fn 일반_10스텝상한_외부도메인_강제승인_및_비민감_type_t
                     role: Some("searchbox".to_string()),
                     input_type: Some("text".to_string()),
                     label: Some("검색어".to_string()),
+                    bounds: None,
                 }],
                 ..Default::default()
             },
@@ -1255,6 +1256,7 @@ async fn select_option_수정_도구모음_dom_diff_첨부_및_플랜_20스텝_�
                     role: None,
                     input_type: None,
                     label: Some("배송 옵션".to_string()),
+                    bounds: None,
                 }],
                 ..Default::default()
             },
@@ -1659,4 +1661,40 @@ fn stream_output_filter가_도구_json은_억제하고_일반_한국어는_즉�
     assert_eq!(text_filter.push("  안"), Some("  안".to_string()));
     assert_eq!(text_filter.push("녕하세요"), Some("녕하세요".to_string()));
     assert!(!text_filter.was_suppressed());
+}
+
+#[test]
+fn hitl_커서_좌표가_요소_bounds_중심과_비전_역변환을_정확히_계산한다() {
+    let el = crate::clients::webview::RawDomElement {
+        ai_id: "ai-5".to_string(),
+        tag: "input".to_string(),
+        role: None,
+        input_type: Some("search".to_string()),
+        label: Some("검색어를 입력해 주세요.".to_string()),
+        bounds: Some(crate::clients::webview::ElementBounds {
+            x: 400,
+            y: 120,
+            width: 320,
+            height: 44,
+        }),
+    };
+    let coord = super::tool_loop::resolve_hitl_cursor_coord(
+        Some(&el),
+        &serde_json::json!({ "aiId": "ai-5", "text": "날씨" }),
+    );
+    assert_eq!(coord.x, 560);
+    assert_eq!(coord.y, 142);
+
+    // bounds가 없으면 args.x/y, 둘 다 없으면 (240, 180)
+    let from_args = super::tool_loop::resolve_hitl_cursor_coord(
+        None,
+        &serde_json::json!({ "x": 700, "y": 300 }),
+    );
+    assert_eq!(from_args.x, 700);
+    assert_eq!(from_args.y, 300);
+
+    // 비전 1280x720 리사이즈 이미지 좌표 -> 1920x1080 뷰포트 CSS 좌표 역변환
+    let scaled = super::tool_loop::scale_vision_coord_to_viewport(640, 360, 1280, 720, 1920.0, 1080.0);
+    assert_eq!(scaled.x, 960);
+    assert_eq!(scaled.y, 540);
 }

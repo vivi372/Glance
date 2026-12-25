@@ -186,6 +186,13 @@ export function AiOverlayWindowApp() {
       logFrontend('INFO', 'lifecycle::ai_overlay', `event=ai:overlay_mode_changed mode=${payload?.mode ?? ''}`);
       void refreshActiveTabs();
       if (payload?.mode === 'command_bar') {
+        if (
+          aiStageRef.current === 'status' ||
+          aiStageRef.current === 'plan' ||
+          aiStageRef.current === 'interview'
+        ) {
+          return;
+        }
         if (aiStageRef.current === 'result' && !resultFocusedRef.current) {
           ignoreBlurUntilRef.current = Date.now() + 350;
           aiOverlayState.setOverlayFocused(true);
