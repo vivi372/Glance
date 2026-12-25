@@ -5,6 +5,7 @@ import { listenEvent } from '../../../shared/api/tauriClient';
 import { launcherApi } from '../../../shared/api/launcherApi';
 import { getThemeVars } from '../../../shared/constants/designTokens';
 import { logFrontend } from '../../../shared/utils/frontendLogger';
+import type { OverlayState } from '../../../shared/types/ipc';
 import type { Unit6PublishingBindings } from '../../../shared/types/publishingBindings';
 import { aiOverlayApi } from '../api/aiOverlayApi';
 import { AiFloatingOverlay } from '../components/AiFloatingOverlay';
@@ -32,7 +33,6 @@ export function AiOverlayWindowApp() {
 
   const [tabs, setTabs] = useState<any[]>([]);
   const [readerTabId, setReaderTabId] = useState<string | null>(null);
-  const [aiStage, setAiStage] = useState<string>('closed');
   const [cmdAiMode, setCmdAiMode] = useState<boolean>(false);
   const [aiSweepKey, setAiSweepKey] = useState<number>(0);
   const [cmdQuery, setCmdQuery] = useState<string>('');
@@ -50,9 +50,44 @@ export function AiOverlayWindowApp() {
     text: '대기 중...',
   });
   const [resultContent, setResultContent] = useState<any>(null);
-  const [resultFocused, setResultFocused] = useState<boolean>(true);
   const [errorOrAborted, setErrorOrAborted] = useState<any>(null);
   const [darkMode, setDarkMode] = useState<boolean>(false);
+
+  const stageMap: Record<string, string> = {
+    Idle: 'closed',
+    Launcher: 'command',
+    Protected: 'command',
+    Interviewing: 'interview',
+    Planning: 'plan',
+    Collecting: 'status',
+    StatusBar: 'status',
+    StreamingOverlay: 'result',
+    ErrorOrAborted: 'result',
+  };
+  const aiStage = stageMap[aiOverlayState.overlayState] ?? 'closed';
+  const resultFocused = aiStage === 'result' ? aiOverlayState.isOverlayFocused : true;
+
+  const setAiStage = useCallback(
+    (stage: string) => {
+      const reverseMap: Record<string, OverlayState> = {
+        closed: 'Idle',
+        command: 'Launcher',
+        interview: 'Interviewing',
+        plan: 'Planning',
+        status: 'StatusBar',
+        result: 'StreamingOverlay',
+      };
+      aiOverlayState.setOverlayState(reverseMap[stage] ?? 'Idle');
+    },
+    [aiOverlayState.setOverlayState],
+  );
+
+  const setResultFocused = useCallback(
+    (focused: boolean) => {
+      aiOverlayState.setOverlayFocused(focused);
+    },
+    [aiOverlayState.setOverlayFocused],
+  );
   const [pageProtection, setPageProtection] = useState<{
     isSensitive: boolean;
     isBlockedDomain: boolean;
@@ -153,7 +188,6 @@ export function AiOverlayWindowApp() {
       if (payload?.mode === 'command_bar') {
         if (aiStageRef.current === 'result' && !resultFocusedRef.current) {
           ignoreBlurUntilRef.current = Date.now() + 350;
-          setResultFocused(true);
           aiOverlayState.setOverlayFocused(true);
           return;
         }
@@ -169,11 +203,9 @@ export function AiOverlayWindowApp() {
         aiOverlayState.setOverlayState('Launcher');
         setCmdAiMode(false);
         setCmdQuery('');
-        setAiStage('command');
         setAiSweepKey((k) => k + 1);
       } else if (payload?.mode === 'hidden') {
         aiOverlayState.setOverlayState('Idle');
-        setAiStage('closed');
       }
     }).then((fn) => {
       if (cancelled) fn();
@@ -208,7 +240,6 @@ export function AiOverlayWindowApp() {
     void listenEvent('ai:restore_result_overlay', () => {
       if (!cancelled && aiStageRef.current === 'result' && !resultFocusedRef.current) {
         ignoreBlurUntilRef.current = Date.now() + 350;
-        setResultFocused(true);
         aiOverlayState.setOverlayFocused(true);
       }
     }).then((fn) => {
@@ -233,7 +264,6 @@ export function AiOverlayWindowApp() {
       if (e.key === 'Escape' || isCtrlK) {
         e.preventDefault();
         e.stopPropagation();
-        setAiStage('closed');
         aiOverlayState.setOverlayState('Idle');
         void aiOverlayApi
           .setOverlayWindow({ mode: 'hidden', opacity: 0 }, { suppressAutoFeedback: true })
@@ -274,7 +304,9 @@ export function AiOverlayWindowApp() {
 
   useEffect(() => {
     if (aiStage !== 'result') {
-      setResultFocused(true);
+      if (!useAiOverlayStore.getState().isOverlayFocused) {
+        useAiOverlayStore.getState().setOverlayFocused(true);
+      }
       return;
     }
     ignoreBlurUntilRef.current = Date.now() + 350;
@@ -403,10 +435,8 @@ export function AiOverlayWindowApp() {
 
   useAiOverlaySync({
     bindings,
-    resultFocused,
     insertInlineChip: richEditor.insertInlineChip,
     setApiConfigured: () => {},
-    setAiStage,
     setCmdAiMode,
     setProtectedOneTimeAllowed,
     setInterviewAnswers,

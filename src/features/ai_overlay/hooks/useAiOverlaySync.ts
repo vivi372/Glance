@@ -26,10 +26,10 @@ const AI_STATUS_LABEL_MAP: Record<string, string> = {
 
 interface UseAiOverlaySyncOptions {
   bindings?: Unit6PublishingBindings;
-  resultFocused: boolean;
+  resultFocused?: boolean;
   insertInlineChip: (kind: string, rawLabel: string, meta?: string) => void;
   setApiConfigured: (v: boolean) => void;
-  setAiStage: (v: string) => void;
+  setAiStage?: (v: string) => void;
   setCmdAiMode: (v: boolean) => void;
   setProtectedOneTimeAllowed: (v: boolean) => void;
   setInterviewAnswers: (v: Record<string, string>) => void;
@@ -108,7 +108,7 @@ export function useAiOverlaySync({
       StreamingOverlay: 'result',
       ErrorOrAborted: 'result',
     };
-    setAiStage(stageMap[ai.overlayState] || 'closed');
+    setAiStage?.(stageMap[ai.overlayState] || 'closed');
 
     if (ai.overlayState === 'Protected') {
       setCmdAiMode(true);
@@ -260,7 +260,7 @@ export function useAiOverlaySync({
   setOverlayFocusedRef.current = bindings?.aiOverlay?.onSetOverlayFocused;
   const isTauriEnv = Boolean(bindings?.isTauri);
   useEffect(() => {
-    if (!isTauriEnv || !setOverlayFocusedRef.current) return;
+    if (!isTauriEnv || !setOverlayFocusedRef.current || resultFocused === undefined) return;
     setOverlayFocusedRef.current(resultFocused);
   }, [isTauriEnv, resultFocused]);
 }

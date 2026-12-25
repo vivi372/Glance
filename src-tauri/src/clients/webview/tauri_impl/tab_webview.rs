@@ -1,5 +1,5 @@
 use std::sync::Arc;
-use tauri::webview::{NewWindowResponse, PageLoadEvent};
+use tauri::webview::PageLoadEvent;
 use tauri::{Emitter, LogicalPosition, LogicalSize, Manager, Url, WebviewBuilder, WebviewUrl};
 use uuid::Uuid;
 
@@ -98,9 +98,6 @@ impl TauriWebviewController {
         let ctx_token_for_load = ctx_token.clone();
         let theme_for_load = Arc::clone(&self.resolved_theme);
 
-        let app_for_popup = self.app_handle.clone();
-        let tab_for_popup = webview_id.to_string();
-
         let hosts_for_req = Arc::clone(&self.tab_hosts);
         let ctx_token_for_wm = ctx_token;
         let pending_find_for_wm = Arc::clone(&self.pending_find_results);
@@ -193,34 +190,6 @@ impl TauriWebviewController {
                             hooks.on_capture_thumbnail_requested(&tab_for_load);
                         }
                     }
-                }
-            })
-            .on_new_window(move |popup_url, features| {
-                let url_str = popup_url.as_str();
-                if !is_allowed_new_window_scheme(url_str) {
-                    return NewWindowResponse::Deny;
-                }
-                if tab_for_popup.starts_with("preview-") {
-                    if is_oauth_popup_url(url_str) {
-                        return NewWindowResponse::Allow;
-                    }
-                    if let Some(wv) = app_for_popup.get_webview(&tab_for_popup) {
-                        let _ = wv.navigate(popup_url);
-                    }
-                    return NewWindowResponse::Deny;
-                }
-                if features.size().is_some() || is_oauth_popup_url(url_str) {
-                    NewWindowResponse::Allow
-                } else {
-                    let _ = app_for_popup.emit(
-                        "browser:context_menu_action",
-                        serde_json::json!({
-                            "tabId": tab_for_popup,
-                            "action": "new_tab",
-                            "linkUrl": url_str
-                        }),
-                    );
-                    NewWindowResponse::Deny
                 }
             })
             .on_web_resource_request(move |req, resp| {

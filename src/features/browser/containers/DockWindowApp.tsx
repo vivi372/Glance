@@ -146,10 +146,13 @@ export function DockWindowApp() {
     const setup = async () => {
       const u1 = await listen<Partial<DockSyncPayload>>('browser:dock_state', (event) => {
         if (!cancelled && event.payload) {
-          setDockState((prev) => ({
-            ...prev,
-            ...event.payload,
-          }));
+          const patch = event.payload;
+          setDockState((prev) => {
+            const changed = (Object.keys(patch) as (keyof DockSyncPayload)[]).some(
+              (k) => prev[k] !== patch[k],
+            );
+            return changed ? { ...prev, ...patch } : prev;
+          });
         }
       });
       const uSnap = await listenEvent<BrowserStateSnapshotPayload>(
@@ -175,25 +178,45 @@ export function DockWindowApp() {
                 : !url || url === 'about:blank'
                   ? 'newtab'
                   : 'web';
-          setDockState((prev) => ({
-            ...prev,
-            tabCount: snap.tabs.length,
-            activeTabId: active?.id ?? '',
-            readerTabId: snap.readerTabId ?? null,
-            splitTabId: snap.splitState?.enabled ? snap.splitState.splitTabId ?? null : null,
-            activeTab: active
-              ? {
-                  id: active.id,
-                  title: active.title || '새 탭',
-                  url,
-                  domain,
-                  type: tabType,
-                  translated: Boolean(prev.translatedByTab?.[active.id]),
-                  canGoBack: Boolean(snap.canGoBackByTab?.[active.id]),
-                  canGoForward: Boolean(snap.canGoForwardByTab?.[active.id]),
-                }
-              : EMPTY_ACTIVE_TAB,
-          }));
+          setDockState((prev) => {
+            const nextReaderId = snap.readerTabId ?? null;
+            const nextSplitId = snap.splitState?.enabled ? snap.splitState.splitTabId ?? null : null;
+            const nextActiveId = active?.id ?? '';
+            const nextTitle = active?.title || '새 탭';
+            const nextCanGoBack = Boolean(active && snap.canGoBackByTab?.[active.id]);
+            const nextCanGoForward = Boolean(active && snap.canGoForwardByTab?.[active.id]);
+            if (
+              prev.tabCount === snap.tabs.length &&
+              prev.activeTabId === nextActiveId &&
+              prev.readerTabId === nextReaderId &&
+              prev.splitTabId === nextSplitId &&
+              prev.activeTab?.url === url &&
+              prev.activeTab?.title === nextTitle &&
+              prev.activeTab?.canGoBack === nextCanGoBack &&
+              prev.activeTab?.canGoForward === nextCanGoForward
+            ) {
+              return prev;
+            }
+            return {
+              ...prev,
+              tabCount: snap.tabs.length,
+              activeTabId: nextActiveId,
+              readerTabId: nextReaderId,
+              splitTabId: nextSplitId,
+              activeTab: active
+                ? {
+                    id: active.id,
+                    title: nextTitle,
+                    url,
+                    domain,
+                    type: tabType,
+                    translated: Boolean(prev.translatedByTab?.[active.id]),
+                    canGoBack: nextCanGoBack,
+                    canGoForward: nextCanGoForward,
+                  }
+                : EMPTY_ACTIVE_TAB,
+            };
+          });
         },
       );
       const u2 = await listen('browser:dock_focus_address', () => {
