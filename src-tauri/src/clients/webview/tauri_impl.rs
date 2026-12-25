@@ -1549,7 +1549,7 @@ const SHORTCUT_FORWARD_SCRIPT_TEMPLATE: &str = r#"(() => {
   if (window.__GLANCE_SHORTCUT_FORWARD_INSTALLED__) return;
   window.__GLANCE_SHORTCUT_FORWARD_INSTALLED__ = true;
   const TOKEN = "__GLANCE_CTX_TOKEN__";
-  const FORWARDED_CTRL_KEYS = new Set(["k", "l", "t", "w", "j", "f", "r", "p", "s", "\\", "=", "+", "-", "0", "tab"]);
+  const FORWARDED_CTRL_KEYS = new Set(["k", "l", "t", "w", "j", "f", "r", "p", "s", "d", "\\", "=", "+", "-", "0", "tab"]);
   window.__GLANCE_CONSUME_ESCAPE__ = () => {
     if (window.__GLANCE_CONSUME_MENU_ESCAPE__ && window.__GLANCE_CONSUME_MENU_ESCAPE__()) {
       return true;

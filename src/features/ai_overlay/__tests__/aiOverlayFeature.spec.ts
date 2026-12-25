@@ -232,4 +232,48 @@ describe('ai_overlay feature: API, window mode & store', () => {
     expect(settingsSpy).toHaveBeenCalledWith({ adblockExceptions: ['a.com'] });
     expect(hideSpy).toHaveBeenCalledWith({ mode: 'hidden', opacity: 0 });
   });
+
+  it("일반 모드 '?' 입력 시 검색 결과를 비우고, 활성 탭 북마크 여부에 따라 추가/해제 라벨을 분기한다", () => {
+    const activeTab = {
+      id: 't1',
+      title: 'Example',
+      url: 'https://example.com/',
+      domain: 'example.com',
+      isActive: true,
+    };
+    const questionItems = buildLauncherSearchItems({
+      query: '?',
+      tabs: [activeTab],
+      activeTab,
+      readerTabId: null,
+      adblockExceptions: [],
+      historyItems: [],
+      bookmarkItems: [],
+    });
+    expect(questionItems).toEqual([]);
+
+    const unbookmarkedItems = buildLauncherSearchItems({
+      query: '',
+      tabs: [activeTab],
+      activeTab,
+      readerTabId: null,
+      adblockExceptions: [],
+      historyItems: [],
+      bookmarkItems: [],
+    });
+    expect(unbookmarkedItems.find((i) => i.actionId === 'bookmark')?.label).toBe('북마크 추가');
+
+    const bookmarkedItems = buildLauncherSearchItems({
+      query: '',
+      tabs: [activeTab],
+      activeTab,
+      readerTabId: null,
+      adblockExceptions: [],
+      historyItems: [],
+      bookmarkItems: [
+        { id: 'bm-1', url: 'https://example.com/', title: 'Example', createdAt: '' },
+      ],
+    });
+    expect(bookmarkedItems.find((i) => i.actionId === 'bookmark')?.label).toBe('북마크 해제');
+  });
 });

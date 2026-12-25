@@ -1,5 +1,7 @@
 import { useEffect } from 'react';
 import { emitTo } from '@tauri-apps/api/event';
+import { useFeedbackStore } from '../api/feedbackStore';
+import { launcherApi } from '../api/launcherApi';
 import { listenEvent } from '../api/tauriClient';
 import type { Unit6PublishingBindings } from '../types/publishingBindings';
 import { isTauriRuntime } from '../utils/runtime';
@@ -224,6 +226,21 @@ export function useGlobalShellShortcuts(opts: UseGlobalShellShortcutsOptions): v
         } else if (key === 's') {
           e.preventDefault();
           void bindings?.onSavePage?.(activeTabId);
+        } else if (key === 'd') {
+          e.preventDefault();
+          const url = activeTab?.url ?? '';
+          if (!/^https?:\/\//i.test(url)) return;
+          void launcherApi
+            .toggleBookmark(url, activeTab?.title || url, { suppressAutoFeedback: true })
+            .then((res) => {
+              useFeedbackStore.getState().showToast({
+                code: 'BOOKMARK_TOAST',
+                message: res.isBookmarked
+                  ? '북마크에 추가했습니다.'
+                  : '북마크에서 해제했습니다.',
+              });
+            })
+            .catch(() => {});
         } else if (e.key === '\\') {
           e.preventDefault();
           handleToggleSplitMode();

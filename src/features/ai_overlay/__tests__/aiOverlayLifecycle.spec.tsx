@@ -527,4 +527,118 @@ describe('ai_overlay lifecycle integration', () => {
     });
     container.remove();
   });
+
+  it('Tab 양방향 전환(자동완성 열림 시 자동완성 우선) 및 ? 입력 시 0건 전환 힌트를 렌더링한다', async () => {
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = createRoot(container);
+
+    const activateAiMode = vi.fn();
+    const setCmdAiMode = vi.fn();
+    const insertInlineChip = vi.fn();
+
+    const baseProps = {
+      activeTabId: 'tab-1',
+      activeTab: { id: 'tab-1', isProtected: false },
+      aiContainerRef: { current: null },
+      aiContainerWidth: 540,
+      aiPos: null,
+      aiPositionStyle: {},
+      aiSweepKey: 1,
+      apiConfigured: true,
+      clearRichEditor: vi.fn(),
+      cmdInputRef: { current: null },
+      cmdQuery: '?',
+      cmdSelectedIdx: 0,
+      commandSearchItems: [],
+      editorHasContent: false,
+      focusedPane: 'left',
+      handleAbortAi: vi.fn(),
+      handleDragAiStart: vi.fn(),
+      handleExecuteCommandItem: vi.fn(),
+      handleResetAiConversation: vi.fn(),
+      handleRichEditorInput: vi.fn(),
+      handleSubmitAiPrompt: vi.fn(),
+      insertInlineChip,
+      interviewAnswers: {},
+      interviewPrompt: '',
+      isDraggingAi: false,
+      isProtectedActive: false,
+      isResultReceded: false,
+      isRunningPlan: false,
+      lastRunRef: { current: null },
+      mentionItems: [{ id: 'm1', kind: 'tab', label: 'NAVER', tabId: 'tab-1' }],
+      mentionMenuOpen: false,
+      mentionSelectedIdx: 0,
+      openInternalTab: vi.fn(),
+      planPrompt: '',
+      planSteps: [],
+      primaryProvider: null,
+      protectedOneTimeAllowed: false,
+      resultContent: null,
+      richEditorRef: { current: null },
+      setAiStage: vi.fn(),
+      setCapturePane: vi.fn(),
+      setCmdAiMode,
+      setCmdQuery: vi.fn(),
+      setCmdSelectedIdx: vi.fn(),
+      setErrorOrAborted: vi.fn(),
+      setMentionFilter: vi.fn(),
+      setMentionMenuOpen: vi.fn(),
+      setMentionSelectedIdx: vi.fn(),
+      setPlanSteps: vi.fn(),
+      setProtectedOneTimeAllowed: vi.fn(),
+      setResultFocused: vi.fn(),
+      setStatusChecklistOpen: vi.fn(),
+      showToast: vi.fn(),
+      simulateErrorFlow: vi.fn(),
+      splitTabId: null,
+      startCursorActionFlow: vi.fn(),
+      statusChecklistOpen: false,
+      statusStep: { key: 1, text: '대기 중' },
+      syncEditorState: vi.fn(),
+      activateAiMode,
+    };
+
+    // 1) 일반 모드에서 검색 결과 0건('?')일 때 전환 힌트 노출 및 Tab -> AI 모드 전환
+    await act(async () => {
+      root.render(<AiFloatingOverlay {...baseProps} aiStage="command" cmdAiMode={false} />);
+    });
+    expect(container.textContent).toContain('Tab 또는 ? 로 AI에게 묻기');
+    const searchInput = container.querySelector('input[type="text"]') as HTMLInputElement;
+    await act(async () => {
+      searchInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }));
+    });
+    expect(activateAiMode).toHaveBeenCalledWith('?');
+
+    // 2) AI 모드에서 멘션 자동완성 열림 시 Tab -> 자동완성 선택 우선
+    await act(async () => {
+      root.render(
+        <AiFloatingOverlay {...baseProps} aiStage="command" cmdAiMode={true} mentionMenuOpen={true} />,
+      );
+    });
+    const editor = container.querySelector('[contenteditable="true"]') as HTMLElement;
+    await act(async () => {
+      editor.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }));
+    });
+    expect(insertInlineChip).toHaveBeenCalledWith('tab', 'NAVER', 'tab-1');
+    expect(setCmdAiMode).not.toHaveBeenCalledWith(false);
+
+    // 3) AI 모드에서 멘션 자동완성 닫힘 시 Tab -> 일반 모드로 복귀
+    await act(async () => {
+      root.render(
+        <AiFloatingOverlay {...baseProps} aiStage="command" cmdAiMode={true} mentionMenuOpen={false} />,
+      );
+    });
+    const editor2 = container.querySelector('[contenteditable="true"]') as HTMLElement;
+    await act(async () => {
+      editor2.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }));
+    });
+    expect(setCmdAiMode).toHaveBeenCalledWith(false);
+
+    await act(async () => {
+      root.unmount();
+    });
+    container.remove();
+  });
 });

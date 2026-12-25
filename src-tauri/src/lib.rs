@@ -100,6 +100,12 @@ impl BrowserEventEmitter for TauriBrowserEmitter {
         );
     }
 
+    fn emit_bookmarks_changed(&self) {
+        let _ = self
+            .app_handle
+            .emit("browser:bookmarks_changed", serde_json::json!({}));
+    }
+
     fn emit_tab_ready_to_reveal(&self, tab_id: &str) {
         let _ = self.app_handle.emit(
             "browser:tab_ready_to_reveal",

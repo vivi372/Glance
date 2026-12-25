@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { useFeedbackStore } from '../../../shared/api/feedbackStore';
 import { IpcAppError } from '../../../shared/api/tauriClient';
 import { settingsApi } from '../api/settingsApi';
+import { SHORTCUT_GROUPS } from '../components/settingsConstants';
 import { DEFAULT_APP_SETTINGS, useSettingsStore } from '../store/settingsStore';
 
 describe('settings feature', () => {
@@ -117,5 +118,15 @@ describe('settings feature', () => {
       ),
     ).rejects.toBeInstanceOf(IpcAppError);
     expect(useFeedbackStore.getState().modalError?.code).toBe('SETTINGS_MODAL_INVALID_API_KEY');
+  });
+
+  it('단축키 탭 목록에 Ctrl+D 북마크 토글과 양방향 Tab 문구가 반영되어 있다', () => {
+    const allItems = SHORTCUT_GROUPS.flatMap((g) => g.items);
+    const bookmarkItem = allItems.find(
+      (i) => i.keys.join('+') === 'Ctrl+D' && i.label.includes('북마크'),
+    );
+    const tabItem = allItems.find((i) => i.keys.join('+') === 'Tab');
+    expect(bookmarkItem?.label).toBe('북마크 추가 / 해제');
+    expect(tabItem?.label).toBe('커맨드 바 모드 전환 (일반 ↔ AI)');
   });
 });

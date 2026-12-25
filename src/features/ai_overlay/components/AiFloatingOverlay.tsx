@@ -661,6 +661,14 @@ export function AiFloatingOverlay({
                             }
                           }
 
+                          // 멘션 메뉴가 닫혀 있을 때 Tab 키 입력 시 일반 모드로 복귀
+                          if (e.key === 'Tab') {
+                            e.preventDefault();
+                            setCmdAiMode(false);
+                            setTimeout(() => cmdInputRef.current?.focus(), 20);
+                            return;
+                          }
+
                           // Ctrl+Enter 줄바꿈 (\n)
                           if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
                             e.preventDefault();

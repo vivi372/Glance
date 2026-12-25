@@ -1,10 +1,13 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { emitTo } from '@tauri-apps/api/event';
 import { launcherApi } from '../../../shared/api/launcherApi';
+import { listenEvent } from '../../../shared/api/tauriClient';
 import type { BookmarkDto, HistoryDto } from '../../../shared/types/ipc';
 import { aiOverlayApi } from '../api/aiOverlayApi';
 import {
   buildLauncherSearchItems,
   extractHostname,
+  isInternalBrowserUrl,
   type LauncherSearchItem,
   type LauncherTabLike,
 } from '../helpers/launcherHelpers';
@@ -67,6 +70,27 @@ export function useAiLauncher({
       void loadLauncherData();
     }
   }, [aiStage, cmdAiMode, loadLauncherData, refreshActiveTabs]);
+
+  useEffect(() => {
+    let disposed = false;
+    let unlisten: (() => void) | undefined;
+    void listenEvent('browser:bookmarks_changed', () => {
+      if (disposed) return;
+      void launcherApi
+        .listBookmarks(30, undefined, { suppressAutoFeedback: true })
+        .then((res) => {
+          if (!disposed) setBookmarkItems(res.items ?? []);
+        })
+        .catch(() => {});
+    }).then((fn) => {
+      if (disposed) fn();
+      else unlisten = fn;
+    });
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, []);
 
   const closeOverlay = useCallback(() => {
     setAiStage('closed');
@@ -158,6 +182,25 @@ export function useAiLauncher({
               const nextReaderId = isReaderActive ? null : activeTabId;
               await launcherApi.setReaderOpen(nextReaderId, { suppressAutoFeedback: true });
               setReaderTabId(nextReaderId);
+              break;
+            }
+            case 'bookmark': {
+              if (!activeTab?.url || isInternalBrowserUrl(activeTab.url)) break;
+              const res = await launcherApi.toggleBookmark(
+                activeTab.url,
+                activeTab.title || activeTab.url,
+                { suppressAutoFeedback: true },
+              );
+              const listRes = await launcherApi
+                .listBookmarks(30, undefined, { suppressAutoFeedback: true })
+                .catch(() => null);
+              if (listRes) setBookmarkItems(listRes.items ?? []);
+              void emitTo('main', 'browser:dock_command', {
+                type: 'toast',
+                payload: res.isBookmarked
+                  ? '북마크에 추가했습니다.'
+                  : '북마크에서 해제했습니다.',
+              }).catch(() => {});
               break;
             }
             case 'print': {

@@ -2,6 +2,7 @@ import type { BookmarkDto, HistoryDto } from '../../../shared/types/ipc';
 
 export type LauncherActionId =
   | 'reader'
+  | 'bookmark'
   | 'print'
   | 'save_page'
   | 'open_external'
@@ -70,10 +71,17 @@ export function buildLauncherSearchItems({
   bookmarkItems,
 }: BuildLauncherSearchItemsParams): LauncherSearchItem[] {
   const q = query.trim().toLowerCase();
+  // 일반 모드에서 '?'로 시작하는 입력은 AI 모드 전환 의도이므로 검색 결과를 비워 하단 전환 힌트를 노출한다.
+  if (q.startsWith('?')) {
+    return [];
+  }
   const activeUrl = activeTab?.url ?? '';
   const isInternal = isInternalBrowserUrl(activeUrl);
   const activeDomain = extractHostname(activeUrl);
   const isReaderActive = Boolean(activeTab?.id && readerTabId === activeTab.id);
+  const isBookmarked = Boolean(
+    activeUrl && !isInternal && bookmarkItems.some((b) => b.url === activeUrl),
+  );
   const isAdblockExcepted = Boolean(activeDomain && adblockExceptions.includes(activeDomain));
 
   const rawActions: Array<{
@@ -88,6 +96,13 @@ export function buildLauncherSearchItems({
       label: isReaderActive ? '리더 모드 끄기' : '리더 모드',
       sub: isReaderActive ? '원본 웹 페이지로 돌아가기' : '본문만 깔끔하게 읽기',
       keywords: 'reader 리더 모드 원본',
+      visible: !isInternal,
+    },
+    {
+      id: 'bookmark',
+      label: isBookmarked ? '북마크 해제' : '북마크 추가',
+      sub: activeDomain || '현재 페이지 북마크 토글',
+      keywords: 'bookmark 북마크 즐겨찾기 추가 해제',
       visible: !isInternal,
     },
     {
@@ -177,7 +192,7 @@ export function buildLauncherSearchItems({
 
   if (!q) {
     return [
-      ...actionItems.slice(0, 6),
+      ...actionItems.slice(0, 7),
       ...tabItems.slice(0, 3),
       ...bookmarkItemsMapped.slice(0, 3),
       ...historyItemsMapped.slice(0, 3),

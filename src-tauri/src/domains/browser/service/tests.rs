@@ -1096,3 +1096,26 @@ async fn 리더_모드_상태_갱신_및_다른_탭_전환_시_자동_해제를_
     };
     assert_eq!(service.get_reader_tab_id(), None);
 }
+
+#[tokio::test]
+async fn 북마크_토글_시_브로드캐스트가_발행되고_내부_페이지는_차단된다() {
+    let Some((service, _repo, _webview, emitter)) = create_test_browser().await else {
+        panic!("서비스 초기화 실패");
+    };
+    assert!(service.toggle_bookmark("glance://settings", "설정").await.is_err());
+
+    let Ok((added, _)) = service.toggle_bookmark("https://example.com/bm", "BM").await else {
+        panic!("북마크 추가 실패");
+    };
+    assert!(added);
+    let Ok((removed, _)) = service.toggle_bookmark("https://example.com/bm", "BM").await else {
+        panic!("북마크 해제 실패");
+    };
+    assert!(!removed);
+    let count = emitter
+        .bookmarks_changed_count
+        .lock()
+        .map(|g| *g)
+        .unwrap_or(0);
+    assert_eq!(count, 2);
+}

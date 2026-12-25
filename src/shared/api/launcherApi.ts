@@ -71,6 +71,18 @@ export const launcherApi = {
     );
   },
 
+  toggleBookmark(
+    url: string,
+    title: string,
+    options?: InvokeOptions<{ isBookmarked: boolean; bookmark?: BookmarkDto }>,
+  ) {
+    return invokeCommand<{ isBookmarked: boolean; bookmark?: BookmarkDto }>(
+      'browser_toggle_bookmark',
+      { url, title },
+      options,
+    );
+  },
+
   setReaderOpen(tabId: string | null, options?: InvokeOptions<{ readerTabId: string | null }>) {
     return invokeCommand<{ readerTabId: string | null }>(
       'browser_set_reader_open',

@@ -41,7 +41,9 @@ export function FloatingDock({
   handleReopenClosedTab,
   handleToggleSplitMode,
   isLoadingPage,
+  isBookmarked = false,
   navigateToUrl,
+  onToggleBookmark,
   onToggleReaderMode,
   openInternalTab,
   pinned,
@@ -212,6 +214,21 @@ export function FloatingDock({
                   리더 모드
                 </span>
               </button>
+              {onToggleBookmark && /^https?:\/\//i.test(activeTab?.url ?? '') && (
+                <button
+                  onClick={() => {
+                    setDockMoreOpen(false);
+                    onToggleBookmark();
+                  }}
+                  className="w-full h-8 px-2.5 rounded-lg flex items-center justify-between hover:bg-[var(--bg-subtle)]"
+                >
+                  <span className="inline-flex items-center gap-2">
+                    <Bookmark className="w-3.5 h-3.5 text-[var(--text-muted)]" strokeWidth={1.5} />
+                    {isBookmarked ? '북마크 해제' : '북마크 추가'}
+                  </span>
+                  <span className="font-mono text-[10px] text-[var(--text-muted)]">Ctrl+D</span>
+                </button>
+              )}
               {/* 화면 분할(2-Pane) 임시 비활성화 */}
               {false && (
                 <button

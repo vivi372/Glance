@@ -33,7 +33,7 @@ export function AiOverlayWindowApp() {
   const [tabs, setTabs] = useState<any[]>([]);
   const [readerTabId, setReaderTabId] = useState<string | null>(null);
   const [aiStage, setAiStage] = useState<string>('closed');
-  const [cmdAiMode, setCmdAiMode] = useState<boolean>(true);
+  const [cmdAiMode, setCmdAiMode] = useState<boolean>(false);
   const [aiSweepKey, setAiSweepKey] = useState<number>(0);
   const [cmdQuery, setCmdQuery] = useState<string>('');
   const [cmdSelectedIdx, setCmdSelectedIdx] = useState<number>(0);
@@ -104,7 +104,8 @@ export function AiOverlayWindowApp() {
           })
           .catch(() => {});
         aiOverlayState.setOverlayState('Launcher');
-        setCmdAiMode(true);
+        setCmdAiMode(false);
+        setCmdQuery('');
         setAiStage('command');
         setAiSweepKey((k) => k + 1);
       } else if (payload?.mode === 'hidden') {

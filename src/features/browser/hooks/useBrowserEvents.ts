@@ -274,6 +274,14 @@ export function useBrowserEvents(): void {
             });
         },
       );
+      const u10 = await listenEvent('browser:bookmarks_changed', () => {
+        void browserApi
+          .listBookmarks(50, undefined, { suppressAutoFeedback: true })
+          .then((res) => {
+            useBrowserStore.getState().setBookmarks(res.items ?? []);
+          })
+          .catch(() => {});
+      });
 
       if (disposed) {
         u1();
@@ -285,9 +293,10 @@ export function useBrowserEvents(): void {
         u7();
         u8();
         u9();
+        u10();
         return;
       }
-      unlisteners.push(u1, u2, u3, u4, u5, u6, u7, u8, u9);
+      unlisteners.push(u1, u2, u3, u4, u5, u6, u7, u8, u9, u10);
     };
 
     void register();

@@ -143,6 +143,7 @@ pub trait BrowserEventEmitter: Send + Sync {
     fn emit_thumbnail_updated(&self, _payload: ThumbnailUpdatedEvent) {}
     fn emit_tab_ready_to_reveal(&self, _tab_id: &str) {}
     fn emit_reader_state_changed(&self, _reader_tab_id: Option<String>) {}
+    fn emit_bookmarks_changed(&self) {}
 }
 
 #[derive(Default)]
@@ -155,6 +156,7 @@ pub struct MockBrowserEventEmitter {
     pub download_updates: Mutex<Vec<DownloadUpdatedEvent>>,
     pub selection_asked: Mutex<Vec<SelectionAskedEvent>>,
     pub region_captured: Mutex<Vec<RegionCapturedEvent>>,
+    pub bookmarks_changed_count: Mutex<usize>,
 }
 
 impl BrowserEventEmitter for MockBrowserEventEmitter {
@@ -203,6 +205,12 @@ impl BrowserEventEmitter for MockBrowserEventEmitter {
     fn emit_region_captured(&self, payload: RegionCapturedEvent) {
         if let Ok(mut guard) = self.region_captured.lock() {
             guard.push(payload);
+        }
+    }
+
+    fn emit_bookmarks_changed(&self) {
+        if let Ok(mut guard) = self.bookmarks_changed_count.lock() {
+            *guard += 1;
         }
     }
 }

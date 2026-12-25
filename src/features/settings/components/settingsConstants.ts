@@ -51,13 +51,14 @@ export const SHORTCUT_GROUPS = [
       { label: '주소 입력 및 인라인 자동완성', keys: ['Ctrl', 'L'] },
       { label: '미니 팝업 프리뷰로 열기', keys: ['Shift', 'Click'] },
       { label: '페이지 새로고침', keys: ['Ctrl', 'R'] },
+      { label: '북마크 추가 / 해제', keys: ['Ctrl', 'D'] },
     ],
   },
   {
     group: 'AI 오버레이',
     items: [
       { label: '플로팅 커맨드 바 호출', keys: ['Ctrl', 'K'] },
-      { label: '커맨드 바에서 AI 모드 전환', keys: ['Tab'] },
+      { label: '커맨드 바 모드 전환 (일반 ↔ AI)', keys: ['Tab'] },
       { label: 'AI 에디터 줄바꿈', keys: ['Ctrl', 'Enter'] },
       { label: '오버레이 · 작업 즉시 중단', keys: ['Esc'] },
     ],

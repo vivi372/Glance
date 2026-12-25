@@ -85,6 +85,7 @@ export function DockWindowApp() {
   const [suggestionIdx, setSuggestionIdx] = useState(-1);
   const [findBarOpen, setFindBarOpen] = useState(false);
   const [findQuery, setFindQuery] = useState('');
+  const [bookmarkedUrls, setBookmarkedUrls] = useState<string[]>([]);
   const [remoteAutocomplete, setRemoteAutocomplete] = useState<{
     inlineSuggestion?: string;
     items: Array<{ kind: string; url: string; title?: string }>;
@@ -190,6 +191,20 @@ export function DockWindowApp() {
         setDockExpandedState(false);
         setDockMoreOpenState(false);
       });
+      const refreshBookmarks = () => {
+        void browserApi
+          .listBookmarks(50, undefined, { suppressAutoFeedback: true })
+          .then((res) => {
+            if (!cancelled) {
+              setBookmarkedUrls((res.items ?? []).map((b) => b.url));
+            }
+          })
+          .catch(() => {});
+      };
+      refreshBookmarks();
+      const u9 = await listenEvent('browser:bookmarks_changed', () => {
+        if (!cancelled) refreshBookmarks();
+      });
       const u8 = await listenEvent<{ resolvedTheme?: string }>(
         'settings:resolved_theme_changed',
         (payload) => {
@@ -210,9 +225,10 @@ export function DockWindowApp() {
         u6();
         u7();
         u8();
+        u9();
         return;
       }
-      unlisteners.push(u1, u2, u3, u4, u5, u6, u7, u8);
+      unlisteners.push(u1, u2, u3, u4, u5, u6, u7, u8, u9);
       setDockReady(true);
       void emitTo('main', 'browser:dock_ready', {}).catch(() => {});
 
@@ -408,7 +424,7 @@ export function DockWindowApp() {
           setFindBarOpen(true);
           return;
         }
-        if (['k', 't', 'w', 'j', 'r', 'tab'].includes(lower)) {
+        if (['k', 't', 'w', 'j', 'r', 'd', 'tab'].includes(lower)) {
           e.preventDefault();
           void emitTo('main', 'browser:shortcut_forwarded', {
             key: e.key,
@@ -647,7 +663,26 @@ export function DockWindowApp() {
           handleToggleSplitMode={() => sendMainCommand('toggleSplit')}
           handleToggleTranslate={() => sendMainCommand('toggleTranslate')}
           isLoadingPage={dockState.isLoadingPage}
+          isBookmarked={Boolean(
+            activeTab.url &&
+              /^https?:\/\//i.test(activeTab.url) &&
+              bookmarkedUrls.includes(activeTab.url),
+          )}
           navigateToUrl={handleNavigateToUrl}
+          onToggleBookmark={() => {
+            if (!activeTab.url || !/^https?:\/\//i.test(activeTab.url)) return;
+            void browserApi
+              .toggleBookmark(activeTab.url, activeTab.title || activeTab.url, {
+                suppressAutoFeedback: true,
+              })
+              .then((res) => {
+                sendMainCommand(
+                  'toast',
+                  res.isBookmarked ? '북마크에 추가했습니다.' : '북마크에서 해제했습니다.',
+                );
+              })
+              .catch(() => {});
+          }}
           onToggleReaderMode={() => {
             setDockMoreOpen(false);
             sendMainCommand('toggleReader');
