@@ -26,8 +26,11 @@ export function useAiOverlayLifecycle(): void {
 
     if (isMainBrowserWindow()) {
       void listenEvent<{ mode?: string }>('ai:overlay_mode_changed', (payload) => {
-        if (!cancelled && payload?.mode === 'hidden') {
+        if (cancelled) return;
+        if (payload?.mode === 'hidden') {
           setOverlayState('Idle');
+        } else if (payload?.mode) {
+          setOverlayState('Launcher');
         }
       }).then((fn) => {
         if (cancelled) fn();

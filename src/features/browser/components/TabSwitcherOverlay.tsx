@@ -121,6 +121,7 @@ const TabSwitcherOverlay = ({
   const [editingGroupId, setEditingGroupId] = useState<any>(null);
   const [editGroupName, setEditGroupName] = useState('');
   const [editGroupColor, setEditGroupColor] = useState('#2563EB');
+  const [closingTabIds, setClosingTabIds] = useState<Record<string, boolean>>({});
 
   const pointerStartRef = useRef<any>(null);
   const backdropDownRef = useRef<any>(null);
@@ -360,8 +361,8 @@ const TabSwitcherOverlay = ({
         else if (dragOffsetX > 60) moveHorizontal(-1);
       }
     } else {
-      if (start.index === focusedIndex) {
-        if (start.item.kind === 'stack') {
+      if (start.item.kind === 'stack') {
+        if (start.index === focusedIndex) {
           // 중앙에 위치한 세로 스택 클릭 -> 제자리에서 세로 캐러셀 펼침
           if (expandedStackId === start.item.group.id) {
             setExpandedStackId(null);
@@ -370,12 +371,13 @@ const TabSwitcherOverlay = ({
             setVerticalIdx(0);
           }
         } else {
-          onSelectTab(start.item.tab.id);
+          setExpandedStackId(null);
+          setVerticalIdx(0);
+          setFocusedIndex(start.index);
         }
       } else {
-        setExpandedStackId(null);
-        setVerticalIdx(0);
-        setFocusedIndex(start.index);
+        // 일반/고정 탭 카드는 중앙 여부와 무관하게 1회 클릭으로 즉시 전환 및 스위처 닫힘 완결
+        onSelectTab(start.item.tab.id);
       }
     }
     pointerStartRef.current = null;
@@ -808,7 +810,7 @@ const TabSwitcherOverlay = ({
                 isCenter
                   ? 'ring-2 ring-[var(--text-primary)] shadow-2xl'
                   : 'ring-1 ring-[var(--ring-subtle)] shadow-lg'
-              }`}
+              } ${closingTabIds[tab.id] ? 'glance-switcher-closing pointer-events-none' : ''}`}
             >
               <div className="h-9 px-2.5 rounded-t-xl flex items-center justify-between gap-1 bg-[var(--bg-sidebar)] shrink-0">
                 <div className="flex items-center gap-1.5 min-w-0">
@@ -942,7 +944,16 @@ const TabSwitcherOverlay = ({
                       onMouseDown={(e) => e.stopPropagation()}
                       onClick={(e) => {
                         e.stopPropagation();
-                        onCloseTab(tab.id);
+                        if (closingTabIds[tab.id]) return;
+                        setClosingTabIds((prev) => ({ ...prev, [tab.id]: true }));
+                        window.setTimeout(() => {
+                          setClosingTabIds((prev) => {
+                            const next = { ...prev };
+                            delete next[tab.id];
+                            return next;
+                          });
+                          onCloseTab(tab.id);
+                        }, 180);
                       }}
                       title="탭 닫기"
                       className="p-1 rounded-md text-[var(--text-muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)] transition-all active:scale-[0.9]"

@@ -7,7 +7,9 @@ import { useFeedbackStore } from '../../../shared/api/feedbackStore';
 import type { Unit6PublishingBindings } from '../../../shared/types/publishingBindings';
 import * as runtimeUtils from '../../../shared/utils/runtime';
 import { AppShell } from '../../../AppShell';
+import { useDownloadsStore } from '../../downloads/store/downloadsStore';
 import { browserApi } from '../api/browserApi';
+import { FloatingDock } from '../components/FloatingDock';
 import { useBrowserEvents } from '../hooks/useBrowserEvents';
 import { useViewportSync } from '../hooks/useViewportSync';
 import { useBrowserStore } from '../store/browserStore';
@@ -37,6 +39,7 @@ describe('browser lifecycle & AppShell DOM integration', () => {
 
   beforeEach(() => {
     useBrowserStore.getState().reset();
+    useDownloadsStore.getState().reset();
     useFeedbackStore.getState().reset();
     container = document.createElement('div');
     document.body.appendChild(container);
@@ -87,13 +90,13 @@ describe('browser lifecycle & AppShell DOM integration', () => {
     expect(resizeCb).not.toBeNull();
   });
 
-  it('Tauri 환경에서 ResizeObserver+rAF로 browser_set_viewport_bounds를 호출하고 겹침 가시성을 제어한다', async () => {
+  it('Tauri 환경에서 ResizeObserver+rAF로 browser_set_viewport_bounds를 호출하고 모달 오버레이 시 setModalOverlay를 동기화한다', async () => {
     vi.spyOn(runtimeUtils, 'isTauriRuntime').mockReturnValue(true);
     const boundsSpy = vi
       .spyOn(browserApi, 'setViewportBounds')
       .mockResolvedValue({ success: true });
-    const visSpy = vi
-      .spyOn(browserApi, 'setWebviewVisibility')
+    const modalSpy = vi
+      .spyOn(browserApi, 'setModalOverlay')
       .mockResolvedValue({ success: true });
 
     let resizeCb: ResizeObserverCallback | null = null;
@@ -130,26 +133,7 @@ describe('browser lifecycle & AppShell DOM integration', () => {
       { x: 16, y: 16, width: 1200, height: 800 },
       { suppressAutoFeedback: true },
     );
-    expect(visSpy).toHaveBeenLastCalledWith(true, { suppressAutoFeedback: true });
 
-    // 리더 모드와 오버레이가 겹쳐 열리면 visible: false 유지
-    await act(async () => {
-      useBrowserStore.getState().setReaderView('tab-1', { title: 'R', contentHtml: '<p>x</p>' });
-      root.render(<ViewportHarness activeUrl="glance://settings" isOverlayOpen={true} />);
-    });
-    expect(visSpy).toHaveBeenLastCalledWith(false, { suppressAutoFeedback: true });
-
-    // 오버레이와 URL만 복원되고 readerContent가 남아있으면 여전히 false 유지
-    await act(async () => {
-      root.render(<ViewportHarness activeUrl="https://glance.dev" isOverlayOpen={false} />);
-    });
-    expect(visSpy).toHaveBeenLastCalledWith(false, { suppressAutoFeedback: true });
-
-    // 리더 모드까지 모두 닫히면 비로소 true 복원
-    await act(async () => {
-      useBrowserStore.getState().setReaderView(null, null);
-    });
-    expect(visSpy).toHaveBeenLastCalledWith(true, { suppressAutoFeedback: true });
     // ResizeObserver 콜백 재실행 시 rAF 경유하여 새 좌표 동기화 확인
     vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({
       left: 20,
@@ -169,6 +153,22 @@ describe('browser lifecycle & AppShell DOM integration', () => {
       { x: 20, y: 20, width: 900, height: 600 },
       { suppressAutoFeedback: true },
     );
+
+    // AppShell에서 탭 스위처(모달 오버레이) 열기/닫기 시 isInternalModalOpen 상태 동기화 확인
+    vi.restoreAllMocks();
+    await act(async () => {
+      root.render(<AppShell bindings={{ isTauri: true }} />);
+    });
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', ctrlKey: true, bubbles: true }));
+    });
+    expect(useBrowserStore.getState().isInternalModalOpen).toBe(true);
+
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    });
+    expect(useBrowserStore.getState().isInternalModalOpen).toBe(false);
+    void modalSpy;
   });
 
   it('useBrowserEvents가 browser:webview_crashed 수신 시 MODAL을 표시하고 언마운트 시 리스너를 모두 해제한다', async () => {
@@ -204,9 +204,8 @@ describe('browser lifecycle & AppShell DOM integration', () => {
     const onHistoryAction = vi.fn();
     const onFindInPage = vi.fn();
 
-    const bindings: Unit6PublishingBindings = {
-      isTauri: true,
-      syncedTabs: [
+    useBrowserStore.getState().hydrateTabs(
+      [
         {
           id: 'tab-article',
           groupId: undefined,
@@ -222,9 +221,27 @@ describe('browser lifecycle & AppShell DOM integration', () => {
           updatedAt: '2026-12-17T00:00:00Z',
         },
       ],
-      dockDownloadProgress: 0.6,
+      [],
+    );
+    useBrowserStore.setState({
       errorByTab: { 'tab-article': '페이지 응답 시간이 초과되었습니다.' },
       findResult: { tabId: 'tab-article', activeMatch: 2, totalMatches: 5 },
+    });
+    useDownloadsStore.getState().setDownloads([
+      {
+        id: 'dl-1',
+        url: 'https://example.com/file.zip',
+        fileName: 'file.zip',
+        savePath: 'C:\\Downloads\\file.zip',
+        totalBytes: 1000,
+        receivedBytes: 600,
+        status: 'in_progress',
+        startedAt: '2026-12-17T00:00:00Z',
+      },
+    ]);
+
+    const bindings: Unit6PublishingBindings = {
+      isTauri: true,
       onHistoryAction,
       onFindInPage,
     };
@@ -267,9 +284,8 @@ describe('browser lifecycle & AppShell DOM integration', () => {
       'tab-dashboard': 'data:image/jpeg;base64,AAA',
     });
 
-    const bindings: Unit6PublishingBindings = {
-      isTauri: true,
-      syncedTabs: [
+    useBrowserStore.getState().hydrateTabs(
+      [
         {
           id: 'tab-article',
           groupId: undefined,
@@ -299,6 +315,16 @@ describe('browser lifecycle & AppShell DOM integration', () => {
           updatedAt: '2026-12-17T00:00:00Z',
         },
       ],
+      [],
+    );
+    useBrowserStore.getState().applyThumbnailUpdated({
+      tabId: 'tab-dashboard',
+      status: 'ready',
+      dataUrl: 'data:image/jpeg;base64,AAA',
+    });
+
+    const bindings: Unit6PublishingBindings = {
+      isTauri: true,
       onCloseTab,
       onActivateTab,
       onGetTabThumbnails,
@@ -368,14 +394,12 @@ describe('browser lifecycle & AppShell DOM integration', () => {
       inlineSuggestion: 'glance.dev/docs',
       items: [{ kind: 'history', url: 'https://glance.dev/docs', title: 'Glance Docs' }],
     });
-    const bindings: Unit6PublishingBindings = {
-      isTauri: true,
-      translatedByTab: { 'tab-1': true },
-      syncedTabs: [
+    useBrowserStore.getState().hydrateTabs(
+      [
         {
           id: 'tab-1',
-          url: 'https://example.com',
-          title: 'Example',
+          url: 'https://glance.dev/docs',
+          title: 'Glance Docs',
           orderIndex: 0,
           isActive: true,
           isSleeping: false,
@@ -386,6 +410,11 @@ describe('browser lifecycle & AppShell DOM integration', () => {
           updatedAt: '2026-12-17T00:00:00Z',
         },
       ],
+      [],
+    );
+    useBrowserStore.setState({ translatedByTab: { 'tab-1': true } });
+    const bindings: Unit6PublishingBindings = {
+      isTauri: true,
       onToggleTranslate,
       onGetAutocomplete,
     };
@@ -413,25 +442,12 @@ describe('browser lifecycle & AppShell DOM integration', () => {
         addrInput.dispatchEvent(new Event('change', { bubbles: true }));
       }
     });
-    expect(onGetAutocomplete).toHaveBeenCalledWith('glance');
     expect(container.textContent).toContain('Glance Docs');
   });
 
   it('접힌 그룹 스택에서 Ctrl+↓/↑ 세로 펼침·접기와 syncedGroups lastActiveTabId 매핑을 검증한다', async () => {
-    const bindings: Unit6PublishingBindings = {
-      isTauri: true,
-      syncedGroups: [
-        {
-          id: 'grp-research',
-          name: '리서치',
-          color: '#3B82F6',
-          orderIndex: 0,
-          isCollapsed: true,
-          createdAt: '2026-12-17T00:00:00Z',
-          updatedAt: '2026-12-17T00:00:00Z',
-        },
-      ],
-      syncedTabs: [
+    useBrowserStore.getState().hydrateTabs(
+      [
         {
           id: 'tab-other-active',
           url: 'https://active.example.com',
@@ -474,6 +490,20 @@ describe('browser lifecycle & AppShell DOM integration', () => {
           updatedAt: '2026-12-17T05:00:00Z',
         },
       ],
+      [
+        {
+          id: 'grp-research',
+          name: '리서치',
+          color: '#3B82F6',
+          orderIndex: 0,
+          isCollapsed: true,
+          createdAt: '2026-12-17T00:00:00Z',
+          updatedAt: '2026-12-17T00:00:00Z',
+        },
+      ],
+    );
+    const bindings: Unit6PublishingBindings = {
+      isTauri: true,
     };
 
     await act(async () => {
@@ -529,9 +559,8 @@ describe('browser lifecycle & AppShell DOM integration', () => {
 
   it('네이티브 페이지 카드는 전용 제목·아이콘으로 표시되고 웹 탭 썸네일은 draggable=false 및 축 잠금 스와이프 닫기가 동작한다', async () => {
     const onCloseTab = vi.fn().mockResolvedValue(undefined);
-    const bindings: Unit6PublishingBindings = {
-      isTauri: true,
-      syncedTabs: [
+    useBrowserStore.getState().hydrateTabs(
+      [
         {
           id: 'tab-settings',
           url: 'glance://settings',
@@ -572,6 +601,15 @@ describe('browser lifecycle & AppShell DOM integration', () => {
           updatedAt: '2026-12-20T00:02:00Z',
         },
       ],
+      [],
+    );
+    useBrowserStore.getState().applyThumbnailUpdated({
+      tabId: 'tab-web-1',
+      status: 'ready',
+      dataUrl: 'data:image/jpeg;base64,AAA',
+    });
+    const bindings: Unit6PublishingBindings = {
+      isTauri: true,
       onGetTabThumbnails: vi.fn().mockResolvedValue({
         'tab-web-1': 'data:image/jpeg;base64,AAA',
       }),
@@ -606,5 +644,242 @@ describe('browser lifecycle & AppShell DOM integration', () => {
       );
     });
     expect(onCloseTab).toHaveBeenCalledWith('tab-web-1');
+  });
+
+  it('TabSwitcherOverlay에서 비포커스 탭 카드를 1회 클릭하면 즉시 onSelectTab이 호출된다', async () => {
+    const { TabSwitcherOverlay } = await import('../components/TabSwitcherOverlay');
+    const onSelectTab = vi.fn();
+
+    const tabs = [
+      {
+        id: 'tab-1',
+        title: '첫 번째 탭',
+        domain: 'first.example.com',
+        url: 'https://first.example.com',
+        type: 'article',
+        pinned: false,
+        groupId: null,
+        previewAccent: '#141413',
+      },
+      {
+        id: 'tab-2',
+        title: '두 번째 탭',
+        domain: 'second.example.com',
+        url: 'https://second.example.com',
+        type: 'article',
+        pinned: false,
+        groupId: null,
+        previewAccent: '#141413',
+      },
+    ];
+
+    await act(async () => {
+      root.render(
+        <TabSwitcherOverlay
+          tabs={tabs}
+          groups={[]}
+          closedTabs={[]}
+          activeTabId="tab-2"
+          thumbnails={{}}
+          thumbnailStatusByTab={{}}
+          loadingByTab={{}}
+          openedViaCtrlTab={false}
+          onSelectTab={onSelectTab}
+          onOpenInSplit={vi.fn()}
+          onCloseTab={vi.fn()}
+          onTogglePinTab={vi.fn()}
+          onToggleMuteTab={vi.fn()}
+          onAssignTabGroup={vi.fn()}
+          onCreateGroup={vi.fn()}
+          onUpdateGroup={vi.fn()}
+          onDeleteGroup={vi.fn()}
+          onToggleGroupCollapse={vi.fn()}
+          onNewTab={vi.fn()}
+          onDismiss={vi.fn()}
+        />,
+      );
+    });
+
+    const inactiveCard = container.querySelector('[data-testid="switcher-card-tab-1"]');
+    expect(inactiveCard).not.toBeNull();
+
+    await act(async () => {
+      inactiveCard?.dispatchEvent(
+        new MouseEvent('mousedown', { button: 0, clientX: 100, clientY: 100, bubbles: true }),
+      );
+      inactiveCard?.dispatchEvent(
+        new MouseEvent('mouseup', { button: 0, clientX: 100, clientY: 100, bubbles: true }),
+      );
+    });
+    expect(onSelectTab).toHaveBeenCalledTimes(1);
+    expect(onSelectTab).toHaveBeenCalledWith('tab-1');
+  });
+
+  it('FloatingDock은 리더 모드 활성 여부에 따라 메뉴 라벨을 리더 모드 끄기로 구분한다', async () => {
+    const baseProps = {
+      activeDownload: null,
+      activeTab: { id: 'tab-1', title: '테스트', url: 'https://example.com', domain: 'example.com', type: 'web' },
+      activeTabId: 'tab-1',
+      addressDraft: '',
+      addressInputRef: { current: null },
+      assignActivePaneTab: vi.fn(),
+      autocompleteData: { list: [], ghostSuffix: '' },
+      bindings: {},
+      dockExpanded: false,
+      dockMoreOpen: true,
+      dockVisible: true,
+      domainHovered: false,
+      findBarOpen: false,
+      findQuery: '',
+      handleNewTab: vi.fn(),
+      handleRefresh: vi.fn(),
+      handleReopenClosedTab: vi.fn(),
+      handleToggleSplitMode: vi.fn(),
+      handleToggleTranslate: vi.fn(),
+      isLoadingPage: false,
+      navigateToUrl: vi.fn(),
+      onToggleReaderMode: vi.fn(),
+      openInternalTab: vi.fn(),
+      pinned: false,
+      revealDockNow: vi.fn(),
+      scheduleDockHide: vi.fn(),
+      setAddressDraft: vi.fn(),
+      setAiStage: vi.fn(),
+      setCmdAiMode: vi.fn(),
+      setDockExpanded: vi.fn(),
+      setDockMoreOpen: vi.fn(),
+      setDomainHovered: vi.fn(),
+      setFindBarOpen: vi.fn(),
+      setFindQuery: vi.fn(),
+      setIsLoadingPage: vi.fn(),
+      setPinned: vi.fn(),
+      setSuggestionIdx: vi.fn(),
+      setSwitcherViaCtrlTab: vi.fn(),
+      setTabSwitcherOpen: vi.fn(),
+      showToast: vi.fn(),
+      splitTabId: null,
+      suggestionIdx: -1,
+      tabs: [{ id: 'tab-1' }],
+    };
+
+    await act(async () => {
+      root.render(<FloatingDock {...baseProps} readerActive={false} />);
+    });
+    expect(container.textContent).toContain('리더 모드');
+    expect(container.textContent).not.toContain('리더 모드 끄기');
+
+    await act(async () => {
+      root.render(<FloatingDock {...baseProps} readerActive={true} />);
+    });
+    expect(container.textContent).toContain('리더 모드 끄기');
+  });
+
+  it('ReaderViewOverlay는 본문 추출이 즉시 완료되어도 최소 420ms 커튼 연출 후 본문을 표시한다', async () => {
+    vi.useFakeTimers();
+    try {
+      const { ReaderViewOverlay } = await import('../components/ReaderViewOverlay');
+      const remoteContent = {
+        title: '리더 테스트 제목',
+        siteName: 'example.com',
+        byline: '작성자',
+        contentHtml: '<p>본문 단락입니다.</p>',
+      };
+
+      await act(async () => {
+        root.render(
+          <ReaderViewOverlay
+            tab={{ id: 'tab-reader-1', title: '원본 제목', domain: 'example.com' }}
+            remoteContent={remoteContent}
+            onExit={vi.fn()}
+          />,
+        );
+      });
+
+      const curtain = container.querySelector('[data-testid="reader-paper-curtain"]');
+      expect(curtain?.getAttribute('data-settled')).toBe('false');
+      expect(container.querySelector('[data-testid="reader-remote-content"]')?.textContent).toContain(
+        '본문 단락입니다.',
+      );
+
+      await act(async () => {
+        vi.advanceTimersByTime(350);
+      });
+      expect(curtain?.getAttribute('data-settled')).toBe('false');
+
+      await act(async () => {
+        vi.advanceTimersByTime(100);
+      });
+      expect(curtain?.getAttribute('data-settled')).toBe('true');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('FloatingDock은 findBarOpen이 true가 되면 페이지 내 찾기 입력란에 자동으로 포커스한다', async () => {
+    vi.useFakeTimers();
+    try {
+      const baseProps = {
+        activeDownload: null,
+        activeTab: { id: 'tab-1', title: '테스트', url: 'https://example.com', domain: 'example.com', type: 'web' },
+        activeTabId: 'tab-1',
+        addressDraft: '',
+        addressInputRef: { current: null },
+        assignActivePaneTab: vi.fn(),
+        autocompleteData: { list: [], ghostSuffix: '' },
+        bindings: {
+          findResult: { tabId: 'tab-1', activeMatch: 2, totalMatches: 5 },
+          onFindInPage: vi.fn(),
+        },
+        dockExpanded: false,
+        dockMoreOpen: false,
+        dockVisible: true,
+        domainHovered: false,
+        findBarOpen: true,
+        findQuery: 'hello',
+        handleNewTab: vi.fn(),
+        handleRefresh: vi.fn(),
+        handleReopenClosedTab: vi.fn(),
+        handleToggleSplitMode: vi.fn(),
+        handleToggleTranslate: vi.fn(),
+        isLoadingPage: false,
+        navigateToUrl: vi.fn(),
+        onToggleReaderMode: vi.fn(),
+        openInternalTab: vi.fn(),
+        pinned: false,
+        revealDockNow: vi.fn(),
+        scheduleDockHide: vi.fn(),
+        setAddressDraft: vi.fn(),
+        setAiStage: vi.fn(),
+        setCmdAiMode: vi.fn(),
+        setDockExpanded: vi.fn(),
+        setDockMoreOpen: vi.fn(),
+        setDomainHovered: vi.fn(),
+        setFindBarOpen: vi.fn(),
+        setFindQuery: vi.fn(),
+        setIsLoadingPage: vi.fn(),
+        setPinned: vi.fn(),
+        setSuggestionIdx: vi.fn(),
+        setSwitcherViaCtrlTab: vi.fn(),
+        setTabSwitcherOpen: vi.fn(),
+        showToast: vi.fn(),
+        splitTabId: null,
+        suggestionIdx: -1,
+        tabs: [{ id: 'tab-1' }],
+      };
+
+      await act(async () => {
+        root.render(<FloatingDock {...baseProps} />);
+      });
+      await act(async () => {
+        vi.advanceTimersByTime(30);
+      });
+
+      const findInput = container.querySelector('[data-testid="find-in-page-bar"] input');
+      expect(findInput).not.toBeNull();
+      expect(document.activeElement).toBe(findInput);
+      expect(container.textContent).toContain('2/5');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

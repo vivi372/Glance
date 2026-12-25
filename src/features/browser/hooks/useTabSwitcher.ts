@@ -22,10 +22,9 @@ export function useTabSwitcher() {
     async (tabId: string) => {
       setActiveTabId(tabId);
       const res = await browserApi.activateTab(tabId);
-      await refreshTabs();
       return res.tab;
     },
-    [refreshTabs, setActiveTabId],
+    [setActiveTabId],
   );
 
   const activateGroupRepresentative = useCallback(
@@ -40,78 +39,49 @@ export function useTabSwitcher() {
     [activateTab, tabs],
   );
 
-  const createTab = useCallback(
-    async (url?: string, groupId?: string) => {
-      const res = await browserApi.createTab({ url, groupId, activate: true });
-      await refreshTabs();
-      return res.tab;
-    },
-    [refreshTabs],
-  );
+  const createTab = useCallback(async (url?: string, groupId?: string) => {
+    const res = await browserApi.createTab({ url, groupId, activate: true });
+    return res.tab;
+  }, []);
 
   const getTabThumbnails = useCallback(async () => {
     const res = await browserApi.getTabThumbnails();
     return res.thumbnails;
   }, []);
 
-  const closeTab = useCallback(
-    async (tabId: string) => {
-      const res = await browserApi.closeTab(tabId);
-      await refreshTabs();
-      return res;
-    },
-    [refreshTabs],
-  );
+  const closeTab = useCallback(async (tabId: string) => {
+    const res = await browserApi.closeTab(tabId);
+    return res;
+  }, []);
 
   const reopenClosedTab = useCallback(async () => {
     const res = await browserApi.reopenClosedTab();
-    await refreshTabs();
     return res.tab;
-  }, [refreshTabs]);
+  }, []);
 
-  const togglePinTab = useCallback(
-    async (tabId: string) => {
-      const res = await browserApi.togglePinTab(tabId);
-      await refreshTabs();
-      return res.tab;
-    },
-    [refreshTabs],
-  );
+  const togglePinTab = useCallback(async (tabId: string) => {
+    const res = await browserApi.togglePinTab(tabId);
+    return res.tab;
+  }, []);
 
-  const toggleMuteTab = useCallback(
-    async (tabId: string) => {
-      const res = await browserApi.toggleMuteTab(tabId);
-      await refreshTabs();
-      return res.tab;
-    },
-    [refreshTabs],
-  );
+  const toggleMuteTab = useCallback(async (tabId: string) => {
+    const res = await browserApi.toggleMuteTab(tabId);
+    return res.tab;
+  }, []);
 
-  const upsertGroup = useCallback(
-    async (req: BrowserUpsertTabGroupRequest) => {
-      const res = await browserApi.upsertTabGroup(req);
-      await refreshTabs();
-      return res.group;
-    },
-    [refreshTabs],
-  );
+  const upsertGroup = useCallback(async (req: BrowserUpsertTabGroupRequest) => {
+    const res = await browserApi.upsertTabGroup(req);
+    return res.group;
+  }, []);
 
-  const deleteGroup = useCallback(
-    async (groupId: string) => {
-      await browserApi.deleteTabGroup(groupId);
-      await refreshTabs();
-    },
-    [refreshTabs],
-  );
+  const deleteGroup = useCallback(async (groupId: string) => {
+    await browserApi.deleteTabGroup(groupId);
+  }, []);
 
-  const assignTabGroup = useCallback(
-    async (tabId: string, groupId: string | null = null) => {
-      const res = await browserApi.assignTabGroup(tabId, groupId ?? null);
-      await refreshTabs();
-      return res.tab;
-    },
-    [refreshTabs],
-  );
+  const assignTabGroup = useCallback(async (tabId: string, groupId: string | null = null) => {
+    const res = await browserApi.assignTabGroup(tabId, groupId ?? null);
+    return res.tab;
+  }, []);
 
   return {
     tabs,

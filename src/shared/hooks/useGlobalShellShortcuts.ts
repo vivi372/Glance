@@ -1,5 +1,9 @@
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import { emitTo } from '@tauri-apps/api/event';
+import { getCurrentWindow } from '@tauri-apps/api/window';
+import { browserApi } from '../../features/browser/api/browserApi';
+import { useBrowserStore } from '../../features/browser/store/browserStore';
+import { useAiOverlayStore } from '../../features/ai_overlay/store/aiOverlayStore';
 import { listenEvent } from '../api/tauriClient';
 import type { Unit6PublishingBindings } from '../types/publishingBindings';
 import { isTauriRuntime } from '../utils/runtime';
@@ -49,6 +53,81 @@ interface UseGlobalShellShortcutsOptions {
  * Glance Shell 전역 키보드 단축키(`Escape`, `Ctrl+K/L/T/W/J/F/R/P/S/Tab` 등)를 처리한다.
  */
 export function useGlobalShellShortcuts(opts: UseGlobalShellShortcutsOptions): void {
+  const optsRef = useRef(opts);
+  optsRef.current = opts;
+  const dockFindBarOpenRef = useRef(false);
+
+  useEffect(() => {
+    if (!opts.bindings?.isTauri) return;
+    let cancelled = false;
+    let unlistenFindState: (() => void) | undefined;
+    void listenEvent<{ open?: boolean }>('browser:find_bar_state', (payload) => {
+      if (!cancelled) {
+        dockFindBarOpenRef.current = Boolean(payload?.open);
+      }
+    }).then((fn) => {
+      if (cancelled) fn();
+      else unlistenFindState = fn;
+    });
+    return () => {
+      cancelled = true;
+      unlistenFindState?.();
+    };
+  }, [opts.bindings?.isTauri]);
+
+  useEffect(() => {
+    if (!opts.bindings?.isTauri) return;
+    let cancelled = false;
+    let unlistenMouseNav: (() => void) | undefined;
+    void listenEvent<{ direction: 'back' | 'forward' }>(
+      'browser:mouse_nav',
+      (payload) => {
+        if (cancelled || !payload?.direction) return;
+        const cur = optsRef.current;
+        const dir = payload.direction;
+        if (cur.readerTabId) {
+          if (dir === 'back') {
+            void cur.bindings?.onCloseReader?.();
+            cur.setReaderTabId(null);
+          }
+          return;
+        }
+        if (cur.miniPreview) {
+          if (dir === 'back') {
+            void browserApi
+              .previewBack({ suppressAutoFeedback: true })
+              .then((res) => {
+                if (!res?.success) {
+                  cur.setMiniPreview(null);
+                }
+              })
+              .catch(() => cur.setMiniPreview(null));
+          }
+          return;
+        }
+        const blockMouseNav = Boolean(
+          cur.tabSwitcherOpen ||
+            cur.inlineApproval ||
+            cur.aiStage === 'command' ||
+            cur.aiStage === 'interview' ||
+            cur.aiStage === 'plan' ||
+            cur.aiStage === 'status' ||
+            cur.contextMenu ||
+            cur.capturePane,
+        );
+        if (blockMouseNav) return;
+        void cur.bindings?.onHistoryAction?.(cur.activeTabId, dir);
+      },
+    ).then((fn) => {
+      if (cancelled) fn();
+      else unlistenMouseNav = fn;
+    });
+    return () => {
+      cancelled = true;
+      unlistenMouseNav?.();
+    };
+  }, [opts.bindings?.isTauri]);
+
   const {
     bindings,
     activeTab,
@@ -93,8 +172,8 @@ export function useGlobalShellShortcuts(opts: UseGlobalShellShortcutsOptions): v
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        // Esc 6단계 우선순위 (소비 시 상위/타 창 전파 금지)
-        // 1. 일회성 팝업
+        // Esc 7단계 단일 우선순위 스택 (최상위 1개만 닫고 즉시 반환)
+        // 1. 우클릭 메뉴 · 독 팝오버 · 멘션 메뉴
         if (contextMenu) {
           setContextMenu(null);
           return;
@@ -107,40 +186,16 @@ export function useGlobalShellShortcuts(opts: UseGlobalShellShortcutsOptions): v
           setDockExpanded(false);
           return;
         }
-        if (findBarOpen) {
-          setFindBarOpen(false);
-          return;
-        }
         if (mentionMenuOpen) {
           setMentionMenuOpen(false);
           return;
         }
-        // 2. 비주얼 탭 스위처 (TabSwitcherOverlay가 스택 접기 -> 스위처 닫기 처리)
-        if (tabSwitcherOpen) {
-          return;
-        }
-        // 3. 미니 팝업 프리뷰 · 영역 캡처 선택기
-        if (miniPreview) {
-          void bindings?.onClosePreview?.();
-          setMiniPreview(null);
-          return;
-        }
-        if (bindings?.isTauri && !capturePane) {
-          // React 상태와 무관하게 직접 IPC로 열린 백엔드 프리뷰 세션도 Escape로 확실히 파기
-          void bindings.onClosePreview?.();
-        }
-        if (capturePane) {
-          setCapturePane(null);
-          setCaptureRect(null);
-          return;
-        }
-        // 4. AI 실행 · 인라인 HITL 승인 중단
+        // 2. AI 커맨드바(ai_overlay) · 실행/인라인 HITL 중단
         if (inlineApproval || aiStage === 'status') {
           handleAbortAi('AI 작업을 중단했습니다.');
           return;
         }
-        // 5. Ctrl+K 커맨드 바 · 컴팩트 마크다운 결과 오버레이 닫기
-        if (bindings?.isTauri && bindings?.aiOverlay && bindings.aiOverlay.overlayState !== 'Idle') {
+        if (bindings?.isTauri && bindings?.aiOverlay && useAiOverlayStore.getState().overlayState !== 'Idle') {
           bindings.aiOverlay.onSetOverlayState('Idle');
           return;
         }
@@ -149,6 +204,30 @@ export function useGlobalShellShortcuts(opts: UseGlobalShellShortcutsOptions): v
           if (bindings?.isTauri && bindings?.aiOverlay) {
             bindings.aiOverlay.onSetOverlayState('Idle');
           }
+          return;
+        }
+        // 3. 찾기 바
+        if (findBarOpen || dockFindBarOpenRef.current) {
+          setFindBarOpen(false);
+          if (dockFindBarOpenRef.current) {
+            dockFindBarOpenRef.current = false;
+            void emitTo('dock', 'browser:close_find_bar', {}).catch(() => {});
+          }
+          return;
+        }
+        // 4. 비주얼 탭 스위처 (TabSwitcherOverlay가 스택 접기 -> 스위처 닫기 처리)
+        if (tabSwitcherOpen) {
+          return;
+        }
+        // 5. 미니 프리뷰 · 영역 캡처 선택기
+        if (miniPreview) {
+          void bindings?.onClosePreview?.();
+          setMiniPreview(null);
+          return;
+        }
+        if (capturePane) {
+          setCapturePane(null);
+          setCaptureRect(null);
           return;
         }
         // 6. 리더 모드 닫기 (A1: glance://settings·downloads는 Esc로 닫지 않음)
@@ -165,7 +244,7 @@ export function useGlobalShellShortcuts(opts: UseGlobalShellShortcutsOptions): v
           e.preventDefault();
           if (bindings?.isTauri && bindings?.aiOverlay) {
             const nextState =
-              bindings.aiOverlay.overlayState === 'Idle' ? 'Launcher' : 'Idle';
+              useAiOverlayStore.getState().overlayState === 'Idle' ? 'Launcher' : 'Idle';
             bindings.aiOverlay.onSetOverlayState(nextState);
             return;
           }
@@ -229,11 +308,11 @@ export function useGlobalShellShortcuts(opts: UseGlobalShellShortcutsOptions): v
           handleToggleSplitMode();
         } else if (e.key === '=' || e.key === '+') {
           e.preventDefault();
-          const currentZoom = bindings?.zoomByTab?.[activeTabId] ?? 1.0;
+          const currentZoom = useBrowserStore.getState().zoomByTab[activeTabId] ?? 1.0;
           void bindings?.onSetZoom?.(activeTabId, Math.min(3, currentZoom + 0.1));
         } else if (e.key === '-') {
           e.preventDefault();
-          const currentZoom = bindings?.zoomByTab?.[activeTabId] ?? 1.0;
+          const currentZoom = useBrowserStore.getState().zoomByTab[activeTabId] ?? 1.0;
           void bindings?.onSetZoom?.(activeTabId, Math.max(0.25, currentZoom - 0.1));
         } else if (key === '0') {
           e.preventDefault();
@@ -255,7 +334,45 @@ export function useGlobalShellShortcuts(opts: UseGlobalShellShortcutsOptions): v
         void bindings?.onHistoryAction?.(activeTabId, 'forward');
       }
     };
+    const handleMouseNav = (dir: 'back' | 'forward') => {
+      if (readerTabId) {
+        if (dir === 'back') {
+          void bindings?.onCloseReader?.();
+          setReaderTabId(null);
+        }
+        return;
+      }
+      if (miniPreview) {
+        if (dir === 'back') {
+          if (bindings?.isTauri) {
+            void browserApi
+              .previewBack({ suppressAutoFeedback: true })
+              .then((res) => {
+                if (!res?.success) {
+                  setMiniPreview(null);
+                }
+              })
+              .catch(() => setMiniPreview(null));
+          } else {
+            setMiniPreview(null);
+          }
+        }
+        return;
+      }
+      const blockMouseNav = Boolean(
+        tabSwitcherOpen || inlineApproval || aiStage !== 'hidden' || contextMenu || capturePane,
+      );
+      if (blockMouseNav) return;
+      void bindings?.onHistoryAction?.(activeTabId, dir);
+    };
+    const onMouseUp = (e: MouseEvent) => {
+      if (e.button !== 3 && e.button !== 4) return;
+      e.preventDefault();
+      e.stopPropagation();
+      handleMouseNav(e.button === 3 ? 'back' : 'forward');
+    };
     window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('mouseup', onMouseUp, true);
     let unlistenShortcut: (() => void) | undefined;
     let cancelled = false;
     if (bindings?.isTauri) {
@@ -263,6 +380,9 @@ export function useGlobalShellShortcuts(opts: UseGlobalShellShortcutsOptions): v
         'browser:shortcut_forwarded',
         (payload) => {
           if (cancelled || !payload?.key) return;
+          if (isTauriRuntime()) {
+            void getCurrentWindow().setFocus().catch(() => {});
+          }
           window.focus();
           window.dispatchEvent(
             new KeyboardEvent('keydown', {
@@ -281,6 +401,7 @@ export function useGlobalShellShortcuts(opts: UseGlobalShellShortcutsOptions): v
     return () => {
       cancelled = true;
       unlistenShortcut?.();
+      window.removeEventListener('mouseup', onMouseUp, true);
       window.removeEventListener('keydown', onKeyDown);
     };
   });

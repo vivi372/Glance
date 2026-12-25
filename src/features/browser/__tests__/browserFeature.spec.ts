@@ -181,9 +181,6 @@ describe('browser feature: browserApi, browserStore & runtime fallback', () => {
     const openPreviewSpy = vi
       .spyOn(browserApi, 'openPreview')
       .mockResolvedValue({ previewId: 'pv-1', url: 'https://glance.dev/link' });
-    const readerSpy = vi
-      .spyOn(browserApi, 'getReaderContent')
-      .mockResolvedValue({ title: 'Reader', contentHtml: '<p>hi</p>' });
     const splitSpy = vi.spyOn(browserApi, 'setSplitView').mockResolvedValue({
       splitState: { enabled: true, focusedPane: 'right', splitRatio: 0.5 },
     });
@@ -206,15 +203,12 @@ describe('browser feature: browserApi, browserStore & runtime fallback', () => {
 
     await dispatchContextMenuAction({ tabId: 'tab-1', action: 'new_tab', linkUrl: 'https://a.dev' });
     expect(createTabSpy).toHaveBeenCalled();
-    expect(getTabsSpy).toHaveBeenCalled();
+    void getTabsSpy;
 
     await dispatchContextMenuAction({ tabId: 'tab-1', action: 'preview', linkUrl: 'https://glance.dev/link' });
     expect(openPreviewSpy).toHaveBeenCalledWith('https://glance.dev/link');
     expect(useBrowserStore.getState().miniPreview?.previewId).toBe('pv-1');
 
-    await dispatchContextMenuAction({ tabId: 'tab-1', action: 'reader_mode' });
-    expect(readerSpy).toHaveBeenCalledWith('tab-1');
-    expect(useBrowserStore.getState().readerContent?.title).toBe('Reader');
 
     useBrowserStore.getState().hydrateTabs(
       [
@@ -319,5 +313,47 @@ describe('browser feature: browserApi, browserStore & runtime fallback', () => {
     expect(computeShouldShowWebview({ ...base, hasFeedbackModal: true })).toBe(false);
     expect(computeShouldShowWebview({ ...base, hasTabError: true })).toBe(false);
     expect(computeShouldShowWebview({ ...base, isOverlayOpen: true })).toBe(false);
+  });
+
+  it('iframe 빈 공간 우클릭 new_tab 시 linkUrl이 없으면 최상위 활성 탭 URL로 새 탭을 연다', async () => {
+    useBrowserStore.getState().hydrateTabs(
+      [
+        {
+          id: 'tab-top',
+          url: 'https://www.naver.com/',
+          title: 'NAVER',
+          orderIndex: 0,
+          isActive: true,
+          isSleeping: false,
+          isPinned: false,
+          isMuted: false,
+          lastActiveAt: '2026-12-24T00:00:00Z',
+          createdAt: '2026-12-24T00:00:00Z',
+          updatedAt: '2026-12-24T00:00:00Z',
+        },
+      ],
+      [],
+      { enabled: false, focusedPane: 'left', splitRatio: 0.5 },
+    );
+    const createTabSpy = vi.spyOn(browserApi, 'createTab').mockResolvedValue({
+      tab: {
+        id: 'tab-new',
+        url: 'https://www.naver.com/',
+        title: 'NAVER',
+        orderIndex: 1,
+        isActive: true,
+        isSleeping: false,
+        isPinned: false,
+        isMuted: false,
+        lastActiveAt: '2026-12-24T00:00:01Z',
+        createdAt: '2026-12-24T00:00:01Z',
+        updatedAt: '2026-12-24T00:00:01Z',
+      },
+    });
+
+    await dispatchContextMenuAction({ tabId: 'tab-top', action: 'new_tab' });
+    expect(createTabSpy).toHaveBeenCalledWith(
+      expect.objectContaining({ url: 'https://www.naver.com/', openerTabId: 'tab-top' }),
+    );
   });
 });

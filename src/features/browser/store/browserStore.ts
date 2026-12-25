@@ -5,6 +5,7 @@ import type {
   BrowserFindResultPayload,
   BrowserNavigationUpdatedPayload,
   BrowserSetViewportBoundsRequest,
+  BrowserStateSnapshotPayload,
   BrowserTabStateChangedPayload,
   HistoryDto,
   ReaderContentDto,
@@ -17,6 +18,8 @@ import type {
 export interface MiniPreviewState {
   previewId?: string;
   url: string;
+  originX?: number;
+  originY?: number;
 }
 
 export type ThumbnailStatus = 'idle' | 'capturing' | 'ready' | 'failed';
@@ -53,10 +56,39 @@ export interface BrowserState {
   alwaysOnTop: boolean;
   isInternalModalOpen: boolean;
   viewportBounds: BrowserSetViewportBoundsRequest | null;
+  closedTabs: any[];
+  isSplitResizing: boolean;
+  tabSwitcherOpen: boolean;
+  switcherViaCtrlTab: boolean;
+  contextMenu: any;
+  selectionPopup: any;
+  dockExpanded: boolean;
+  dockRevealed: boolean;
+  addressDraft: string;
+  suggestionIdx: number;
+  findBarOpen: boolean;
+  findQuery: string;
+  isLoadingPage: boolean;
 
   hydrateTabs: (tabs: TabDto[], groups: TabGroupDto[], splitState?: SplitStateDto) => void;
+  applyStateSnapshot: (snapshot: BrowserStateSnapshotPayload) => void;
+  setTabs: (updater: TabDto[] | ((prev: any[]) => any[])) => void;
+  setGroups: (updater: TabGroupDto[] | ((prev: any[]) => any[])) => void;
   setActiveTabId: (tabId: string | null) => void;
   setSplitState: (splitState: SplitStateDto) => void;
+  setClosedTabs: (updater: any[] | ((prev: any[]) => any[])) => void;
+  setIsSplitResizing: (resizing: boolean) => void;
+  setTabSwitcherOpen: (open: boolean | ((prev: boolean) => boolean)) => void;
+  setSwitcherViaCtrlTab: (via: boolean) => void;
+  setContextMenu: (menu: any) => void;
+  setSelectionPopup: (popup: any) => void;
+  setDockExpanded: (expanded: boolean) => void;
+  setDockRevealed: (revealed: boolean) => void;
+  setAddressDraft: (draft: string) => void;
+  setSuggestionIdx: (idx: number | ((prev: number) => number)) => void;
+  setFindBarOpen: (open: boolean | ((prev: boolean) => boolean)) => void;
+  setFindQuery: (query: string) => void;
+  setIsLoadingPage: (loading: boolean) => void;
   applyTabStateChanged: (payload: BrowserTabStateChangedPayload) => void;
   applyNavigationUpdated: (payload: BrowserNavigationUpdatedPayload) => void;
   applyThumbnailUpdated: (payload: ThumbnailUpdatedPayload) => void;
@@ -64,6 +96,7 @@ export interface BrowserState {
   setHistoryItems: (items: HistoryDto[]) => void;
   setBoosts: (items: SiteBoostDto[]) => void;
   setAutocompleteItems: (items: AutocompleteItemDto[]) => void;
+  setReaderPending: (tabId: string) => void;
   setReaderView: (tabId: string | null, content: ReaderContentDto | null) => void;
   setFindResult: (result: BrowserFindResultPayload | null) => void;
   setMiniPreview: (preview: MiniPreviewState | null) => void;
@@ -107,6 +140,19 @@ export const useBrowserStore = create<BrowserState>((set) => ({
   alwaysOnTop: false,
   isInternalModalOpen: false,
   viewportBounds: null,
+  closedTabs: [],
+  isSplitResizing: false,
+  tabSwitcherOpen: false,
+  switcherViaCtrlTab: false,
+  contextMenu: null,
+  selectionPopup: null,
+  dockExpanded: false,
+  dockRevealed: true,
+  addressDraft: '',
+  suggestionIdx: -1,
+  findBarOpen: false,
+  findQuery: '',
+  isLoadingPage: false,
 
   hydrateTabs: (tabs, groups, splitState) =>
     set((state) => {
@@ -118,6 +164,34 @@ export const useBrowserStore = create<BrowserState>((set) => ({
         splitState: splitState ?? state.splitState,
       };
     }),
+
+  applyStateSnapshot: (snapshot) =>
+    set((state) => ({
+      tabs: snapshot.tabs,
+      groups: snapshot.groups,
+      activeTabId:
+        snapshot.activeTabId ??
+        (snapshot.tabs.find((t) => t.isActive) ?? snapshot.tabs[0])?.id ??
+        null,
+      splitState: snapshot.splitState,
+      readerTabId: snapshot.readerTabId,
+      readerContent: snapshot.readerTabId ? state.readerContent : null,
+      miniPreview: snapshot.preview
+        ? { previewId: snapshot.preview.previewId, url: snapshot.preview.url }
+        : null,
+      canGoBackByTab: snapshot.canGoBackByTab,
+      canGoForwardByTab: snapshot.canGoForwardByTab,
+    })),
+
+  setTabs: (updater) =>
+    set((state) => ({
+      tabs: typeof updater === 'function' ? updater(state.tabs) : updater,
+    })),
+
+  setGroups: (updater) =>
+    set((state) => ({
+      groups: typeof updater === 'function' ? updater(state.groups) : updater,
+    })),
 
   setActiveTabId: (activeTabId) =>
     set((state) => ({
@@ -196,6 +270,7 @@ export const useBrowserStore = create<BrowserState>((set) => ({
   setHistoryItems: (historyItems) => set({ historyItems }),
   setBoosts: (boosts) => set({ boosts }),
   setAutocompleteItems: (autocompleteItems) => set({ autocompleteItems }),
+  setReaderPending: (readerTabId) => set({ readerTabId, readerContent: null }),
   setReaderView: (readerTabId, readerContent) => set({ readerTabId, readerContent }),
   setFindResult: (findResult) => set({ findResult }),
   setMiniPreview: (miniPreview) => set({ miniPreview }),
@@ -210,6 +285,31 @@ export const useBrowserStore = create<BrowserState>((set) => ({
     })),
   setInternalModalOpen: (isInternalModalOpen) => set({ isInternalModalOpen }),
   setViewportBounds: (viewportBounds) => set({ viewportBounds }),
+  setClosedTabs: (updater) =>
+    set((state) => ({
+      closedTabs: typeof updater === 'function' ? updater(state.closedTabs) : updater,
+    })),
+  setIsSplitResizing: (isSplitResizing) => set({ isSplitResizing }),
+  setTabSwitcherOpen: (updater) =>
+    set((state) => ({
+      tabSwitcherOpen: typeof updater === 'function' ? updater(state.tabSwitcherOpen) : updater,
+    })),
+  setSwitcherViaCtrlTab: (switcherViaCtrlTab) => set({ switcherViaCtrlTab }),
+  setContextMenu: (contextMenu) => set({ contextMenu }),
+  setSelectionPopup: (selectionPopup) => set({ selectionPopup }),
+  setDockExpanded: (dockExpanded) => set({ dockExpanded }),
+  setDockRevealed: (dockRevealed) => set({ dockRevealed }),
+  setAddressDraft: (addressDraft) => set({ addressDraft }),
+  setSuggestionIdx: (updater) =>
+    set((state) => ({
+      suggestionIdx: typeof updater === 'function' ? updater(state.suggestionIdx) : updater,
+    })),
+  setFindBarOpen: (updater) =>
+    set((state) => ({
+      findBarOpen: typeof updater === 'function' ? updater(state.findBarOpen) : updater,
+    })),
+  setFindQuery: (findQuery) => set({ findQuery }),
+  setIsLoadingPage: (isLoadingPage) => set({ isLoadingPage }),
   reset: () =>
     set({
       tabs: [],
@@ -236,5 +336,18 @@ export const useBrowserStore = create<BrowserState>((set) => ({
       alwaysOnTop: false,
       isInternalModalOpen: false,
       viewportBounds: null,
+      closedTabs: [],
+      isSplitResizing: false,
+      tabSwitcherOpen: false,
+      switcherViaCtrlTab: false,
+      contextMenu: null,
+      selectionPopup: null,
+      dockExpanded: false,
+      dockRevealed: true,
+      addressDraft: '',
+      suggestionIdx: -1,
+      findBarOpen: false,
+      findQuery: '',
+      isLoadingPage: false,
     }),
 }));

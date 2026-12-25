@@ -4,6 +4,138 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, RwLock};
 
 static OVERLAY_ACTIVE: AtomicBool = AtomicBool::new(false);
+static LAST_DOCK_LOGICAL_SIZE: std::sync::Mutex<(f64, f64)> = std::sync::Mutex::new((360.0, 104.0));
+
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct AiOverlayAttachState {
+    pub detached: bool,
+    pub rel_dx: i32,
+    pub rel_dy: i32,
+    pub has_offset: bool,
+    pub last_programmatic_pos: Option<(i32, i32)>,
+    pub prev_main_pos: Option<(i32, i32)>,
+}
+
+pub(crate) static AI_OVERLAY_ATTACH_STATE: std::sync::Mutex<AiOverlayAttachState> =
+    std::sync::Mutex::new(AiOverlayAttachState {
+        detached: false,
+        rel_dx: 0,
+        rel_dy: 0,
+        has_offset: false,
+        last_programmatic_pos: None,
+        prev_main_pos: None,
+    });
+
+#[cfg(test)]
+pub(crate) fn reset_ai_overlay_attach_state(rel_dx: i32, rel_dy: i32) {
+    if let Ok(mut guard) = AI_OVERLAY_ATTACH_STATE.lock() {
+        *guard = AiOverlayAttachState {
+            detached: false,
+            rel_dx,
+            rel_dy,
+            has_offset: true,
+            last_programmatic_pos: None,
+            prev_main_pos: None,
+        };
+    }
+}
+
+pub(crate) fn init_ai_overlay_attach_state(
+    rel_dx: i32,
+    rel_dy: i32,
+    main_x: i32,
+    main_y: i32,
+    ov_x: i32,
+    ov_y: i32,
+) {
+    if let Ok(mut guard) = AI_OVERLAY_ATTACH_STATE.lock() {
+        *guard = AiOverlayAttachState {
+            detached: false,
+            rel_dx,
+            rel_dy,
+            has_offset: true,
+            last_programmatic_pos: Some((ov_x, ov_y)),
+            prev_main_pos: Some((main_x, main_y)),
+        };
+    }
+}
+
+/// Tauri 창과 내부 WebView2 컨트롤에 Win32 실제 키보드 포커스(`SetForegroundWindow` + `MoveFocus(PROGRAMMATIC)`)를 순차 전달한다.
+fn focus_webview_window_programmatic(app_handle: &AppHandle, label: &str) {
+    let Some(win) = app_handle.get_webview_window(label) else {
+        return;
+    };
+    #[cfg(windows)]
+    {
+        let app_clone = app_handle.clone();
+        let label_owned = label.to_string();
+        let raw_opt = win.hwnd().ok().map(|h| h.0 as isize);
+        let _ = app_handle.run_on_main_thread(move || {
+            if let Some(raw) = raw_opt {
+                unsafe {
+                    let _ = windows_sys::Win32::UI::WindowsAndMessaging::SetForegroundWindow(
+                        raw as _,
+                    );
+                }
+            }
+            if let Some(target_win) = app_clone.get_webview_window(&label_owned) {
+                let _ = target_win.set_focus();
+                let _ = target_win.with_webview(|platform_wv| unsafe {
+                    use webview2_com::Microsoft::Web::WebView2::Win32::COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC;
+                    let _ = platform_wv
+                        .controller()
+                        .MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
+                });
+                let _ = target_win.eval("window.focus();");
+            }
+        });
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = win.set_focus();
+        let _ = win.eval("window.focus();");
+    }
+}
+
+/// 현재 `scale_factor` 물리 픽셀 기준으로 `dock` 창의 `SetWindowRgn`을 재계산·적용한다.
+#[cfg(windows)]
+pub(crate) fn apply_dock_rgn_for_scale(dock_raw: isize, scale: f64) {
+    const DOCK_CANVAS_W: f64 = 640.0;
+    const DOCK_CANVAS_H: f64 = 520.0;
+    const RGN_PAD: f64 = 32.0;
+
+    let (width, height) = LAST_DOCK_LOGICAL_SIZE
+        .lock()
+        .map(|g| *g)
+        .unwrap_or((360.0, 104.0));
+    let safe_w = (width + RGN_PAD * 2.0).max(160.0).min(DOCK_CANVAS_W);
+    let safe_h = (height + RGN_PAD).max(24.0).min(DOCK_CANVAS_H);
+
+    let canvas_pw = (DOCK_CANVAS_W * scale).round() as i32;
+    let canvas_ph = (DOCK_CANVAS_H * scale).round() as i32;
+    let rgn_w = (safe_w * scale).round() as i32;
+    let rgn_h = (safe_h * scale).round() as i32;
+    let rgn_left = ((canvas_pw - rgn_w) / 2).max(0);
+    let rgn_right = (rgn_left + rgn_w).min(canvas_pw);
+    let rgn_top = (canvas_ph - rgn_h).max(0);
+    let rgn_bottom = canvas_ph;
+    let rgn_radius = (36.0 * scale).round() as i32;
+
+    use windows_sys::Win32::Graphics::Gdi::{CreateRoundRectRgn, SetWindowRgn};
+    unsafe {
+        let hrgn = CreateRoundRectRgn(
+            rgn_left,
+            rgn_top,
+            rgn_right,
+            rgn_bottom,
+            rgn_radius,
+            rgn_radius,
+        );
+        if !hrgn.is_null() {
+            SetWindowRgn(dock_raw as _, hrgn, 1);
+        }
+    }
+}
 
 /// `ai_overlay` 창이 논리적으로 활성(표시 중) 상태인지 반환합니다.
 pub fn is_overlay_active() -> bool {
@@ -14,7 +146,7 @@ pub fn is_overlay_active() -> bool {
 pub fn set_overlay_active(active: bool) {
     OVERLAY_ACTIVE.store(active, Ordering::Relaxed);
 }
-use tauri::webview::{NewWindowResponse, PageLoadEvent};
+use tauri::webview::PageLoadEvent;
 use tauri::{AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, Url, WebviewBuilder, WebviewUrl};
 use uuid::Uuid;
 
@@ -34,12 +166,15 @@ const AGENT_CURSOR_HITL_SCRIPT_TEMPLATE: &str = include_str!("../../../scripts/a
 pub struct TauriWebviewController {
     app_handle: AppHandle,
     tab_hosts: Arc<RwLock<HashMap<String, String>>>,
+    tab_ctx_tokens: Arc<RwLock<HashMap<String, String>>>,
     last_collected_urls: Arc<RwLock<HashMap<String, String>>>,
     hooks: Arc<RwLock<Option<Arc<dyn WebviewRuntimeHooks>>>>,
     boosts: Arc<RwLock<Vec<BoostScriptEntry>>>,
     pending_dom_collect: Arc<RwLock<HashMap<String, tokio::sync::oneshot::Sender<RawDomContext>>>>,
+    pending_html_collect: Arc<RwLock<HashMap<String, tokio::sync::oneshot::Sender<String>>>>,
     pending_dom_actions: Arc<RwLock<HashMap<String, tokio::sync::oneshot::Sender<DomActionResult>>>>,
     pending_dom_diffs: Arc<RwLock<HashMap<String, tokio::sync::oneshot::Sender<DomDiffSummary>>>>,
+    pending_find_results: Arc<RwLock<HashMap<String, tokio::sync::oneshot::Sender<(u32, u32)>>>>,
     resolved_theme: Arc<RwLock<String>>,
     webview_create_lock: tokio::sync::Mutex<()>,
 }
@@ -49,12 +184,15 @@ impl TauriWebviewController {
         Self {
             app_handle,
             tab_hosts: Arc::new(RwLock::new(HashMap::new())),
+            tab_ctx_tokens: Arc::new(RwLock::new(HashMap::new())),
             last_collected_urls: Arc::new(RwLock::new(HashMap::new())),
             hooks: Arc::new(RwLock::new(None)),
             boosts: Arc::new(RwLock::new(Vec::new())),
             pending_dom_collect: Arc::new(RwLock::new(HashMap::new())),
+            pending_html_collect: Arc::new(RwLock::new(HashMap::new())),
             pending_dom_actions: Arc::new(RwLock::new(HashMap::new())),
             pending_dom_diffs: Arc::new(RwLock::new(HashMap::new())),
+            pending_find_results: Arc::new(RwLock::new(HashMap::new())),
             resolved_theme: Arc::new(RwLock::new("light".to_string())),
             webview_create_lock: tokio::sync::Mutex::new(()),
         }
@@ -99,6 +237,34 @@ impl TauriWebviewController {
             .read()
             .map(|g| g.clone())
             .unwrap_or_else(|_| "light".to_string())
+    }
+
+    /// 자식 WebView2 표시 직후에도 `dock` 오버레이가 메인 창 뒤에 밀리지 않도록 `HWND_TOP`을 재보장한다.
+    fn raise_dock_on_top(&self) {
+        #[cfg(windows)]
+        if let Some(dock) = self.app_handle.get_webview_window("dock") {
+            if dock.is_visible().unwrap_or(false) {
+                if let Ok(dock_hwnd) = dock.hwnd() {
+                    let dock_raw = dock_hwnd.0 as isize;
+                    let _ = self.app_handle.run_on_main_thread(move || {
+                        use windows_sys::Win32::UI::WindowsAndMessaging::{
+                            SetWindowPos, HWND_TOP, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+                        };
+                        unsafe {
+                            SetWindowPos(
+                                dock_raw as _,
+                                HWND_TOP,
+                                0,
+                                0,
+                                0,
+                                0,
+                                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+                            );
+                        }
+                    });
+                }
+            }
+        }
     }
 
     pub fn set_hooks(&self, hooks: Arc<dyn WebviewRuntimeHooks>) {
@@ -178,6 +344,9 @@ impl WebviewController for TauriWebviewController {
         }
 
         let ctx_token = Uuid::new_v4().to_string();
+        if let Ok(mut guard) = self.tab_ctx_tokens.write() {
+            guard.insert(webview_id.to_string(), ctx_token.clone());
+        }
         let initial_theme = self.current_theme();
         let boost_script = build_boost_injection_script(&self.boosts);
         let init_script = format!(
@@ -200,6 +369,7 @@ impl WebviewController for TauriWebviewController {
         let hosts_for_nav = Arc::clone(&self.tab_hosts);
         let hooks_for_nav = Arc::clone(&self.hooks);
         let pending_dom_for_nav = Arc::clone(&self.pending_dom_collect);
+        let pending_html_for_nav = Arc::clone(&self.pending_html_collect);
         let pending_actions_for_nav = Arc::clone(&self.pending_dom_actions);
         let pending_diffs_for_nav = Arc::clone(&self.pending_dom_diffs);
 
@@ -208,14 +378,15 @@ impl WebviewController for TauriWebviewController {
         let ctx_token_for_load = ctx_token.clone();
         let theme_for_load = Arc::clone(&self.resolved_theme);
 
-        let app_for_popup = self.app_handle.clone();
         let app_for_req = self.app_handle.clone();
-        let tab_for_popup = webview_id.to_string();
 
         let hooks_for_req = Arc::clone(&self.hooks);
         let hosts_for_req = Arc::clone(&self.tab_hosts);
         let tab_for_req = webview_id.to_string();
         let ctx_token_for_req = ctx_token.clone();
+        let ctx_token_for_wv2 = ctx_token.clone();
+        let pending_html_for_wv2 = Arc::clone(&self.pending_html_collect);
+        let pending_find_for_wv2 = Arc::clone(&self.pending_find_results);
         let hooks_for_dl = Arc::clone(&self.hooks);
         let tab_for_dl = webview_id.to_string();
         let initial_bg = if self.current_theme() == "dark" {
@@ -224,9 +395,11 @@ impl WebviewController for TauriWebviewController {
             tauri::window::Color(244, 244, 242, 255)
         };
 
-        let builder = WebviewBuilder::new(webview_id, WebviewUrl::External(parsed))
+        #[allow(unused_mut)]
+        let mut builder = WebviewBuilder::new(webview_id, WebviewUrl::External(parsed))
             .background_color(initial_bg)
-            .initialization_script(&init_script)
+            .initialization_script(&init_script);
+        let builder = builder
             .on_navigation(move |nav_url| {
                 if nav_url.scheme() == "glance-cmd" {
                     if nav_url.host_str() == Some("context-menu") {
@@ -235,6 +408,8 @@ impl WebviewController for TauriWebviewController {
                         let mut link_url: Option<String> = None;
                         let mut image_url: Option<String> = None;
                         let mut selected_text: Option<String> = None;
+                        let mut origin_x: Option<f64> = None;
+                        let mut origin_y: Option<f64> = None;
                         for (k, v) in nav_url.query_pairs() {
                             match k.as_ref() {
                                 "token" => token = Some(v.into_owned()),
@@ -242,6 +417,8 @@ impl WebviewController for TauriWebviewController {
                                 "linkUrl" => link_url = Some(v.into_owned()),
                                 "imageUrl" => image_url = Some(v.into_owned()),
                                 "selectedText" => selected_text = Some(v.into_owned()),
+                                "originX" => origin_x = v.parse::<f64>().ok(),
+                                "originY" => origin_y = v.parse::<f64>().ok(),
                                 _ => {}
                             }
                         }
@@ -256,11 +433,13 @@ impl WebviewController for TauriWebviewController {
                                             hooks.on_selection_asked(&tab_for_nav, &sel);
                                         }
                                     } else {
-                                        hooks.on_context_menu_action(
+                                        hooks.on_context_menu_action_with_origin(
                                             &tab_for_nav,
                                             &act,
                                             link_url,
                                             image_url,
+                                            origin_x,
+                                            origin_y,
                                         );
                                     }
                                 }
@@ -293,6 +472,27 @@ impl WebviewController for TauriWebviewController {
                             if let (Some(sel), Ok(guard)) = (text, hooks_for_nav.read()) {
                                 if let Some(hooks) = guard.as_ref() {
                                     hooks.on_selection_asked(&tab_for_nav, &sel);
+                                }
+                            }
+                        }
+                    } else if nav_url.host_str() == Some("html-collected") {
+                        let mut token: Option<String> = None;
+                        let mut request_id: Option<String> = None;
+                        let mut html: Option<String> = None;
+                        for (k, v) in nav_url.query_pairs() {
+                            match k.as_ref() {
+                                "token" => token = Some(v.into_owned()),
+                                "requestId" => request_id = Some(v.into_owned()),
+                                "html" => html = Some(v.into_owned()),
+                                _ => {}
+                            }
+                        }
+                        if token.as_deref() == Some(ctx_token.as_str()) {
+                            if let (Some(req_id), Some(raw_html)) = (request_id, html) {
+                                if let Ok(mut guard) = pending_html_for_nav.write() {
+                                    if let Some(tx) = guard.remove(&req_id) {
+                                        let _ = tx.send(raw_html);
+                                    }
                                 }
                             }
                         }
@@ -521,6 +721,24 @@ impl WebviewController for TauriWebviewController {
                                 }
                             }
                         }
+                    } else if nav_url.host_str() == Some("mouse-nav") {
+                        let mut token: Option<String> = None;
+                        let mut dir: Option<String> = None;
+                        for (k, v) in nav_url.query_pairs() {
+                            match k.as_ref() {
+                                "token" => token = Some(v.into_owned()),
+                                "dir" => dir = Some(v.into_owned()),
+                                _ => {}
+                            }
+                        }
+                        if token.as_deref() == Some(ctx_token.as_str()) && !tab_for_nav.starts_with("preview-") {
+                            if let Some(d) = dir.filter(|s| s == "back" || s == "forward") {
+                                let _ = app_for_nav.emit(
+                                    "browser:mouse_nav",
+                                    serde_json::json!({ "direction": d }),
+                                );
+                            }
+                        }
                     } else if nav_url.host_str() == Some("theme-color") {
                         let mut token: Option<String> = None;
                         let mut color = String::new();
@@ -614,10 +832,26 @@ impl WebviewController for TauriWebviewController {
                         }
                     }
                 }
-            })
-            .on_new_window(move |popup_url, _features| {
+            });
+        #[cfg(not(windows))]
+        let builder = {
+            let app_for_popup = app_for_popup.clone();
+            let tab_for_popup = tab_for_popup.clone();
+            builder.on_new_window(move |popup_url, features| {
                 let url_str = popup_url.as_str();
-                if is_oauth_popup_url(url_str) {
+                if !is_allowed_new_window_scheme(url_str) {
+                    return NewWindowResponse::Deny;
+                }
+                if tab_for_popup.starts_with("preview-") {
+                    if is_oauth_popup_url(url_str) {
+                        return NewWindowResponse::Allow;
+                    }
+                    if let Some(wv) = app_for_popup.get_webview(&tab_for_popup) {
+                        let _ = wv.navigate(popup_url);
+                    }
+                    return NewWindowResponse::Deny;
+                }
+                if features.size().is_some() || is_oauth_popup_url(url_str) {
                     NewWindowResponse::Allow
                 } else {
                     let _ = app_for_popup.emit(
@@ -631,6 +865,8 @@ impl WebviewController for TauriWebviewController {
                     NewWindowResponse::Deny
                 }
             })
+        };
+        let builder = builder
             .on_web_resource_request(move |req, resp| {
                 let req_url = req.uri().to_string();
                 if req_url.starts_with("https://glance-cmd.invalid/context-menu") {
@@ -640,6 +876,8 @@ impl WebviewController for TauriWebviewController {
                         let mut link_url: Option<String> = None;
                         let mut image_url: Option<String> = None;
                         let mut selected_text: Option<String> = None;
+                        let mut origin_x: Option<f64> = None;
+                        let mut origin_y: Option<f64> = None;
                         for (k, v) in parsed_req.query_pairs() {
                             match k.as_ref() {
                                 "token" => token = Some(v.into_owned()),
@@ -647,6 +885,8 @@ impl WebviewController for TauriWebviewController {
                                 "linkUrl" => link_url = Some(v.into_owned()),
                                 "imageUrl" => image_url = Some(v.into_owned()),
                                 "selectedText" => selected_text = Some(v.into_owned()),
+                                "originX" => origin_x = v.parse::<f64>().ok(),
+                                "originY" => origin_y = v.parse::<f64>().ok(),
                                 _ => {}
                             }
                         }
@@ -661,11 +901,13 @@ impl WebviewController for TauriWebviewController {
                                             hooks.on_selection_asked(&tab_for_req, &sel);
                                         }
                                     } else {
-                                        hooks.on_context_menu_action(
+                                        hooks.on_context_menu_action_with_origin(
                                             &tab_for_req,
                                             &act,
                                             link_url,
                                             image_url,
+                                            origin_x,
+                                            origin_y,
                                         );
                                     }
                                 }
@@ -760,8 +1002,157 @@ impl WebviewController for TauriWebviewController {
                 )
             })?;
 
+        #[cfg(windows)]
+        {
+            let init_script_all = init_script.clone();
+            let app_wv2 = self.app_handle.clone();
+            let tab_wv2 = webview_id.to_string();
+            let _ = webview.with_webview(move |platform_wv| {
+                use webview2_com::Microsoft::Web::WebView2::Win32::{
+                    ICoreWebView2NewWindowRequestedEventArgs,
+                    ICoreWebView2WebMessageReceivedEventArgs,
+                };
+                use webview2_com::{
+                    take_pwstr, NewWindowRequestedEventHandler, WebMessageReceivedEventHandler,
+                };
+                use windows_core::{BOOL, HSTRING, PCWSTR, PWSTR};
+                unsafe {
+                    let Ok(core) = platform_wv.controller().CoreWebView2() else {
+                        return;
+                    };
+                    // 최상위 + 모든 iframe(#mainFrame 포함)에 초기화 스크립트 주입
+                    let script_h = HSTRING::from(init_script_all.as_str());
+                    let _ = core.AddScriptToExecuteOnDocumentCreated(
+                        PCWSTR(script_h.as_ptr()),
+                        None,
+                    );
+
+                    // 대용량 HTML 수집용 WebMessage 브리지 (URL 길이 제한 회피)
+                    if let Ok(settings) = core.Settings() {
+                        let _ = settings.SetIsWebMessageEnabled(true);
+                    }
+                    let mut wm_token: i64 = 0;
+                    let pending_html_wm = Arc::clone(&pending_html_for_wv2);
+                    let pending_find_wm = Arc::clone(&pending_find_for_wv2);
+                    let ctx_tok_wm = ctx_token_for_wv2.clone();
+                    let wm_handler = WebMessageReceivedEventHandler::create(Box::new(
+                        move |_sender, args: Option<ICoreWebView2WebMessageReceivedEventArgs>| {
+                            let Some(args) = args else {
+                                return Ok(());
+                            };
+                            let mut ptr = PWSTR::null();
+                            if args.TryGetWebMessageAsString(&mut ptr).is_ok() {
+                                let raw = take_pwstr(ptr);
+                                if let Ok(v) = serde_json::from_str::<serde_json::Value>(&raw) {
+                                    let msg_type = v.get("type").and_then(|x| x.as_str());
+                                    let tok_ok = v.get("token").and_then(|x| x.as_str())
+                                        == Some(ctx_tok_wm.as_str());
+                                    if tok_ok && msg_type == Some("glance-html-collected") {
+                                        if let (Some(req_id), Some(html)) = (
+                                            v.get("requestId").and_then(|x| x.as_str()),
+                                            v.get("html").and_then(|x| x.as_str()),
+                                        ) {
+                                            if let Ok(mut guard) = pending_html_wm.write() {
+                                                if let Some(tx) = guard.remove(req_id) {
+                                                    let _ = tx.send(html.to_string());
+                                                }
+                                            }
+                                        }
+                                    } else if tok_ok && msg_type == Some("glance-find-result") {
+                                        if let Some(req_id) =
+                                            v.get("requestId").and_then(|x| x.as_str())
+                                        {
+                                            let active = v
+                                                .get("activeMatch")
+                                                .and_then(|x| x.as_u64())
+                                                .unwrap_or(0)
+                                                as u32;
+                                            let total = v
+                                                .get("totalMatches")
+                                                .and_then(|x| x.as_u64())
+                                                .unwrap_or(0)
+                                                as u32;
+                                            if let Ok(mut guard) = pending_find_wm.write() {
+                                                if let Some(tx) = guard.remove(req_id) {
+                                                    let _ = tx.send((active, total));
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            Ok(())
+                        },
+                    ));
+                    let _ = core.add_WebMessageReceived(&wm_handler, &mut wm_token);
+
+                    // 네이티브 WebView2 새 창 요청: 위험 스킴만 차단하고 팝업창/파생 탭은 확인 없이 즉시 오픈
+                    let mut token: i64 = 0;
+                    let handler = NewWindowRequestedEventHandler::create(Box::new(
+                        move |_sender, args: Option<ICoreWebView2NewWindowRequestedEventArgs>| {
+                            let Some(args) = args else {
+                                return Ok(());
+                            };
+                            let mut uri_ptr = PWSTR::null();
+                            let _ = args.Uri(&mut uri_ptr);
+                            let url_str = take_pwstr(uri_ptr);
+                            if !is_allowed_new_window_scheme(&url_str) {
+                                let _ = args.SetHandled(true);
+                                return Ok(());
+                            }
+                            let has_size = args
+                                .WindowFeatures()
+                                .ok()
+                                .map(|f| {
+                                    let mut hs = BOOL(0);
+                                    let _ = f.HasSize(&mut hs);
+                                    hs.as_bool()
+                                })
+                                .unwrap_or(false);
+
+                            if tab_wv2.starts_with("preview-") {
+                                if is_oauth_popup_url(&url_str) {
+                                    let _ = args.SetHandled(false);
+                                } else {
+                                    let _ = args.SetHandled(true);
+                                    if let (Some(wv), Ok(parsed)) =
+                                        (app_wv2.get_webview(&tab_wv2), Url::parse(&url_str))
+                                    {
+                                        let _ = wv.navigate(parsed);
+                                    }
+                                }
+                                return Ok(());
+                            }
+
+                            if has_size || is_oauth_popup_url(&url_str) {
+                                // (a) 크기 지정 팝업창 및 OAuth/인증 팝업은 독립 팝업창으로 그대로 표시
+                                let _ = args.SetHandled(false);
+                            } else {
+                                // (b) target="_blank" 및 일반 새 창 요청은 부모 탭을 유지한 파생 탭으로 즉시 오픈
+                                let _ = args.SetHandled(true);
+                                let _ = app_wv2.emit(
+                                    "browser:context_menu_action",
+                                    serde_json::json!({
+                                        "tabId": tab_wv2,
+                                        "action": "new_tab",
+                                        "linkUrl": url_str
+                                    }),
+                                );
+                            }
+                            Ok(())
+                        },
+                    ));
+                    let _ = core.add_NewWindowRequested(&handler, &mut token);
+                }
+            });
+        }
+
         if visible {
             let _ = webview.show();
+            if webview_id.starts_with("preview-") {
+                apply_preview_bottom_rounded_rgn(&self.app_handle, webview_id, 16.0);
+            }
+            self.raise_dock_on_top();
         } else {
             let _ = webview.hide();
         }
@@ -795,6 +1186,9 @@ impl WebviewController for TauriWebviewController {
             webview
                 .set_size(LogicalSize::new(bounds.width, bounds.height))
                 .map_err(|_| AppError::internal_toast("화면 크기를 조정할 수 없습니다."))?;
+            if webview_id.starts_with("preview-") {
+                apply_preview_bottom_rounded_rgn(&self.app_handle, webview_id, 16.0);
+            }
         }
         Ok(())
     }
@@ -807,6 +1201,12 @@ impl WebviewController for TauriWebviewController {
                 webview.hide()
             };
             res.map_err(|_| AppError::internal_toast("화면 표시 상태를 변경할 수 없습니다."))?;
+            if visible {
+                if webview_id.starts_with("preview-") {
+                    apply_preview_bottom_rounded_rgn(&self.app_handle, webview_id, 16.0);
+                }
+                self.raise_dock_on_top();
+            }
         }
         Ok(())
     }
@@ -868,6 +1268,20 @@ impl WebviewController for TauriWebviewController {
             .map_err(|_| AppError::internal_toast("항상 위 고정 상태를 변경할 수 없습니다."))
     }
 
+    async fn focus_main_window(&self) {
+        focus_webview_window_programmatic(&self.app_handle, "main");
+        // dock/우클릭 메뉴 닫힘 및 본문 추출 완료 타이밍 이후에도 main WebView2 포커스가 유지되도록 보강
+        let app_clone = self.app_handle.clone();
+        tauri::async_runtime::spawn(async move {
+            for ms in [60u64, 160] {
+                tokio::time::sleep(std::time::Duration::from_millis(ms)).await;
+                if !is_overlay_active() {
+                    focus_webview_window_programmatic(&app_clone, "main");
+                }
+            }
+        });
+    }
+
     async fn set_overlay_window(&self, mode: OverlayMode, opacity: Option<f64>) -> AppResult<()> {
         let Some(overlay) = self.app_handle.get_webview_window("ai_overlay") else {
             log_warn(
@@ -890,41 +1304,79 @@ impl WebviewController for TauriWebviewController {
                     "opacity": 0.0
                 }),
             );
+            if self.app_handle.get_webview_window("main").is_some() {
+                focus_webview_window_programmatic(&self.app_handle, "main");
+            }
             return Ok(());
         }
 
         let click_through = opacity.is_some_and(|val| val <= 0.15);
         let _ = overlay.set_ignore_cursor_events(click_through);
-        if let Ok(main_win) = self.main_window() {
-            if let (Ok(main_pos), Ok(main_size), Ok(ov_size), Ok(scale)) = (
-                main_win.inner_position(),
-                main_win.inner_size(),
-                overlay.outer_size(),
-                main_win.scale_factor(),
-            ) {
-                let x = main_pos.x + ((main_size.width as i32 - ov_size.width as i32) / 2);
-                let y = main_pos.y + (64.0 * scale) as i32;
-                let _ = overlay.set_position(tauri::PhysicalPosition::new(x, y));
-            }
-        }
-        set_overlay_active(true);
+        let _ = overlay.set_background_color(Some(tauri::window::Color(0, 0, 0, 0)));
         let _ = overlay.set_always_on_top(false);
-        overlay
-            .show()
-            .map_err(|_| AppError::internal_toast("오버레이 창을 표시할 수 없습니다."))?;
+
+        // overlay.show() 이전에 메인 스레드에서 Win32 스타일(WS_POPUP) 및 DWM 속성을 동기화 완료할 때까지 대기
         #[cfg(windows)]
-        if let Ok(main_win) = self.main_window() {
+        let ov_sync_rx = if let Ok(main_win) = self.main_window() {
             if let (Ok(main_hwnd), Ok(ov_hwnd)) = (main_win.hwnd(), overlay.hwnd()) {
                 let main_raw = main_hwnd.0 as isize;
                 let ov_raw = ov_hwnd.0 as isize;
+                let (tx, rx) = tokio::sync::oneshot::channel::<()>();
                 let _ = self.app_handle.run_on_main_thread(move || {
                     use windows_sys::Win32::UI::WindowsAndMessaging::{
-                        GetWindow, SetWindowLongPtrW, SetWindowPos, GWLP_HWNDPARENT, GW_OWNER,
-                        HWND_TOP, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+                        GetWindowLongPtrW, SetWindowLongPtrW, SetWindowPos, GWLP_HWNDPARENT,
+                        GWL_EXSTYLE, GWL_STYLE, HWND_TOP, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
                     };
                     unsafe {
-                        let prev = SetWindowLongPtrW(ov_raw as _, GWLP_HWNDPARENT, main_raw);
-                        let err = std::io::Error::last_os_error();
+                        #[link(name = "kernel32")]
+                        extern "system" {
+                            fn LoadLibraryA(lpLibFileName: *const u8) -> *mut core::ffi::c_void;
+                            fn GetProcAddress(
+                                hModule: *mut core::ffi::c_void,
+                                lpProcName: *const u8,
+                            ) -> *mut core::ffi::c_void;
+                        }
+                        type DwmSetAttrFn = unsafe extern "system" fn(
+                            *mut core::ffi::c_void,
+                            u32,
+                            *const core::ffi::c_void,
+                            u32,
+                        ) -> i32;
+                        #[repr(C)]
+                        struct Margins {
+                            left: i32,
+                            right: i32,
+                            top: i32,
+                            bottom: i32,
+                        }
+                        type DwmExtendFn = unsafe extern "system" fn(
+                            *mut core::ffi::c_void,
+                            *const Margins,
+                        ) -> i32;
+                        let dwm = LoadLibraryA(b"dwmapi.dll\0".as_ptr());
+                        if !dwm.is_null() {
+                            let proc = GetProcAddress(dwm, b"DwmSetWindowAttribute\0".as_ptr());
+                            if !proc.is_null() {
+                                let set_attr: DwmSetAttrFn = core::mem::transmute(proc);
+                                let corner_none: u32 = 1;
+                                let _ = set_attr(ov_raw as _, 33, (&corner_none as *const u32).cast(), 4);
+                                let border_none: u32 = 0xFFFFFFFE;
+                                let _ = set_attr(ov_raw as _, 34, (&border_none as *const u32).cast(), 4);
+                            }
+                            let ext_proc = GetProcAddress(dwm, b"DwmExtendFrameIntoClientArea\0".as_ptr());
+                            if !ext_proc.is_null() {
+                                let extend: DwmExtendFn = core::mem::transmute(ext_proc);
+                                let margins = Margins { left: -1, right: -1, top: -1, bottom: -1 };
+                                let _ = extend(ov_raw as _, &margins);
+                            }
+                        }
+                        let cur_style = GetWindowLongPtrW(ov_raw as _, GWL_STYLE);
+                        let clean_style = (cur_style & !(0x00CF_0000isize)) | (0x8000_0000u32 as isize);
+                        SetWindowLongPtrW(ov_raw as _, GWL_STYLE, clean_style);
+                        let cur_ex = GetWindowLongPtrW(ov_raw as _, GWL_EXSTYLE);
+                        let clean_ex = (cur_ex & !(0x0004_0301isize)) | 0x0000_0080isize;
+                        SetWindowLongPtrW(ov_raw as _, GWL_EXSTYLE, clean_ex);
+                        SetWindowLongPtrW(ov_raw as _, GWLP_HWNDPARENT, main_raw);
                         SetWindowPos(
                             ov_raw as _,
                             HWND_TOP,
@@ -932,23 +1384,74 @@ impl WebviewController for TauriWebviewController {
                             0,
                             0,
                             0,
-                            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_FRAMECHANGED,
-                        );
-                        let owner_after = GetWindow(ov_raw as _, GW_OWNER) as isize;
-                        log_info(
-                            "overlay",
-                            "clients::webview",
-                            &format!(
-                                "Win32 소유 창 바인딩 main={main_raw} ov={ov_raw} prev={prev} ownerAfter={owner_after} err={err}"
-                            ),
+                            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
                         );
                     }
+                    let _ = tx.send(());
                 });
+                Some(rx)
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        #[cfg(windows)]
+        if let Some(rx) = ov_sync_rx {
+            let _ = rx.await;
+        }
+
+        if let Ok(main_win) = self.main_window() {
+            if let (Ok(main_pos), Ok(main_size), Ok(ov_size), Ok(scale)) = (
+                main_win.inner_position(),
+                main_win.inner_size(),
+                overlay.outer_size(),
+                main_win.scale_factor(),
+            ) {
+                let raw_x = main_pos.x + ((main_size.width as i32 - ov_size.width as i32) / 2);
+                let x = raw_x
+                    .max(main_pos.x)
+                    .min(main_pos.x + (main_size.width as i32 - ov_size.width as i32).max(0));
+                let y = main_pos.y + (36.0 * scale) as i32;
+                let _ = overlay.set_position(tauri::PhysicalPosition::new(x, y));
+                // Esc 후 Ctrl+K 재오픈 시 항상 종속(detached=false) 상태로 main 중앙 기준 리셋
+                init_ai_overlay_attach_state(
+                    x - main_pos.x,
+                    y - main_pos.y,
+                    main_pos.x,
+                    main_pos.y,
+                    x,
+                    y,
+                );
             }
         }
+        set_overlay_active(true);
+        overlay
+            .show()
+            .map_err(|_| AppError::internal_toast("오버레이 창을 표시할 수 없습니다."))?;
         if !click_through {
-            let _ = overlay.set_focus();
+            focus_webview_window_programmatic(&self.app_handle, "ai_overlay");
+            let app_clone = self.app_handle.clone();
+            tauri::async_runtime::spawn(async move {
+                tokio::time::sleep(std::time::Duration::from_millis(45)).await;
+                if is_overlay_active() {
+                    focus_webview_window_programmatic(&app_clone, "ai_overlay");
+                }
+            });
         }
+        let mode_str = match mode {
+            OverlayMode::Hidden => "hidden",
+            OverlayMode::CommandBar => "command_bar",
+            OverlayMode::StatusBar => "status_bar",
+            OverlayMode::MarkdownOverlay => "markdown_overlay",
+        };
+        let _ = self.app_handle.emit(
+            "ai:overlay_mode_changed",
+            serde_json::json!({
+                "mode": mode_str,
+                "opacity": opacity.unwrap_or(0.92),
+            }),
+        );
         let _ = overlay.emit(
             "ai:overlay_mode_changed",
             serde_json::json!({
@@ -965,10 +1468,13 @@ impl WebviewController for TauriWebviewController {
     }
 
     async fn sync_dock_window(&self, width: f64, height: f64, visible: bool) -> AppResult<()> {
-        const DOCK_CANVAS_W: f64 = 560.0;
-        const DOCK_CANVAS_H: f64 = 460.0;
-        const RGN_PAD: f64 = 12.0;
+        const DOCK_CANVAS_W: f64 = 640.0;
+        const DOCK_CANVAS_H: f64 = 520.0;
+        const RGN_PAD: f64 = 32.0;
 
+        if let Ok(mut guard) = LAST_DOCK_LOGICAL_SIZE.lock() {
+            *guard = (width, height);
+        }
         let Some(dock) = self.app_handle.get_webview_window("dock") else {
             return Ok(());
         };
@@ -1011,7 +1517,7 @@ impl WebviewController for TauriWebviewController {
                 let rgn_right = (rgn_left + rgn_w).min(canvas_pw);
                 let rgn_top = (canvas_ph - rgn_h).max(0);
                 let rgn_bottom = canvas_ph;
-                let rgn_radius = (18.0 * scale).round() as i32;
+                let rgn_radius = (36.0 * scale).round() as i32;
 
                 if !was_visible {
                     let _ = dock.set_always_on_top(false);
@@ -1023,7 +1529,7 @@ impl WebviewController for TauriWebviewController {
                     use windows_sys::Win32::Graphics::Gdi::{CreateRoundRectRgn, SetWindowRgn};
                     use windows_sys::Win32::UI::WindowsAndMessaging::{
                         GetWindow, SetWindowLongPtrW, SetWindowPos, GWLP_HWNDPARENT, GW_OWNER,
-                        HWND_TOP, SWP_NOACTIVATE, SWP_NOZORDER,
+                        HWND_TOP, SWP_NOACTIVATE,
                     };
                     unsafe {
                         let owner = GetWindow(dock_raw as _, GW_OWNER) as isize;
@@ -1031,12 +1537,7 @@ impl WebviewController for TauriWebviewController {
                         if owner_changed {
                             SetWindowLongPtrW(dock_raw as _, GWLP_HWNDPARENT, main_raw);
                         }
-                        if need_pos || owner_changed {
-                            let z_flag = if !was_visible || owner_changed {
-                                0
-                            } else {
-                                SWP_NOZORDER
-                            };
+                        if need_pos || owner_changed || !was_visible {
                             SetWindowPos(
                                 dock_raw as _,
                                 HWND_TOP,
@@ -1044,7 +1545,18 @@ impl WebviewController for TauriWebviewController {
                                 ty,
                                 canvas_pw,
                                 canvas_ph,
-                                SWP_NOACTIVATE | show_flag | z_flag,
+                                SWP_NOACTIVATE | show_flag,
+                            );
+                        } else {
+                            // 기존 위치 유지 시에도 Z-Order가 메인 뒤로 밀리지 않도록 HWND_TOP 보장
+                            SetWindowPos(
+                                dock_raw as _,
+                                HWND_TOP,
+                                0,
+                                0,
+                                0,
+                                0,
+                                0x0001 | 0x0002 | SWP_NOACTIVATE, // SWP_NOSIZE | SWP_NOMOVE
                             );
                         }
                         let hrgn = CreateRoundRectRgn(
@@ -1190,6 +1702,33 @@ impl WebviewController for TauriWebviewController {
         };
         let was_visible = fx.is_visible().unwrap_or(false);
         if mode == super::FxOverlayMode::Hidden {
+            #[cfg(windows)]
+            if let Ok(fx_hwnd) = fx.hwnd() {
+                let fx_raw = fx_hwnd.0 as isize;
+                let fx_hide = fx.clone();
+                let _ = self.app_handle.run_on_main_thread(move || {
+                    use windows_sys::Win32::UI::WindowsAndMessaging::{
+                        IsWindowVisible, SetWindowPos, ShowWindow, SWP_HIDEWINDOW, SWP_NOACTIVATE,
+                        SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SW_HIDE,
+                    };
+                    let _ = fx_hide.hide();
+                    unsafe {
+                        if IsWindowVisible(fx_raw as _) != 0 {
+                            ShowWindow(fx_raw as _, SW_HIDE);
+                            SetWindowPos(
+                                fx_raw as _,
+                                std::ptr::null_mut(),
+                                0,
+                                0,
+                                0,
+                                0,
+                                SWP_HIDEWINDOW | SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOMOVE | SWP_NOSIZE,
+                            );
+                        }
+                    }
+                });
+                return Ok(());
+            }
             if was_visible {
                 let fx_hide = fx.clone();
                 let _ = self.app_handle.run_on_main_thread(move || {
@@ -1217,11 +1756,23 @@ impl WebviewController for TauriWebviewController {
                     let need_show = !was_visible;
                     let _ = self.app_handle.run_on_main_thread(move || {
                         use windows_sys::Win32::UI::WindowsAndMessaging::{
-                            GetWindow, SetWindowLongPtrW, SetWindowPos, GWLP_HWNDPARENT, GW_OWNER,
-                            SWP_NOACTIVATE, SWP_NOZORDER, SWP_SHOWWINDOW,
+                            GetWindow, GetWindowLongPtrW, SetWindowLongPtrW, SetWindowPos,
+                            GWLP_HWNDPARENT, GWL_EXSTYLE, GWL_STYLE, GW_OWNER, SWP_NOACTIVATE,
+                            SWP_NOZORDER, SWP_SHOWWINDOW, WS_EX_NOACTIVATE, WS_EX_TRANSPARENT,
                         };
                         let _ = fx_win.set_ignore_cursor_events(true);
                         unsafe {
+                            // WS_POPUP | WS_DISABLED + WS_EX_TRANSPARENT | WS_EX_NOACTIVATE 유지로 입력 가로채기 원천 차단
+                            let cur_style = GetWindowLongPtrW(fx_raw as _, GWL_STYLE);
+                            let clean_style = (cur_style & !(0x00CF_0000isize)) | (0x8800_0000u32 as isize);
+                            if clean_style != cur_style {
+                                SetWindowLongPtrW(fx_raw as _, GWL_STYLE, clean_style);
+                            }
+                            let cur_ex = GetWindowLongPtrW(fx_raw as _, GWL_EXSTYLE);
+                            let clean_ex = cur_ex | (WS_EX_TRANSPARENT as isize) | (WS_EX_NOACTIVATE as isize);
+                            if clean_ex != cur_ex {
+                                SetWindowLongPtrW(fx_raw as _, GWL_EXSTYLE, clean_ex);
+                            }
                             if GetWindow(fx_raw as _, GW_OWNER) != main_raw as _ {
                                 SetWindowLongPtrW(fx_raw as _, GWLP_HWNDPARENT, main_raw);
                             }
@@ -1274,13 +1825,94 @@ impl WebviewController for TauriWebviewController {
         query: &str,
         forward: bool,
     ) -> AppResult<(u32, u32)> {
-        if let Some(webview) = self.child_webview(webview_id) {
-            let escaped = serde_json::to_string(query).unwrap_or_else(|_| "\"\"".to_string());
-            let backwards = !forward;
-            let script = format!("window.find({escaped}, false, {backwards}, true);");
-            let _ = webview.eval(&script);
+        let Some(webview) = self.child_webview(webview_id) else {
+            return Ok((0, 0));
+        };
+        let Some(ctx_token) = self
+            .tab_ctx_tokens
+            .read()
+            .ok()
+            .and_then(|g| g.get(webview_id).cloned())
+        else {
+            return Ok((0, 0));
+        };
+        let req_id = Uuid::new_v4().to_string();
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        if let Ok(mut guard) = self.pending_find_results.write() {
+            guard.insert(req_id.clone(), tx);
         }
-        Ok((0, 0))
+        let escaped_q = serde_json::to_string(query).unwrap_or_else(|_| "\"\"".to_string());
+        let escaped_req = serde_json::to_string(&req_id).unwrap_or_else(|_| "\"\"".to_string());
+        let escaped_tok = serde_json::to_string(&ctx_token).unwrap_or_else(|_| "\"\"".to_string());
+        let backwards = !forward;
+        let script = format!(
+            r#"(() => {{
+  const q = {escaped_q};
+  const reqId = {escaped_req};
+  const tok = {escaped_tok};
+  let activeMatch = 0;
+  let totalMatches = 0;
+  try {{
+    const trimmed = q;
+    if (!trimmed) {{
+      window.getSelection()?.removeAllRanges();
+    }} else {{
+      const lowerQ = trimmed.toLowerCase();
+      const positions = [];
+      const walker = document.createTreeWalker(document.body || document.documentElement, NodeFilter.SHOW_TEXT);
+      let node;
+      while ((node = walker.nextNode())) {{
+        const parent = node.parentElement;
+        if (parent) {{
+          const tag = parent.tagName;
+          if (tag === 'SCRIPT' || tag === 'STYLE' || tag === 'NOSCRIPT') continue;
+          const st = window.getComputedStyle(parent);
+          if (st.display === 'none' || st.visibility === 'hidden') continue;
+        }}
+        const text = (node.nodeValue || '').toLowerCase();
+        let idx = 0;
+        while (idx <= text.length - lowerQ.length) {{
+          const hit = text.indexOf(lowerQ, idx);
+          if (hit === -1) break;
+          positions.push([node, hit]);
+          idx = hit + Math.max(1, lowerQ.length);
+        }}
+      }}
+      totalMatches = positions.length;
+      const found = window.find(trimmed, false, {backwards}, true);
+      if (totalMatches > 0 && found) {{
+        const sel = window.getSelection();
+        if (sel && sel.rangeCount > 0) {{
+          const range = sel.getRangeAt(0);
+          for (let i = 0; i < positions.length; i++) {{
+            const [n, off] = positions[i];
+            if (n === range.startContainer && Math.abs(off - range.startOffset) <= 1) {{
+              activeMatch = i + 1;
+              break;
+            }}
+          }}
+          if (activeMatch === 0) {{
+            activeMatch = 1;
+          }}
+        }}
+      }}
+    }}
+  }} catch {{}}
+  window.chrome?.webview?.postMessage?.(JSON.stringify({{
+    type: 'glance-find-result',
+    token: tok,
+    requestId: reqId,
+    activeMatch,
+    totalMatches,
+  }}));
+}})();"#
+        );
+        let _ = webview.eval(&script);
+        let res = tokio::time::timeout(std::time::Duration::from_millis(450), rx).await;
+        if let Ok(mut guard) = self.pending_find_results.write() {
+            guard.remove(&req_id);
+        }
+        Ok(res.ok().and_then(|r| r.ok()).unwrap_or((0, 0)))
     }
 
     async fn print_page(&self, webview_id: &str) -> AppResult<()> {
@@ -1342,7 +1974,114 @@ impl WebviewController for TauriWebviewController {
         Ok(())
     }
 
-    async fn get_page_html(&self, _webview_id: &str) -> AppResult<String> {
+    async fn get_page_html(&self, webview_id: &str) -> AppResult<String> {
+        if let Some(wv) = self.child_webview(webview_id) {
+            let req_id = Uuid::new_v4().to_string();
+            let (tx, rx) = tokio::sync::oneshot::channel();
+            if let Ok(mut guard) = self.pending_html_collect.write() {
+                guard.insert(req_id.clone(), tx);
+            }
+            let ctx_tok = self
+                .tab_ctx_tokens
+                .read()
+                .ok()
+                .and_then(|g| g.get(webview_id).cloned())
+                .unwrap_or_default();
+            let script = format!(
+                r#"(() => {{
+  if (window.__GLANCE_COLLECT_API__ && window.__GLANCE_COLLECT_API__.sendHtmlToHost) {{
+    window.__GLANCE_COLLECT_API__.sendHtmlToHost({req_id:?});
+    return;
+  }}
+  try {{
+    let targetDoc = document;
+    let fallbackIframeSrc = '';
+    const topTextLen = (document.body?.innerText || '').trim().length;
+    const frames = Array.from(document.querySelectorAll('iframe'));
+    let bestFrame = null;
+    let bestArea = 0;
+    for (const f of frames) {{
+      const r = f.getBoundingClientRect();
+      const area = r.width * r.height;
+      if (r.width >= 300 && r.height >= 240 && area > bestArea) {{
+        bestArea = area;
+        bestFrame = f;
+      }}
+    }}
+    if (bestFrame) {{
+      try {{
+        if (bestFrame.contentDocument && bestFrame.contentDocument.body) {{
+          const frameTextLen = (bestFrame.contentDocument.body.innerText || '').trim().length;
+          if (frameTextLen > topTextLen || topTextLen < 300) {{
+            targetDoc = bestFrame.contentDocument;
+          }}
+        }}
+      }} catch {{
+        if (topTextLen < 300 && bestFrame.src && /^https?:\/\//i.test(bestFrame.src)) {{
+          fallbackIframeSrc = bestFrame.src;
+        }}
+      }}
+    }}
+    const titleText = (targetDoc.title || document.title || '').trim();
+    const authorMeta = targetDoc.querySelector('meta[name="author"]')?.getAttribute('content') || document.querySelector('meta[name="author"]')?.getAttribute('content') || '';
+    const siteMeta = targetDoc.querySelector('meta[property="og:site_name"]')?.getAttribute('content') || document.querySelector('meta[property="og:site_name"]')?.getAttribute('content') || '';
+    const rootEl = targetDoc.querySelector('article') || targetDoc.querySelector('main') || targetDoc.body || targetDoc.documentElement;
+    const clone = rootEl ? rootEl.cloneNode(true) : null;
+    if (clone && typeof clone.querySelectorAll === 'function') {{
+      clone.querySelectorAll('script, style, noscript, svg, iframe, template').forEach((n) => n.remove());
+    }}
+    const bodyHtml = clone && 'innerHTML' in clone ? String(clone.innerHTML || '') : '';
+    const esc = (s) => String(s || '').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    const iframeMarker = fallbackIframeSrc ? '<glance-iframe-src data-src="' + esc(fallbackIframeSrc) + '"></glance-iframe-src>' : '';
+    const assembled = '<!doctype html><html><head><title>' + esc(titleText) + '</title>' +
+      (authorMeta ? '<meta name="author" content="' + esc(authorMeta) + '">' : '') +
+      (siteMeta ? '<meta property="og:site_name" content="' + esc(siteMeta) + '">' : '') +
+      '</head><body>' + iframeMarker + '<article>' + bodyHtml.slice(0, 150000) + '</article></body></html>';
+    window.chrome?.webview?.postMessage?.(JSON.stringify({{
+      type: 'glance-html-collected',
+      token: {ctx_tok:?},
+      requestId: {req_id:?},
+      html: assembled,
+    }}));
+  }} catch {{}}
+}})();"#,
+                req_id = req_id,
+                ctx_tok = ctx_tok
+            );
+            if wv.eval(&script).is_ok() {
+                if let Ok(Ok(html)) =
+                    tokio::time::timeout(std::time::Duration::from_millis(800), rx).await
+                {
+                    // 크로스 오리진 대형 iframe(예: 블로그 본문 프레임)만 존재할 경우 src를 fetch해 보강
+                    if let Some(start) = html.find("<glance-iframe-src data-src=\"") {
+                        let rest = &html[start + "<glance-iframe-src data-src=\"".len()..];
+                        if let Some(end) = rest.find('"') {
+                            let iframe_url = rest[..end]
+                                .replace("&amp;", "&")
+                                .replace("&quot;", "\"");
+                            if iframe_url.starts_with("http://") || iframe_url.starts_with("https://") {
+                                if let Ok(client) = reqwest::Client::builder()
+                                    .timeout(std::time::Duration::from_millis(2000))
+                                    .build()
+                                {
+                                    if let Ok(resp) = client.get(&iframe_url).send().await {
+                                        if let Ok(fetched) = resp.text().await {
+                                            if !fetched.trim().is_empty() {
+                                                return Ok(fetched);
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    return Ok(html);
+                }
+            }
+            if let Ok(mut guard) = self.pending_html_collect.write() {
+                guard.remove(&req_id);
+            }
+        }
         Ok(String::new())
     }
 
@@ -1524,6 +2263,20 @@ const SHORTCUT_FORWARD_SCRIPT_TEMPLATE: &str = r#"(() => {
   if (window.__GLANCE_SHORTCUT_FORWARD_INSTALLED__) return;
   window.__GLANCE_SHORTCUT_FORWARD_INSTALLED__ = true;
   const TOKEN = "__GLANCE_CTX_TOKEN__";
+  const emitGlanceCmd = (url) => {
+    if (window === window.top) {
+      window.location.href = url;
+    } else {
+      try { window.top.postMessage({ __glanceCmdUrl: url }, "*"); } catch {}
+    }
+  };
+  if (window === window.top) {
+    window.addEventListener("message", (ev) => {
+      if (ev.data && typeof ev.data.__glanceCmdUrl === "string" && ev.data.__glanceCmdUrl.startsWith("glance-cmd://")) {
+        window.location.href = ev.data.__glanceCmdUrl;
+      }
+    });
+  }
   const FORWARDED_CTRL_KEYS = new Set(["k", "l", "t", "w", "j", "f", "r", "p", "s", "\\", "=", "+", "-", "0", "tab"]);
   window.__GLANCE_CONSUME_ESCAPE__ = () => {
     if (window.__GLANCE_CONSUME_MENU_ESCAPE__ && window.__GLANCE_CONSUME_MENU_ESCAPE__()) {
@@ -1535,15 +2288,7 @@ const SHORTCUT_FORWARD_SCRIPT_TEMPLATE: &str = r#"(() => {
     return false;
   };
   let lastDismissAt = 0;
-  window.addEventListener("pointerdown", (e) => {
-    if (!e.isTrusted) return;
-    if (window.__GLANCE_IS_OWN_POPUP_EVENT__ && window.__GLANCE_IS_OWN_POPUP_EVENT__(e)) return;
-    const now = Date.now();
-    if (now - lastDismissAt < 80) return;
-    lastDismissAt = now;
-    window.location.href = "glance-cmd://dismiss-ephemeral?token=" + encodeURIComponent(TOKEN);
-  }, true);
-  window.addEventListener("keydown", (e) => {
+  const handleKeyDown = (e) => {
     const key = (e.key || "").toLowerCase();
     const isCtrlShortcut = (e.ctrlKey || e.metaKey) && FORWARDED_CTRL_KEYS.has(key);
     const isSingleShortcut = !e.ctrlKey && !e.metaKey && !e.altKey && (e.key === "F5" || e.key === "Escape");
@@ -1561,9 +2306,146 @@ const SHORTCUT_FORWARD_SCRIPT_TEMPLATE: &str = r#"(() => {
       ctrl: String(Boolean(e.ctrlKey || e.metaKey)),
       shift: String(Boolean(e.shiftKey)),
     });
-    window.location.href = "glance-cmd://shortcut?" + q.toString();
-  }, true);
+    emitGlanceCmd("glance-cmd://shortcut?" + q.toString());
+  };
+  const handlePointerDown = (e) => {
+    if (!e.isTrusted) return;
+    if (window.__GLANCE_IS_OWN_POPUP_EVENT__ && window.__GLANCE_IS_OWN_POPUP_EVENT__(e)) return;
+    const now = Date.now();
+    if (now - lastDismissAt < 80) return;
+    lastDismissAt = now;
+    emitGlanceCmd("glance-cmd://dismiss-ephemeral?token=" + encodeURIComponent(TOKEN));
+  };
+  window.addEventListener("pointerdown", handlePointerDown, true);
+  window.addEventListener("keydown", handleKeyDown, true);
+  const attachIframeShortcuts = (frame) => {
+    if (!frame || frame.__GLANCE_SHORTCUT_ATTACHED__) return;
+    frame.__GLANCE_SHORTCUT_ATTACHED__ = true;
+    const bind = () => {
+      try {
+        const fw = frame.contentWindow;
+        if (!fw || fw.__GLANCE_IFRAME_SHORTCUTS__) return;
+        fw.__GLANCE_IFRAME_SHORTCUTS__ = true;
+        fw.addEventListener("pointerdown", handlePointerDown, true);
+        fw.addEventListener("keydown", handleKeyDown, true);
+      } catch {}
+    };
+    frame.addEventListener("load", bind);
+    bind();
+  };
+  const scanIframes = () => {
+    try { document.querySelectorAll("iframe").forEach(attachIframeShortcuts); } catch {}
+  };
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", scanIframes, { once: true });
+  } else {
+    scanIframes();
+  }
+  try {
+    new MutationObserver(scanIframes).observe(document, { childList: true, subtree: true });
+  } catch {}
+  let lastMouseNavAt = 0;
+  const forwardMouseNav = (e) => {
+    if (e.button !== 3 && e.button !== 4) return;
+    e.preventDefault();
+    e.stopPropagation();
+    e.stopImmediatePropagation();
+    if (e.type === "pointerdown" || e.type === "mousedown") return;
+    const now = Date.now();
+    if (now - lastMouseNavAt < 120) return;
+    lastMouseNavAt = now;
+    const dir = e.button === 3 ? "back" : "forward";
+    emitGlanceCmd("glance-cmd://mouse-nav?token=" + encodeURIComponent(TOKEN) + "&dir=" + dir);
+  };
+  for (const evt of ["pointerdown", "mousedown", "pointerup", "mouseup", "auxclick"]) {
+    window.addEventListener(evt, forwardMouseNav, true);
+  }
 })();"#;
+
+/// 미니 프리뷰 자식 WebView2 HWND에 현재 모니터 DPI 물리 픽셀 기준 하단 `radius_logical`px 곡률(`SetWindowRgn`)을 적용한다.
+fn apply_preview_bottom_rounded_rgn(app_handle: &AppHandle, webview_id: &str, radius_logical: f64) {
+    #[cfg(windows)]
+    {
+        let Some(main_win) = app_handle.get_window("main") else {
+            return;
+        };
+        let Some(wv) = app_handle.get_webview(webview_id) else {
+            return;
+        };
+        let (Ok(main_hwnd), Ok(pos), Ok(size)) = (main_win.hwnd(), wv.position(), wv.size()) else {
+            return;
+        };
+        let scale = main_win.scale_factor().unwrap_or(1.0);
+        let radius_px = (radius_logical * scale).round().max(1.0) as i32;
+        let main_raw = main_hwnd.0 as isize;
+        let tx = pos.x;
+        let ty = pos.y;
+        let tw = size.width as i32;
+        let th = size.height as i32;
+        let _ = app_handle.run_on_main_thread(move || {
+            use windows_sys::Win32::Foundation::{BOOL, LPARAM, POINT, RECT};
+            use windows_sys::Win32::Graphics::Gdi::{ClientToScreen, CreateRoundRectRgn, SetWindowRgn};
+            use windows_sys::Win32::UI::WindowsAndMessaging::{EnumChildWindows, GetWindowRect};
+
+            struct Ctx {
+                target_left: i32,
+                target_top: i32,
+                tw: i32,
+                th: i32,
+                radius: i32,
+            }
+            unsafe extern "system" fn enum_cb(hwnd: *mut core::ffi::c_void, lparam: LPARAM) -> BOOL {
+                let ctx = &*(lparam as *const Ctx);
+                let mut r = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+                if GetWindowRect(hwnd as _, &mut r) != 0 {
+                    let w = r.right - r.left;
+                    let h = r.bottom - r.top;
+                    if (r.left - ctx.target_left).abs() <= 4
+                        && (r.top - ctx.target_top).abs() <= 4
+                        && (w - ctx.tw).abs() <= 4
+                        && (h - ctx.th).abs() <= 4
+                    {
+                        let hrgn = CreateRoundRectRgn(
+                            0,
+                            -ctx.radius,
+                            w + 1,
+                            h + 1,
+                            ctx.radius * 2,
+                            ctx.radius * 2,
+                        );
+                        if !hrgn.is_null() {
+                            SetWindowRgn(hwnd as _, hrgn, 1);
+                        }
+                        return 0;
+                    }
+                }
+                1
+            }
+
+            unsafe {
+                let mut origin = POINT { x: 0, y: 0 };
+                if ClientToScreen(main_raw as _, &mut origin) != 0 {
+                    let ctx = Ctx {
+                        target_left: origin.x + tx,
+                        target_top: origin.y + ty,
+                        tw,
+                        th,
+                        radius: radius_px,
+                    };
+                    EnumChildWindows(
+                        main_raw as _,
+                        Some(enum_cb),
+                        (&ctx as *const Ctx) as LPARAM,
+                    );
+                }
+            }
+        });
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (app_handle, webview_id, radius_logical);
+    }
+}
 
 fn build_boost_injection_script(boosts: &Arc<RwLock<Vec<BoostScriptEntry>>>) -> String {
     let entries = boosts
@@ -1614,6 +2496,13 @@ fn build_boost_injection_script(boosts: &Arc<RwLock<Vec<BoostScriptEntry>>>) -> 
   }}
 }})();"#
     )
+}
+
+/// 새 창/팝업 요청에서 허용되는 안전 URL 스킴(`http`, `https`, `about`)만 통과시킨다.
+pub(crate) fn is_allowed_new_window_scheme(url: &str) -> bool {
+    Url::parse(url)
+        .map(|parsed| matches!(parsed.scheme(), "http" | "https" | "about"))
+        .unwrap_or(false)
 }
 
 fn is_oauth_popup_url(url: &str) -> bool {

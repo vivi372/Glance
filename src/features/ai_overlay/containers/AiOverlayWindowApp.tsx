@@ -84,6 +84,15 @@ export function AiOverlayWindowApp() {
 
   useEffect(() => {
     void refreshActiveTabs();
+    void invokeCommand<{ resolvedTheme?: string }>('settings_get_all', undefined, {
+      suppressAutoFeedback: true,
+    })
+      .then((res) => {
+        if (!cancelled && res?.resolvedTheme) {
+          setDarkMode(res.resolvedTheme === 'dark');
+        }
+      })
+      .catch(() => {});
     let unlistenMode: (() => void) | undefined;
     let unlistenTheme: (() => void) | undefined;
     let unlistenTab: (() => void) | undefined;
@@ -145,6 +154,7 @@ export function AiOverlayWindowApp() {
       const isCtrlK = (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k';
       if (e.key === 'Escape' || isCtrlK) {
         e.preventDefault();
+        e.stopPropagation();
         setAiStage('closed');
         aiOverlayState.setOverlayState('Idle');
         void aiOverlayApi
@@ -152,9 +162,28 @@ export function AiOverlayWindowApp() {
           .catch(() => {});
       }
     };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
   }, [aiOverlayState]);
+
+  useEffect(() => {
+    if (aiStage === 'closed') return;
+    const applyFocus = () => {
+      window.focus();
+      const inputEl = aiContainerRef.current?.querySelector(
+        'input, [contenteditable="true"]',
+      ) as HTMLElement | null;
+      inputEl?.focus();
+    };
+    const raf = requestAnimationFrame(applyFocus);
+    const t1 = window.setTimeout(applyFocus, 40);
+    const t2 = window.setTimeout(applyFocus, 110);
+    return () => {
+      cancelAnimationFrame(raf);
+      window.clearTimeout(t1);
+      window.clearTimeout(t2);
+    };
+  }, [aiStage, cmdAiMode]);
 
   const handleDragAiStart = useCallback((e: React.MouseEvent) => {
     if (e.button !== 0) return;
@@ -282,8 +311,8 @@ export function AiOverlayWindowApp() {
     const syncSize = () => {
       const rect = el.getBoundingClientRect();
       if (rect.width <= 0 || rect.height <= 0) return;
-      const targetW = Math.ceil(rect.width + 24);
-      const targetH = Math.ceil(rect.height + 24);
+      const targetW = Math.ceil(rect.width + 112);
+      const targetH = Math.ceil(rect.height + 112);
       void getCurrentWindow()
         .setSize(new LogicalSize(targetW, targetH))
         .catch(() => {});
@@ -301,11 +330,14 @@ export function AiOverlayWindowApp() {
 
   return (
     <div
+      data-theme={darkMode ? 'dark' : 'light'}
       style={{ ...themeVars, background: 'transparent' }}
       onPointerDown={() => {
         void emit('ui:dismiss_ephemeral', { source: 'ai_overlay' }).catch(() => {});
       }}
-      className="h-screen w-screen overflow-hidden bg-transparent text-[var(--text-primary)] select-none"
+      className={`h-screen w-screen overflow-hidden bg-transparent text-[var(--text-primary)] select-none ${
+        darkMode ? 'dark' : ''
+      }`}
     >
       <AiFloatingOverlay
         activeTabId={activeTabId}
@@ -317,7 +349,7 @@ export function AiOverlayWindowApp() {
         aiContainerRef={aiContainerRef}
         aiContainerWidth={560}
         aiPos={null}
-        aiPositionStyle={{ top: 12, left: '50%' }}
+        aiPositionStyle={{ top: 56, left: '50%' }}
         aiStage={aiStage}
         aiSweepKey={aiSweepKey}
         apiConfigured={aiOverlayState.isConfigured}

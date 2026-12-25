@@ -306,10 +306,107 @@
     window.location.href = `glance-cmd://dom-collected?${params.toString()}`;
   }
 
+  function sendHtmlToHost(requestId) {
+    try {
+      let targetDoc = document;
+      let fallbackIframeSrc = '';
+      const topTextLen = (document.body?.innerText || '').trim().length;
+      const frames = Array.from(document.querySelectorAll('iframe'));
+      let bestFrame = null;
+      let bestArea = 0;
+      for (const f of frames) {
+        const r = f.getBoundingClientRect();
+        const area = r.width * r.height;
+        if (r.width >= 300 && r.height >= 240 && area > bestArea) {
+          bestArea = area;
+          bestFrame = f;
+        }
+      }
+      if (bestFrame) {
+        try {
+          if (bestFrame.contentDocument && bestFrame.contentDocument.body) {
+            const frameTextLen = (bestFrame.contentDocument.body.innerText || '').trim().length;
+            if (frameTextLen > topTextLen || topTextLen < 300) {
+              targetDoc = bestFrame.contentDocument;
+            }
+          }
+        } catch {
+          if (topTextLen < 300 && bestFrame.src && /^https?:\/\//i.test(bestFrame.src)) {
+            fallbackIframeSrc = bestFrame.src;
+          }
+        }
+      }
+      const titleText = (targetDoc.title || document.title || '').trim();
+      const authorMeta =
+        targetDoc.querySelector('meta[name="author"]')?.getAttribute('content') ||
+        document.querySelector('meta[name="author"]')?.getAttribute('content') ||
+        '';
+      const siteMeta =
+        targetDoc.querySelector('meta[property="og:site_name"]')?.getAttribute('content') ||
+        document.querySelector('meta[property="og:site_name"]')?.getAttribute('content') ||
+        '';
+      const rootEl =
+        targetDoc.querySelector('article') ||
+        targetDoc.querySelector('main') ||
+        targetDoc.body ||
+        targetDoc.documentElement;
+      const clone = rootEl ? rootEl.cloneNode(true) : null;
+      if (clone && typeof clone.querySelectorAll === 'function') {
+        clone
+          .querySelectorAll('script, style, noscript, svg, iframe, template')
+          .forEach((node) => node.remove());
+      }
+      const bodyHtml = clone && 'innerHTML' in clone ? String(clone.innerHTML || '') : '';
+      const escapedTitle = titleText
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;');
+      const escAttr = (s) =>
+        String(s || '')
+          .replace(/&/g, '&amp;')
+          .replace(/"/g, '&quot;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;');
+      const iframeMarker = fallbackIframeSrc
+        ? `<glance-iframe-src data-src="${escAttr(fallbackIframeSrc)}"></glance-iframe-src>`
+        : '';
+      const assembled =
+        `<!doctype html><html><head><title>${escapedTitle}</title>` +
+        (authorMeta ? `<meta name="author" content="${escAttr(authorMeta)}">` : '') +
+        (siteMeta ? `<meta property="og:site_name" content="${escAttr(siteMeta)}">` : '') +
+        `</head><body>${iframeMarker}<article>${bodyHtml.slice(0, 150000)}</article></body></html>`;
+      if (window.chrome && window.chrome.webview && typeof window.chrome.webview.postMessage === 'function') {
+        window.chrome.webview.postMessage(
+          JSON.stringify({
+            type: 'glance-html-collected',
+            token: CTX_TOKEN,
+            requestId: String(requestId || ''),
+            html: assembled,
+          }),
+        );
+        return;
+      }
+      const params = new URLSearchParams({
+        token: CTX_TOKEN,
+        requestId: String(requestId || ''),
+        html: assembled,
+      });
+      window.location.href = `glance-cmd://html-collected?${params.toString()}`;
+    } catch {
+      const params = new URLSearchParams({
+        token: CTX_TOKEN,
+        requestId: String(requestId || ''),
+        html: '',
+      });
+      window.location.href = `glance-cmd://html-collected?${params.toString()}`;
+    }
+  }
+
   window.__GLANCE_COLLECT_API__ = {
     collectDomAndText,
     showCaptureMask,
     startRegionCapture,
     sendDomToHost,
+    sendHtmlToHost,
   };
 })();

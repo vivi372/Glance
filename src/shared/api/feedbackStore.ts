@@ -5,19 +5,30 @@ export interface ToastItem extends AppErrorDto {
   id: string;
 }
 
+export interface ShellToastState {
+  id: number;
+  message: string;
+  actionLabel?: string | null;
+  onAction?: (() => void) | null;
+}
+
 interface FeedbackState {
   modalError: AppErrorDto | null;
   toasts: ToastItem[];
+  shellToast: ShellToastState | null;
   showModal: (error: AppErrorDto) => void;
   dismissModal: () => void;
   showToast: (error: AppErrorDto) => void;
   dismissToast: (id: string) => void;
+  showShellToast: (message: string, actionLabel?: string | null, onAction?: (() => void) | null) => void;
+  dismissShellToast: () => void;
   reset: () => void;
 }
 
 const MAX_VISIBLE_TOASTS = 2;
 const ERROR_TOAST_TTL_MS = 6000;
 const toastTimers = new Map<string, ReturnType<typeof setTimeout>>();
+let shellToastTimer: ReturnType<typeof setTimeout> | null = null;
 
 function clearToastTimer(id: string) {
   const timer = toastTimers.get(id);
@@ -34,6 +45,7 @@ function clearToastTimer(id: string) {
 export const useFeedbackStore = create<FeedbackState>((set) => ({
   modalError: null,
   toasts: [],
+  shellToast: null,
   showModal: (error) => set({ modalError: error }),
   dismissModal: () => set({ modalError: null }),
   showToast: (error) => {
@@ -60,11 +72,35 @@ export const useFeedbackStore = create<FeedbackState>((set) => ({
       toasts: state.toasts.filter((item) => item.id !== id),
     }));
   },
+  showShellToast: (message, actionLabel = null, onAction = null) => {
+    if (shellToastTimer) {
+      clearTimeout(shellToastTimer);
+      shellToastTimer = null;
+    }
+    const item: ShellToastState = { id: Date.now(), message, actionLabel, onAction };
+    set({ shellToast: item });
+    const ttl = actionLabel ? 6000 : 4000;
+    shellToastTimer = setTimeout(() => {
+      shellToastTimer = null;
+      set((state) => (state.shellToast?.id === item.id ? { shellToast: null } : state));
+    }, ttl);
+  },
+  dismissShellToast: () => {
+    if (shellToastTimer) {
+      clearTimeout(shellToastTimer);
+      shellToastTimer = null;
+    }
+    set({ shellToast: null });
+  },
   reset: () => {
     for (const timer of toastTimers.values()) {
       clearTimeout(timer);
     }
     toastTimers.clear();
-    set({ modalError: null, toasts: [] });
+    if (shellToastTimer) {
+      clearTimeout(shellToastTimer);
+      shellToastTimer = null;
+    }
+    set({ modalError: null, toasts: [], shellToast: null });
   },
 }));

@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react';
+import { useAiOverlayStore } from '../store/aiOverlayStore';
 import type { Unit6PublishingBindings } from '../../../shared/types/publishingBindings';
 
 const AI_TOOL_LABEL_MAP: Record<string, string> = {
@@ -64,9 +65,37 @@ export function useAiOverlaySync({
   const lastSyncedCropRef = useRef<string | null>(null);
   const lastSyncedInterviewKeyRef = useRef<string | null>(null);
 
+  const isConfigured = useAiOverlayStore((s) => s.isConfigured);
+  const overlayState = useAiOverlayStore((s) => s.overlayState);
+  const activeTaskId = useAiOverlayStore((s) => s.activeTaskId);
+  const interviewQuestions = useAiOverlayStore((s) => s.interviewQuestions);
+  const planSteps = useAiOverlayStore((s) => s.planSteps);
+  const planStepStatuses = useAiOverlayStore((s) => s.planStepStatuses);
+  const quoteText = useAiOverlayStore((s) => s.quoteText);
+  const regionCropBase64 = useAiOverlayStore((s) => s.regionCropBase64);
+  const toolSteps = useAiOverlayStore((s) => s.toolSteps);
+  const switchedModel = useAiOverlayStore((s) => s.switchedModel);
+  const streamText = useAiOverlayStore((s) => s.streamText);
+  const stoppedStepId = useAiOverlayStore((s) => s.stoppedStepId);
+  const inlineError = useAiOverlayStore((s) => s.inlineError);
+
   useEffect(() => {
-    if (!bindings?.isTauri || !bindings?.aiOverlay) return;
-    const ai = bindings.aiOverlay;
+    if (!bindings?.isTauri) return;
+    const ai = {
+      isConfigured,
+      overlayState,
+      activeTaskId,
+      interviewQuestions,
+      planSteps,
+      planStepStatuses,
+      quoteText,
+      regionCropBase64,
+      toolSteps,
+      switchedModel,
+      streamText,
+      stoppedStepId,
+      inlineError,
+    };
     setApiConfigured(ai.isConfigured);
     const stageMap: Record<string, string> = {
       Idle: 'closed',
@@ -210,7 +239,22 @@ export function useAiOverlaySync({
     } else {
       setErrorOrAborted(null);
     }
-  }, [bindings?.isTauri, bindings?.aiOverlay]);
+  }, [
+    bindings?.isTauri,
+    isConfigured,
+    overlayState,
+    activeTaskId,
+    interviewQuestions,
+    planSteps,
+    planStepStatuses,
+    quoteText,
+    regionCropBase64,
+    toolSteps,
+    switchedModel,
+    streamText,
+    stoppedStepId,
+    inlineError,
+  ]);
 
   const setOverlayFocusedRef = useRef(bindings?.aiOverlay?.onSetOverlayFocused);
   setOverlayFocusedRef.current = bindings?.aiOverlay?.onSetOverlayFocused;

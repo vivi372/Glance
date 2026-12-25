@@ -53,8 +53,52 @@ export interface AiOverlayState {
   lastSentRequest: AiSendMessageRequest | null;
   overlayOpacity: number;
   isOverlayFocused: boolean;
+  aiStage: string;
+  cmdAiMode: boolean;
+  aiSweepKey: number;
+  cmdQuery: string;
+  cmdSelectedIdx: number;
+  protectedOneTimeAllowed: boolean;
+  aiPos: { x: number; y: number } | null;
+  isDraggingAi: boolean;
+  capturePane: string | null;
+  captureRect: any;
+  capturedClip: any;
+  interviewPrompt: string;
+  interviewAnswers: Record<string, any>;
+  planPrompt: string;
+  shellPlanSteps: any[];
+  isRunningPlan: boolean;
+  statusStep: { key: number; text: string };
+  resultContent: any;
+  resultFocused: boolean;
+  aiCursor: any;
+  inlineApproval: any;
+  errorOrAborted: any;
 
   hydrateSession: (session: ChatSessionDto, isConfigured: boolean, isAutonomous: boolean) => void;
+  setAiStage: (stage: string) => void;
+  setCmdAiMode: (enabled: boolean) => void;
+  setAiSweepKey: (updater: number | ((prev: number) => number)) => void;
+  setCmdQuery: (query: string) => void;
+  setCmdSelectedIdx: (updater: number | ((prev: number) => number)) => void;
+  setProtectedOneTimeAllowed: (allowed: boolean) => void;
+  setAiPos: (pos: { x: number; y: number } | null) => void;
+  setIsDraggingAi: (dragging: boolean) => void;
+  setCapturePane: (pane: string | null) => void;
+  setCaptureRect: (rect: any) => void;
+  setCapturedClip: (updater: any) => void;
+  setInterviewPrompt: (prompt: string) => void;
+  setInterviewAnswers: (updater: Record<string, any> | ((prev: Record<string, any>) => Record<string, any>)) => void;
+  setPlanPrompt: (prompt: string) => void;
+  setShellPlanSteps: (updater: any[] | ((prev: any[]) => any[])) => void;
+  setIsRunningPlan: (running: boolean) => void;
+  setStatusStep: (step: { key: number; text: string }) => void;
+  setResultContent: (content: any) => void;
+  setResultFocused: (focused: boolean) => void;
+  setAiCursor: (cursor: any) => void;
+  setInlineApproval: (approval: any) => void;
+  setErrorOrAborted: (err: any) => void;
   setAutonomous: (enabled: boolean) => void;
   setOverlayState: (overlayState: OverlayState) => void;
   setQuoteText: (text: string | null) => void;
@@ -108,9 +152,86 @@ export const useAiOverlayStore = create<AiOverlayState>((set) => ({
   lastSentRequest: null,
   overlayOpacity: OVERLAY_ACTIVE_OPACITY,
   isOverlayFocused: true,
+  aiStage: 'closed',
+  cmdAiMode: false,
+  aiSweepKey: 0,
+  cmdQuery: '',
+  cmdSelectedIdx: 0,
+  protectedOneTimeAllowed: false,
+  aiPos: null,
+  isDraggingAi: false,
+  capturePane: null,
+  captureRect: null,
+  capturedClip: null,
+  interviewPrompt: '',
+  interviewAnswers: {},
+  planPrompt: '',
+  shellPlanSteps: [],
+  isRunningPlan: false,
+  statusStep: { key: 0, text: '대기 중...' },
+  resultContent: null,
+  resultFocused: true,
+  aiCursor: null,
+  inlineApproval: null,
+  errorOrAborted: null,
 
   hydrateSession: (session, isConfigured, isAutonomous) =>
     set({ session, isConfigured, isAutonomous }),
+  setAiStage: (aiStage) =>
+    set((s) => (s.aiStage === aiStage ? s : { aiStage })),
+  setCmdAiMode: (cmdAiMode) =>
+    set((s) => (s.cmdAiMode === cmdAiMode ? s : { cmdAiMode })),
+  setAiSweepKey: (updater) =>
+    set((state) => ({
+      aiSweepKey: typeof updater === 'function' ? updater(state.aiSweepKey) : updater,
+    })),
+  setCmdQuery: (cmdQuery) =>
+    set((s) => (s.cmdQuery === cmdQuery ? s : { cmdQuery })),
+  setCmdSelectedIdx: (updater) =>
+    set((state) => ({
+      cmdSelectedIdx: typeof updater === 'function' ? updater(state.cmdSelectedIdx) : updater,
+    })),
+  setProtectedOneTimeAllowed: (protectedOneTimeAllowed) =>
+    set((s) =>
+      s.protectedOneTimeAllowed === protectedOneTimeAllowed ? s : { protectedOneTimeAllowed },
+    ),
+  setAiPos: (aiPos) => set({ aiPos }),
+  setIsDraggingAi: (isDraggingAi) =>
+    set((s) => (s.isDraggingAi === isDraggingAi ? s : { isDraggingAi })),
+  setCapturePane: (capturePane) =>
+    set((s) => (s.capturePane === capturePane ? s : { capturePane })),
+  setCaptureRect: (captureRect) => set({ captureRect }),
+  setCapturedClip: (updater) =>
+    set((state) => ({
+      capturedClip: typeof updater === 'function' ? updater(state.capturedClip) : updater,
+    })),
+  setInterviewPrompt: (interviewPrompt) =>
+    set((s) => (s.interviewPrompt === interviewPrompt ? s : { interviewPrompt })),
+  setInterviewAnswers: (updater) =>
+    set((state) => ({
+      interviewAnswers:
+        typeof updater === 'function' ? updater(state.interviewAnswers) : updater,
+    })),
+  setPlanPrompt: (planPrompt) =>
+    set((s) => (s.planPrompt === planPrompt ? s : { planPrompt })),
+  setShellPlanSteps: (updater) =>
+    set((state) => {
+      const next = typeof updater === 'function' ? updater(state.shellPlanSteps) : updater;
+      return next === state.shellPlanSteps ? state : { shellPlanSteps: next };
+    }),
+  setIsRunningPlan: (isRunningPlan) =>
+    set((s) => (s.isRunningPlan === isRunningPlan ? s : { isRunningPlan })),
+  setStatusStep: (statusStep) => set({ statusStep }),
+  setResultContent: (resultContent) =>
+    set((s) => (s.resultContent === resultContent ? s : { resultContent })),
+  setResultFocused: (resultFocused) =>
+    set((s) => (s.resultFocused === resultFocused ? s : { resultFocused })),
+  setAiCursor: (aiCursor) =>
+    set((s) => (s.aiCursor === aiCursor ? s : { aiCursor })),
+  setInlineApproval: (inlineApproval) =>
+    set((s) => (s.inlineApproval === inlineApproval ? s : { inlineApproval })),
+  setErrorOrAborted: (errorOrAborted) =>
+    set((s) => (s.errorOrAborted === errorOrAborted ? s : { errorOrAborted })),
 
   setAutonomous: (isAutonomous) => set({ isAutonomous }),
   setOverlayState: (overlayState) => set({ overlayState }),
@@ -301,6 +422,28 @@ export const useAiOverlayStore = create<AiOverlayState>((set) => ({
       lastSentRequest: null,
       overlayOpacity: OVERLAY_ACTIVE_OPACITY,
       isOverlayFocused: true,
+      aiStage: 'closed',
+      cmdAiMode: false,
+      aiSweepKey: 0,
+      cmdQuery: '',
+      cmdSelectedIdx: 0,
+      protectedOneTimeAllowed: false,
+      aiPos: null,
+      isDraggingAi: false,
+      capturePane: null,
+      captureRect: null,
+      capturedClip: null,
+      interviewPrompt: '',
+      interviewAnswers: {},
+      planPrompt: '',
+      shellPlanSteps: [],
+      isRunningPlan: false,
+      statusStep: { key: 0, text: '대기 중...' },
+      resultContent: null,
+      resultFocused: true,
+      aiCursor: null,
+      inlineApproval: null,
+      errorOrAborted: null,
     }),
 
   reset: () =>
@@ -331,5 +474,27 @@ export const useAiOverlayStore = create<AiOverlayState>((set) => ({
       lastSentRequest: null,
       overlayOpacity: OVERLAY_ACTIVE_OPACITY,
       isOverlayFocused: true,
+      aiStage: 'closed',
+      cmdAiMode: false,
+      aiSweepKey: 0,
+      cmdQuery: '',
+      cmdSelectedIdx: 0,
+      protectedOneTimeAllowed: false,
+      aiPos: null,
+      isDraggingAi: false,
+      capturePane: null,
+      captureRect: null,
+      capturedClip: null,
+      interviewPrompt: '',
+      interviewAnswers: {},
+      planPrompt: '',
+      shellPlanSteps: [],
+      isRunningPlan: false,
+      statusStep: { key: 0, text: '대기 중...' },
+      resultContent: null,
+      resultFocused: true,
+      aiCursor: null,
+      inlineApproval: null,
+      errorOrAborted: null,
     }),
 }));
