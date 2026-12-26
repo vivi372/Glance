@@ -9,7 +9,7 @@
 ### 1. 역할 구분 및 브랜치 전략 (`main` / `develop` / `feat` / `fix`)
 - 작업 단위 식별자 `<TASK_ID>`(브랜치 슬러그, 예: `split-overlay-refactor`, `fix-tab-history`)를 기준으로 `develop`에서 `feat/<TASK_ID>` 또는 `fix/<TASK_ID>` 브랜치를 분기하여 개발하고, `feat/<TASK_ID> → develop` 또는 `fix/<TASK_ID> → develop` PR을 통해 검증·머지한다. (`develop → main` 병합은 배포·릴리스 시점에 사용자가 직접 수행한다.)
 - **개발 에이전트**: 마일스톤·작업 범위 확인, 작업 브랜치 분기, 노트북 명세 질의 및 임시 명세 저장/분할 병합/잠금/삭제, 코드 구현·수정(유일한 수정 주체), `verify-gate` 실행 및 `verify-report.json` 검증, 커밋·푸시 및 PR 생성·갱신(`gh pr create` / `gh pr edit`), `HELPER_INDEX.md` 및 `logs/YYYY-MM-DD.md` 기록, `agy` CLI 테스터 호출을 담당한다.
-- **테스터 겸 코드리뷰 에이전트 (`agy --dangerously-skip-permissions --model gemini-hydrogen-medium -p`)**: `CURRENT_UNIT_SPEC.md`, `CURRENT_TEST_SPEC.md` 및 아래 `PART 2 코드 컨벤션`을 기준으로 PR 변경분(`gh pr diff` / `git diff develop...HEAD`)과 구현 결과를 직접 검증하고, `gh pr comment`로 판정 결과를 기록한다. *(전역 CLI `settings.json` 사전 허용 대신 headless 실행 시에만 `--dangerously-skip-permissions`를 명시하고, 테스터 모델은 `gemini-hydrogen-medium`으로 고정한다.)*
+- **테스터 겸 코드리뷰 에이전트 (`agy --dangerously-skip-permissions --model "Gemini Hydrogen (Medium)" -p`)**: 노트북 임시 명세(`CURRENT_UNIT_SPEC.md`, `CURRENT_TEST_SPEC.md`)가 있는 경우 해당 명세를, 노트북 명세를 생략한 경량 PR 리뷰인 경우 PR 본문(완료 기준·고위험 리뷰 포인트·`eval:report` 수치)·`eval/scenarios.json` 및 아래 `PART 2 코드 컨벤션`을 기준으로 PR 변경분(`gh pr diff` / `git diff develop...HEAD`)과 구현 결과를 직접 검증하고, `gh pr comment --body-file`로 판정 결과를 기록한다. *(전역 CLI `settings.json` 사전 허용 대신 headless 실행 시에만 `--dangerously-skip-permissions`를 명시하고, 테스터 모델은 `"Gemini Hydrogen (Medium)"`으로 고정한다.)*
 - **직접 수정 및 대안 코드 제시 금지**: 테스터 에이전트는 어떠한 코드도 직접 수정할 수 없으며, `FAIL` 리포트 시 구체적인 대안 코드를 작성하지 않고 문제 위치·현상·원인·수정 방향만 전달한다.
 - **검증 제외 항목**: `HELPER_INDEX.md`와 `logs/YYYY-MM-DD.md`는 개발 에이전트의 작업 기록 규칙이므로 테스터 검증 대상에서 제외한다.
 
@@ -45,7 +45,8 @@
   - **안정성·추적성**: Rust 프로덕션 코드 `unwrap()`/`expect()` 미사용, `traceId` 전파 및 필수 로그(`layer`, `windowLabel` 포함) 누락 여부, `[TEMP_DBG]` 임시 디버그 로그 잔존 여부
   - **대칭 동작·이중 상태 금지**: 모든 기능의 반대 동작(닫기·취소·복구·재시작 영속화)과 포커스 전환 시 동작을 확인했으며, 기존 로컬 상태·임시 폴백·더미 코드가 남아 있지 않은지 점검한다.
   - **검증 범위 및 실환경 동선 E2E**: 경계값·실패·비동기 중단(`Cancellation`)·타임아웃 단위 테스트 및 정적 검사(빌드·린트·타입체크) 통과뿐 아니라, 실제 빌드된 앱을 구동해 실사용 연속 동선(진입 → 조작 → 포커스 전환 → 종료/복원)과 런타임 로그(에러 0건, `traceId`·`layer`·`windowLabel`·매개변수·리턴 요약·`elapsedMs` 기록, 민감 정보 마스킹)를 확인한다.
-  - **실제 공개 URL 지정 및 로컬 목업 대체 금지**: 외부 웹 연동/파싱 검증 시 막연한 도메인 지시 대신 실제 공개 URL 1~2개를 직접 지정해 검증하며, **로컬 목업(`127.0.0.1`)으로 대체하지 않고 반드시 해당 공개 URL을 실창에 로드한 통합 로그(`url`, 추출 길이 등)를 제출**한다.
+  - **실제 공개 URL 지정 및 로컬 목업 대체 금지 (AI 평가 하네스 예외)**: 외부 웹 연동/파싱·일반 브라우저 호환성 검증은 기존대로 실제 공개 URL(네이버 등)을 실창에 로드한 통합 로그를 제출하며 로컬 목업(`127.0.0.1`)으로 대체하지 않는다. 단, **AI 브라우저 고도화(Phase 0~4) TDD 및 회귀 평가**에 한해 `eval/` 로컬 평가 하네스(`npm run eval:serve` → `http://127.0.0.1:4173`, `eval/scenarios.json`, `npm run eval:report`)를 공식 검증 수단으로 사용한다.
+    - **Phase별 필수 통과 픽스처**: Phase 1(`iframe_form.html`, `rich_editor.html`, 125%/150% DPI), Phase 2(`new_tab_flow.html`, `spa_delayed_modal.html`), Phase 3(`spa_delayed_modal.html` + `sensitive_checkout.html` `/checkout`), Phase 4(스킬 저장·불러오기·원클릭 실행 E2E). 변경 후 `npm run eval:report`로 `traceId` 기준 상태·스텝·소요시간·HITL·좌표 출처를 확인한다.
   - **인증 필수 영역 예외 및 OS 전역 훅 금지**: 정부24 간편인증·PG 결제처럼 로그인이 필수인 영역에 한해서만 로컬 재현을 허용하되, **OS 전역 훅(`WH_MOUSE_LL` 등 시스템 전체 입력을 가로채는 훅) 사용은 전면 금지**한다.
   - **실패 항목 임의 누락 금지**: 중간 테스트에서 실패하거나 미확인된 시나리오를 최종 검증 목록에서 임의로 제외하고 통과로 보고하는 행위를 금지한다.
 - 위 게이트와 자가 점검을 모두 통과하면 개발 에이전트는 **테스터 호출 직전**에 구현 내용을 한글 커밋 메시지로 커밋·푸시(`verify-report.json`의 `commitHead`와 현재 `HEAD` 일치 확인)하고, `gh pr create --base develop`으로 PR 본문을 작성해 PR을 오픈한다.
@@ -55,7 +56,7 @@
   3. 비동기 중단·타임아웃·프로세스 회수
   4. 타 Unit/작업 임시 폴백
   5. 수동·E2E 필수 확인 항목
-- 이어서 **`"[AGENT_REQ: TEST_SPEC] 작업 범위/현상: (사용자가 요청한 문제 현상 및 수정 목표 원문)"`** 형식으로 질의해 `CURRENT_TEST_SPEC.md`에 저장한다. 응답에 `[1/M]` 분할 헤더가 포함된 경우, **`"[AGENT_REQ: TEST_SPEC_CONT] <TASK_ID> [k/M]"`**로 `[M/M]`까지 순차 병합한 뒤 `attrib +R CURRENT_TEST_SPEC.md`를 실행하고 `agy --dangerously-skip-permissions --model gemini-hydrogen-medium -p`를 호출한다.
+- 이어서 노트북 2단계 명세 워크플로우를 사용하는 경우 **`"[AGENT_REQ: TEST_SPEC] 작업 범위/현상: (사용자가 요청한 문제 현상 및 수정 목표 원문)"`** 형식으로 질의해 `CURRENT_TEST_SPEC.md`에 저장(`attrib +R CURRENT_TEST_SPEC.md`)하고, 경량 PR 리뷰인 경우 PR 본문에 완료 기준·`eval:report` 요약을 첨부한 뒤 `agy --dangerously-skip-permissions --model "Gemini Hydrogen (Medium)" -p`를 호출한다.
 
 #### 임시 명세(`CURRENT_UNIT_SPEC.md`, `CURRENT_TEST_SPEC.md`) 표기 해석 규칙
 - 본문이나 코드 블록에 `$$...$$`가 포함된 경우, MCP 문서 전달 과정에서 대괄호(`[...]`)가 변환된 표기이므로 문맥에 맞게 원래 형태로 해석한다.
@@ -63,11 +64,12 @@
 - 코드 어트리뷰트·배열이나 에러 코드 규격(`$$도메인$$_$$UX태그$$_$$상세원인$$`)의 `$$...$$`는 대괄호(`[...]`)로 복원해 적용한다.
 
 ### 3. 테스터 에이전트 PR 검증 및 핑퐁 횟수 제한 (최대 4회)
-- 테스터 에이전트는 루트의 `CURRENT_UNIT_SPEC.md`, `CURRENT_TEST_SPEC.md`, `PART 2 코드 컨벤션`을 기준으로 **`gh pr diff` (또는 `git diff develop...HEAD`)**를 우선 확인한 뒤 파일 열람, 테스트 실행, 정적 검사를 수행해 `PASS` 또는 `FAIL`을 판정한다.
+- 테스터 에이전트는 루트의 `CURRENT_UNIT_SPEC.md`·`CURRENT_TEST_SPEC.md`(존재 시) 또는 PR 본문·`eval/scenarios.json`과 `PART 2 코드 컨벤션`을 기준으로 **`gh pr diff` (또는 `git diff develop...HEAD`)**를 우선 확인한 뒤 파일 열람, 테스트 실행, 정적 검사를 수행해 `PASS` 또는 `FAIL`을 판정한다.
 - **반례 중심 검수 및 증거 기반 PASS**: 테스터는 diff와 기존 테스트 통과 여부만 확인하지 않고, 해당 기능의 **대칭 동작(닫기·취소·재시작)·포커스 전환·실패/경계 경로·계약(IPC/이벤트/스키마) 일치·이중 상태 잔존 여부**를 독립적으로 점검한다. 특히 프론트엔드 PR에서 **스토어(`features/*/store/`) 외 별도 `useState`에 도메인 상태를 복제하거나 두 상태를 맞추는 `useEffect` 동기화 코드가 추가된 경우 무조건 `FAIL` 처리**한다. `PASS` 판정 시에는 요약 문장만 기재하지 않고 실제 검증에서 관측된 **테스트 실행 결과, 상태 확인 수치, 런타임 로그 증거**를 코멘트에 인용한다.
-- **PR 코멘트 작성 (`gh pr comment`)**:
-  - `FAIL` 시: `gh pr comment <PR번호>`로 `[FAIL - N/4회차]` 헤더와 함께 결함 목록(위치·현상·원인·수정 방향, 대안 코드 제외)을 작성한다.
-  - `PASS` 시: `gh pr comment <PR번호>`로 `[PASS - N/4회차]` 헤더와 함께 검증 완료 범위·수동 확인 필요 항목을 작성한다.
+- **PR 코멘트 작성 (`gh pr comment --body-file`)**:
+  - 셸 큰따옴표(`--body "..."`) 내 백틱·개행 이스케이프 깨짐을 방지하기 위해 반드시 임시 마크다운 파일을 작성해 `gh pr comment <PR번호> --body-file <파일>`로 작성한다.
+  - `FAIL` 시: `[FAIL - N/4회차]` 헤더와 함께 결함 목록(위치·현상·원인·수정 방향, 대안 코드 제외)을 작성한다.
+  - `PASS` 시: `[PASS - N/4회차]` 헤더와 함께 검증 완료 범위·수동 확인 필요 항목을 작성한다.
   - *(예외: 이번 Unit 범위 밖의 잔여 결함이나 후속 과제는 필요 시 `gh issue create`로 별도 이슈화할 수 있다.)*
 - **수정 커밋·푸시 및 재검증 (`--conversation` / `-r`)**:
   - `FAIL` 피드백 시 해당 작업 브랜치(`feat/<TASK_ID>` 또는 `fix/<TASK_ID>`)에서 수정 후 `verify-gate` 재통과·커밋·푸시하고 `--conversation` (`-r`) 옵션으로 기존 테스터 세션을 재호출한다.
