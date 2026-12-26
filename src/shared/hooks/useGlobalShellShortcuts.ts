@@ -107,13 +107,15 @@ export function useGlobalShellShortcuts(opts: UseGlobalShellShortcutsOptions): v
           }
           return;
         }
+        const isAiOverlayFocused = useAiOverlayStore.getState().isOverlayFocused;
         const blockMouseNav = Boolean(
           cur.tabSwitcherOpen ||
             cur.inlineApproval ||
-            cur.aiStage === 'command' ||
-            cur.aiStage === 'interview' ||
-            cur.aiStage === 'plan' ||
-            cur.aiStage === 'status' ||
+            (isAiOverlayFocused &&
+              (cur.aiStage === 'command' ||
+                cur.aiStage === 'interview' ||
+                cur.aiStage === 'plan' ||
+                cur.aiStage === 'status')) ||
             cur.contextMenu ||
             cur.capturePane,
         );

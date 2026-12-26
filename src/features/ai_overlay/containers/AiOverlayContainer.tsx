@@ -13,6 +13,7 @@ import { useAiOverlayStore } from '../store/aiOverlayStore';
 export function useAiOverlayLifecycle(): void {
   const hydrateSession = useAiOverlayStore((s) => s.hydrateSession);
   const setOverlayState = useAiOverlayStore((s) => s.setOverlayState);
+  const setOverlayFocused = useAiOverlayStore((s) => s.setOverlayFocused);
 
   useAiOverlayEvents();
   useAiOverlayWindow();
@@ -23,16 +24,37 @@ export function useAiOverlayLifecycle(): void {
     }
     let cancelled = false;
     let unlistenMode: (() => void) | undefined;
+    let unlistenDismiss: (() => void) | undefined;
+    let unlistenFocusSync: (() => void) | undefined;
 
     if (isMainBrowserWindow()) {
       void listenEvent<{ mode?: string }>('ai:overlay_mode_changed', (payload) => {
         if (cancelled) return;
         if (payload?.mode === 'hidden') {
           setOverlayState('Idle');
+          setOverlayFocused(true);
+        } else if (payload?.mode) {
+          setOverlayFocused(true);
         }
       }).then((fn) => {
         if (cancelled) fn();
         else unlistenMode = fn;
+      });
+
+      void listenEvent<{ source?: string }>('ui:dismiss_ephemeral', (payload) => {
+        if (cancelled || payload?.source === 'ai_overlay') return;
+        setOverlayFocused(false);
+      }).then((fn) => {
+        if (cancelled) fn();
+        else unlistenDismiss = fn;
+      });
+
+      void listenEvent<{ focused?: boolean }>('ai:overlay_focus_sync', (payload) => {
+        if (cancelled) return;
+        setOverlayFocused(Boolean(payload?.focused));
+      }).then((fn) => {
+        if (cancelled) fn();
+        else unlistenFocusSync = fn;
       });
     }
 
@@ -52,6 +74,8 @@ export function useAiOverlayLifecycle(): void {
     return () => {
       cancelled = true;
       unlistenMode?.();
+      unlistenDismiss?.();
+      unlistenFocusSync?.();
     };
-  }, [hydrateSession, setOverlayState]);
+  }, [hydrateSession, setOverlayState, setOverlayFocused]);
 }

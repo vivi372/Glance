@@ -285,6 +285,11 @@ pub trait WebviewRuntimeHooks: Send + Sync {
     fn on_hitl_aborted_by_user(&self, _tab_id: &str, _task_id: &str, _trigger: &str) {}
     fn on_capture_thumbnail_requested(&self, _tab_id: &str) {}
     fn on_download_requested(&self, _tab_id: &str, _url: &str) {}
+    fn on_history_state_changed(&self, _tab_id: &str, _can_go_back: bool, _can_go_forward: bool) {}
+}
+
+pub fn should_block_non_user_preview_popup(webview_id: &str, is_user_initiated: bool) -> bool {
+    webview_id.starts_with("preview-") && !is_user_initiated
 }
 
 #[async_trait]

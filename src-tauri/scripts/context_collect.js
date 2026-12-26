@@ -577,11 +577,82 @@
     return false;
   };
 
+  let selectionChangeTimer = null;
+
   function removeSelectionBtn() {
+    if (selectionChangeTimer !== null) {
+      clearTimeout(selectionChangeTimer);
+      selectionChangeTimer = null;
+    }
     if (selectionHost && selectionHost.parentNode) {
       selectionHost.parentNode.removeChild(selectionHost);
     }
     selectionHost = null;
+  }
+
+  function hasValidSelection() {
+    const sel = window.getSelection();
+    if (!sel || sel.isCollapsed) return false;
+    return sel.toString().trim().length > 0;
+  }
+
+  document.addEventListener(
+    'mousedown',
+    (event) => {
+      if (selectionHost && event.composedPath().includes(selectionHost)) {
+        return;
+      }
+      removeSelectionBtn();
+    },
+    true,
+  );
+
+  document.addEventListener('selectionchange', () => {
+    if (!selectionHost) return;
+    if (selectionChangeTimer !== null) {
+      clearTimeout(selectionChangeTimer);
+    }
+    selectionChangeTimer = setTimeout(() => {
+      selectionChangeTimer = null;
+      if (!hasValidSelection()) {
+        removeSelectionBtn();
+      }
+    }, 60);
+  });
+
+  window.addEventListener('scroll', removeSelectionBtn, true);
+  window.addEventListener(
+    'keydown',
+    (e) => {
+      if (e.key === 'Escape' && selectionHost) {
+        removeSelectionBtn();
+      }
+    },
+    true,
+  );
+  window.addEventListener('blur', removeSelectionBtn);
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) removeSelectionBtn();
+  });
+  window.addEventListener('pagehide', removeSelectionBtn);
+  window.addEventListener('popstate', removeSelectionBtn);
+  window.addEventListener('hashchange', removeSelectionBtn);
+  if (!window.__GLANCE_SEL_SPA_HOOKED__ && window.history) {
+    window.__GLANCE_SEL_SPA_HOOKED__ = true;
+    const origPush = window.history.pushState;
+    const origReplace = window.history.replaceState;
+    if (typeof origPush === 'function') {
+      window.history.pushState = function (...args) {
+        removeSelectionBtn();
+        return origPush.apply(this, args);
+      };
+    }
+    if (typeof origReplace === 'function') {
+      window.history.replaceState = function (...args) {
+        removeSelectionBtn();
+        return origReplace.apply(this, args);
+      };
+    }
   }
 
   document.addEventListener('mouseup', (event) => {
@@ -589,11 +660,16 @@
     if (selectionHost && event.composedPath().includes(selectionHost)) {
       return;
     }
+    if (!hasValidSelection()) {
+      removeSelectionBtn();
+      return;
+    }
     const sel = (window.getSelection()?.toString() || '').trim();
     removeSelectionBtn();
     if (!sel) return;
 
     const host = document.createElement('div');
+    host.setAttribute('data-glance-selection-host', '1');
     host.style.position = 'fixed';
     host.style.left = `${Math.min(event.clientX + 8, window.innerWidth - 110)}px`;
     host.style.top = `${Math.min(event.clientY + 8, window.innerHeight - 36)}px`;
@@ -611,6 +687,10 @@
     btn.style.color = c.fg;
     btn.style.fontSize = '12px';
     btn.style.cursor = 'pointer';
+    btn.addEventListener('mousedown', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+    });
     btn.addEventListener('mouseup', (e) => {
       e.stopPropagation();
     });

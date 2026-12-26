@@ -142,11 +142,7 @@ impl TauriWebviewController {
         let script = format!(
             "window.__GLANCE_SET_THEME__ && window.__GLANCE_SET_THEME__('{safe_theme}');"
         );
-        let bg_color = if safe_theme == "dark" {
-            tauri::window::Color(20, 20, 19, 255)
-        } else {
-            tauri::window::Color(244, 244, 242, 255)
-        };
+        let bg_color = tauri::window::Color(255, 255, 255, 255);
         for (label, wv) in self.app_handle.webviews() {
             if matches!(
                 label.as_str(),
@@ -156,6 +152,7 @@ impl TauriWebviewController {
             }
             let _ = wv.set_background_color(Some(bg_color));
             let _ = wv.eval(&script);
+            sync_webview_preferred_color_scheme(&wv, safe_theme == "dark");
         }
     }
 
@@ -529,4 +526,33 @@ impl WebviewController for TauriWebviewController {
         }
         Ok(())
     }
+}
+
+pub(super) fn sync_webview_preferred_color_scheme(wv: &tauri::Webview, use_dark: bool) {
+    #[cfg(windows)]
+    {
+        let _ = wv.with_webview(move |platform_wv| {
+            use webview2_com::Microsoft::Web::WebView2::Win32::{
+                ICoreWebView2_13, COREWEBVIEW2_PREFERRED_COLOR_SCHEME_DARK,
+                COREWEBVIEW2_PREFERRED_COLOR_SCHEME_LIGHT,
+            };
+            use windows_core::Interface;
+            unsafe {
+                if let Ok(core) = platform_wv.controller().CoreWebView2() {
+                    if let Ok(core13) = core.cast::<ICoreWebView2_13>() {
+                        if let Ok(profile) = core13.Profile() {
+                            let scheme = if use_dark {
+                                COREWEBVIEW2_PREFERRED_COLOR_SCHEME_DARK
+                            } else {
+                                COREWEBVIEW2_PREFERRED_COLOR_SCHEME_LIGHT
+                            };
+                            let _ = profile.SetPreferredColorScheme(scheme);
+                        }
+                    }
+                }
+            }
+        });
+    }
+    #[cfg(not(windows))]
+    let _ = (wv, use_dark);
 }

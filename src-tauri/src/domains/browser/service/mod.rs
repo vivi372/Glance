@@ -153,6 +153,8 @@ pub struct BrowserStateSnapshotEvent {
     pub preview: Option<PreviewSnapshotDto>,
     pub can_go_back_by_tab: HashMap<String, bool>,
     pub can_go_forward_by_tab: HashMap<String, bool>,
+    #[serde(default)]
+    pub parent_tab_id_by_tab: HashMap<String, String>,
 }
 
 pub trait BrowserEventEmitter: Send + Sync {
@@ -261,6 +263,8 @@ struct NavHistoryState {
     index: usize,
     pending: Option<HistoryAction>,
     user_gesture_at: Option<std::time::Instant>,
+    native_can_go_back: Option<bool>,
+    native_can_go_forward: Option<bool>,
 }
 
 impl NavHistoryState {
@@ -270,6 +274,8 @@ impl NavHistoryState {
             index: 0,
             pending: None,
             user_gesture_at: None,
+            native_can_go_back: None,
+            native_can_go_forward: None,
         }
     }
 
@@ -277,12 +283,18 @@ impl NavHistoryState {
         self.user_gesture_at = Some(std::time::Instant::now());
     }
 
+    fn sync_native_history(&mut self, can_go_back: bool, can_go_forward: bool) {
+        self.native_can_go_back = Some(can_go_back);
+        self.native_can_go_forward = Some(can_go_forward);
+    }
+
     fn can_go_back(&self) -> bool {
-        self.index > 0
+        self.native_can_go_back.unwrap_or(self.index > 0)
     }
 
     fn can_go_forward(&self) -> bool {
-        self.index + 1 < self.entries.len()
+        self.native_can_go_forward
+            .unwrap_or(self.index + 1 < self.entries.len())
     }
 
     fn record_navigation_finished(&mut self, url: &str) {
@@ -1255,10 +1267,17 @@ impl BrowserService {
 
     /// 백엔드 단일 진실(tabs/groups/activeTab/splitState/readerTabId/preview/history) 스냅샷을 `main`·`dock`에 직접 브로드캐스트한다.
     pub async fn broadcast_state_snapshot(&self) {
-        emit_state_snapshot_from_parts(
+        let parent_map = self
+            .opener_tabs
+            .lock()
+            .map(|g| g.clone())
+            .unwrap_or_default();
+        let nav_snap = snapshot_nav_maps(&self.nav_history);
+        emit_state_snapshot_from_parts_with_nav(
             &self.repo,
             &self.state,
-            &self.nav_history,
+            nav_snap,
+            parent_map,
             self.emitter.as_ref(),
         )
         .await;
@@ -1690,12 +1709,22 @@ impl BrowserService {
                     }
                     return Ok(true);
                 }
+                return Ok(false);
             } else if let Ok(mut hist) = self.nav_history.lock() {
                 if let Some(entry) = hist.get_mut(tab_id) {
                     entry.pending = Some(HistoryAction::Back);
                 }
             }
         } else if action == HistoryAction::Forward {
+            let can_go_forward = self
+                .nav_history
+                .lock()
+                .ok()
+                .and_then(|g| g.get(tab_id).map(NavHistoryState::can_go_forward))
+                .unwrap_or(false);
+            if !can_go_forward {
+                return Ok(false);
+            }
             if let Ok(mut hist) = self.nav_history.lock() {
                 if let Some(entry) = hist.get_mut(tab_id) {
                     entry.pending = Some(HistoryAction::Forward);
@@ -1818,6 +1847,44 @@ impl BrowserService {
 
 
 impl WebviewRuntimeHooks for BrowserService {
+    fn on_history_state_changed(&self, tab_id: &str, can_go_back: bool, can_go_forward: bool) {
+        if let Ok(mut hist) = self.nav_history.lock() {
+            let entry = hist.entry(tab_id.to_string()).or_default();
+            entry.sync_native_history(can_go_back, can_go_forward);
+        }
+        self.emitter.emit_navigation_updated(NavigationUpdatedEvent {
+            tab_id: tab_id.to_string(),
+            url: String::new(),
+            title: String::new(),
+            is_loading: false,
+            can_go_back,
+            can_go_forward,
+            is_translated: None,
+            error_message: None,
+        });
+        if !tab_id.starts_with("preview-") {
+            let repo = self.repo.clone();
+            let state_snap = Arc::clone(&self.state);
+            let nav_snap = snapshot_nav_maps(&self.nav_history);
+            let parent_map = self
+                .opener_tabs
+                .lock()
+                .map(|g| g.clone())
+                .unwrap_or_default();
+            let emitter_snap = Arc::clone(&self.emitter);
+            tauri::async_runtime::spawn(async move {
+                emit_state_snapshot_from_parts_with_nav(
+                    &repo,
+                    &state_snap,
+                    nav_snap,
+                    parent_map,
+                    emitter_snap.as_ref(),
+                )
+                .await;
+            });
+        }
+    }
+
     fn on_download_requested(&self, tab_id: &str, url: &str) {
         self.start_url_download_detached(tab_id, url);
     }
@@ -1925,6 +1992,11 @@ impl WebviewRuntimeHooks for BrowserService {
         let url_owned = url.to_string();
         let state_snap = Arc::clone(&self.state);
         let nav_snap = snapshot_nav_maps(&self.nav_history);
+        let parent_map = self
+            .opener_tabs
+            .lock()
+            .map(|g| g.clone())
+            .unwrap_or_default();
         let emitter_snap = Arc::clone(&self.emitter);
         tauri::async_runtime::spawn(async move {
             let _ = repo.update_tab_url_and_title(&tid, &url_owned, None).await;
@@ -1932,6 +2004,7 @@ impl WebviewRuntimeHooks for BrowserService {
                 &repo,
                 &state_snap,
                 nav_snap,
+                parent_map,
                 emitter_snap.as_ref(),
             )
             .await;
@@ -2042,6 +2115,11 @@ impl WebviewRuntimeHooks for BrowserService {
         let title_owned = trimmed_title.to_string();
         let state_snap = Arc::clone(&self.state);
         let nav_snap = snapshot_nav_maps(&self.nav_history);
+        let parent_map = self
+            .opener_tabs
+            .lock()
+            .map(|g| g.clone())
+            .unwrap_or_default();
         let emitter_snap = Arc::clone(&self.emitter);
         tauri::async_runtime::spawn(async move {
             if url_owned.is_empty() {
@@ -2055,6 +2133,7 @@ impl WebviewRuntimeHooks for BrowserService {
                 &repo,
                 &state_snap,
                 nav_snap,
+                parent_map,
                 emitter_snap.as_ref(),
             )
             .await;
@@ -2300,20 +2379,11 @@ fn snapshot_nav_maps(
     (back_map, fwd_map)
 }
 
-async fn emit_state_snapshot_from_parts(
-    repo: &BrowserRepository,
-    state: &Mutex<BrowserRuntimeState>,
-    nav_history: &Mutex<HashMap<String, NavHistoryState>>,
-    emitter: &dyn BrowserEventEmitter,
-) {
-    let nav_snap = snapshot_nav_maps(nav_history);
-    emit_state_snapshot_from_parts_with_nav(repo, state, nav_snap, emitter).await;
-}
-
 async fn emit_state_snapshot_from_parts_with_nav(
     repo: &BrowserRepository,
     state: &Mutex<BrowserRuntimeState>,
     (can_go_back_by_tab, can_go_forward_by_tab): (HashMap<String, bool>, HashMap<String, bool>),
+    parent_tab_id_by_tab: HashMap<String, String>,
     emitter: &dyn BrowserEventEmitter,
 ) {
     let Ok(tabs) = repo.list_tabs().await else {
@@ -2349,6 +2419,7 @@ async fn emit_state_snapshot_from_parts_with_nav(
         preview,
         can_go_back_by_tab,
         can_go_forward_by_tab,
+        parent_tab_id_by_tab,
     });
 }
 

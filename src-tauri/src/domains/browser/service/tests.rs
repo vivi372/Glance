@@ -1162,3 +1162,49 @@ async fn 내부_페이지에서_외부_url_이동_시_웹뷰가_즉시_다시_�
     let entry = webview.get_entry(&tab.id);
     assert_eq!(entry.map(|e| e.visible), Some(true));
 }
+
+#[tokio::test]
+async fn 히스토리_없음_가드_및_미니프리뷰_비사용자_팝업_차단_판별이_동작한다() {
+    let Some((service, _repo, _webview, _emitter)) = create_test_browser().await else {
+        panic!("테스트 브라우저 초기화 실패");
+    };
+    let Ok(parent) = service
+        .create_tab(Some("https://example.com".to_string()), None, Some(true))
+        .await
+    else {
+        panic!("부모 탭 생성 실패");
+    };
+
+    // 1) 일반 탭에 히스토리가 없으면 뒤로/앞으로 무시(Ok(false))
+    assert_eq!(service.history_action(&parent.id, HistoryAction::Back).await, Ok(false));
+    assert_eq!(service.history_action(&parent.id, HistoryAction::Forward).await, Ok(false));
+
+    // 2) WebView2 네이티브 히스토리 동기화 반영
+    service.on_history_state_changed(&parent.id, true, false);
+    assert_eq!(service.history_action(&parent.id, HistoryAction::Back).await, Ok(true));
+    assert_eq!(service.history_action(&parent.id, HistoryAction::Forward).await, Ok(false));
+
+    // 3) 파생 탭은 히스토리가 없어도 부모 탭 복귀를 위해 Back 허용
+    let Ok(child) = service
+        .create_tab(Some("https://example.org".to_string()), None, Some(true))
+        .await
+    else {
+        panic!("파생 탭 생성 실패");
+    };
+    service.record_opener_tab(&child.id, &parent.id);
+    assert_eq!(service.history_action(&child.id, HistoryAction::Back).await, Ok(true));
+
+    // 4) 미니 프리뷰 비사용자 자동 팝업 차단 판별
+    assert!(crate::clients::webview::should_block_non_user_preview_popup(
+        "preview-123",
+        false
+    ));
+    assert!(!crate::clients::webview::should_block_non_user_preview_popup(
+        "preview-123",
+        true
+    ));
+    assert!(!crate::clients::webview::should_block_non_user_preview_popup(
+        "tab-123",
+        false
+    ));
+}

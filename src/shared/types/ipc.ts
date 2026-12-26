@@ -299,6 +299,7 @@ export interface BrowserStateSnapshotPayload {
   preview: { previewId: string; url: string } | null;
   canGoBackByTab: Record<string, boolean>;
   canGoForwardByTab: Record<string, boolean>;
+  parentTabIdByTab?: Record<string, string>;
 }
 
 export interface BrowserToggleAlwaysOnTopRequest {

@@ -184,7 +184,9 @@ export function DockWindowApp() {
             const nextSplitId = snap.splitState?.enabled ? snap.splitState.splitTabId ?? null : null;
             const nextActiveId = active?.id ?? '';
             const nextTitle = active?.title || '새 탭';
-            const nextCanGoBack = Boolean(active && snap.canGoBackByTab?.[active.id]);
+            const nextCanGoBack = Boolean(
+              active && (snap.canGoBackByTab?.[active.id] || snap.parentTabIdByTab?.[active.id]),
+            );
             const nextCanGoForward = Boolean(active && snap.canGoForwardByTab?.[active.id]);
             if (
               prev.tabCount === snap.tabs.length &&
