@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <title>iframe 자식 폼</title>
+  <style>
+    body { font-family: system-ui, sans-serif; margin: 16px; display: flex; gap: 8px; align-items: center; }
+    input { padding: 8px 10px; border: 1px solid #94a3b8; border-radius: 8px; flex: 1; }
+    button { padding: 8px 14px; border: 0; border-radius: 8px; background: #0f172a; color: #fff; font-weight: 600; cursor: pointer; }
+    #child-msg { font-size: 12px; color: #166534; font-weight: 600; }
+  </style>
+</head>
+<body>
+  <input id="iframe-input" type="text" placeholder="iframe 내부 입력란" aria-label="iframe 내부 입력란" />
+  <button id="iframe-submit" type="button">iframe 제출</button>
+  <span id="child-msg"></span>
+  <script>
+    document.getElementById('iframe-submit').addEventListener('click', () => {
+      const val = (document.getElementById('iframe-input').value || '').trim();
+      if (!val) return;
+      document.getElementById('child-msg').textContent = '전송됨';
+      window.parent.postMessage({ type: 'iframe-submitted', value: val }, '*');
+    });
+  </script>
+</body>
+</html>
