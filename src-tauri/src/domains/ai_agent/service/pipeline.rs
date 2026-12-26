@@ -9,7 +9,7 @@ use super::{
     AiInterviewRequestedEvent, AiPlanProposedEvent, AiPlanStepDto, AiPlanStepUpdatedEvent,
     AiStreamChunkEvent, AiTaskFinishedEvent, InterviewOptionDto, InterviewQuestionDto,
     SendMessageInput, SwitchedModelInfo, TaskControlRegistry, ToolLoopExecutor, CHUNK_FLUSH_MS,
-    MAX_NORMAL_STEPS, MAX_PLAN_STEPS, NORMAL_TIMEOUT_SECS, PLAN_TIMEOUT_SECS,
+    MAX_NORMAL_STEPS, MAX_PLAN_STEPS, PLAN_TIMEOUT_SECS,
     STATIC_SYSTEM_PREFIX,
 };
 use crate::clients::keyring::KeyringClient;
@@ -954,9 +954,14 @@ pub(super) async fn run_task_pipeline(
     let mut compressed = false;
     let mut tool_step_count: usize = 0;
     let max_tool_steps = if is_plan { MAX_PLAN_STEPS } else { MAX_NORMAL_STEPS };
-    let max_loop_secs = if is_plan { PLAN_TIMEOUT_SECS } else { NORMAL_TIMEOUT_SECS };
-    let max_loop_duration = Duration::from_secs(max_loop_secs);
-    let mut active_elapsed = Duration::ZERO;
+    let mut budget = super::budget_tracker::TaskBudgetTracker::new();
+    let execution_mode = deps
+        .controls
+        .execution_mode
+        .lock()
+        .map(|g| *g)
+        .unwrap_or(crate::domains::security::service::ExecutionMode::Confirm);
+    let mut auto_approve_reversible_host: Option<String> = None;
     let mut current_tab_id = req.tab_id.clone();
     let mut allowed_tabs: std::collections::HashMap<String, super::TabLineage> =
         std::collections::HashMap::new();
@@ -983,7 +988,20 @@ pub(super) async fn run_task_pipeline(
     let chunk_buffer = Arc::new(Mutex::new(String::new()));
 
     loop {
-        if active_elapsed >= max_loop_duration {
+        if budget.is_exec_exhausted() || budget.is_wall_cap_exceeded() {
+            let (exec_ms, wait_ms, hitl_ms) = budget.snapshot_ms();
+            let timeout_kind = if budget.is_wall_cap_exceeded() {
+                "wall_clock_cap"
+            } else {
+                "execution_budget"
+            };
+            crate::shared::logger::log_warn(
+                &task_id,
+                "ai_agent::pipeline",
+                &format!(
+                    "Timeout: {timeout_kind} execUsedMs={exec_ms} waitUsedMs={wait_ms} hitlPausedMs={hitl_ms}"
+                ),
+            );
             let _ = deps.webview.clear_ai_overlays(&current_tab_id).await;
             if let Some(cur_step) = active_plan_steps.get(plan_step_idx) {
                 stopped_step_id = Some(cur_step.id.clone());
@@ -1182,8 +1200,7 @@ pub(super) async fn run_task_pipeline(
             }
         });
 
-        let stream_started = tokio::time::Instant::now();
-        let remaining_budget = max_loop_duration.saturating_sub(active_elapsed);
+        let remaining_budget = budget.remaining_exec().max(Duration::from_millis(1));
         let stream_res = match tokio::time::timeout(
             remaining_budget,
             deps.llm.stream_chat(&stream_input, cancel_rx.clone(), delta_cb),
@@ -1191,11 +1208,11 @@ pub(super) async fn run_task_pipeline(
         .await
         {
             Ok(res) => {
-                active_elapsed += stream_started.elapsed();
+                budget.flush_exec();
                 res
             }
             Err(_) => {
-                active_elapsed = max_loop_duration;
+                budget.flush_exec();
                 Err(AppError::ai_inline_timeout())
             }
         };
@@ -1260,7 +1277,20 @@ pub(super) async fn run_task_pipeline(
                         );
                         return;
                     }
-                    if active_elapsed >= max_loop_duration {
+                    if budget.is_exec_exhausted() || budget.is_wall_cap_exceeded() {
+                        let (exec_ms, wait_ms, hitl_ms) = budget.snapshot_ms();
+                        let timeout_kind = if budget.is_wall_cap_exceeded() {
+                            "wall_clock_cap"
+                        } else {
+                            "execution_budget"
+                        };
+                        crate::shared::logger::log_warn(
+                            &task_id,
+                            "ai_agent::pipeline",
+                            &format!(
+                                "Timeout: {timeout_kind} execUsedMs={exec_ms} waitUsedMs={wait_ms} hitlPausedMs={hitl_ms}"
+                            ),
+                        );
                         let _ = deps.webview.clear_ai_overlays(&current_tab_id).await;
                         if let Some(cur_step) = active_plan_steps.get(plan_step_idx) {
                             stopped_step_id = Some(cur_step.id.clone());
@@ -1296,20 +1326,34 @@ pub(super) async fn run_task_pipeline(
                         return;
                     }
 
+                    let plan_badge = if is_plan && !active_plan_steps.is_empty() {
+                        Some(format!(
+                            "{}/{}",
+                            (plan_step_idx + 1).min(active_plan_steps.len()),
+                            active_plan_steps.len()
+                        ))
+                    } else {
+                        None
+                    };
+                    let _ = deps
+                        .webview
+                        .update_ai_cursor_status(&current_tab_id, "읽는 중…", plan_badge.as_deref())
+                        .await;
                     match execute_agent_tool(
                         &deps,
                         &task_id,
                         &req.session_id,
                         &mut current_tab_id,
                         &mut allowed_tabs,
-                        all_settings.settings.autonomous_default,
+                        execution_mode,
+                        &mut auto_approve_reversible_host,
+                        plan_badge.as_deref(),
                         can_vision_fallback,
                         tool_step_count,
                         max_tool_steps,
                         &tool_call,
                         &mut cancel_rx,
-                        &mut active_elapsed,
-                        max_loop_duration,
+                        &mut budget,
                     )
                     .await
                     {

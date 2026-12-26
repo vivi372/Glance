@@ -1,5 +1,5 @@
 import { useCallback } from 'react';
-import type { AiSendMessageRequest } from '../../../shared/types/ipc';
+import type { AiSendMessageRequest, ExecutionMode } from '../../../shared/types/ipc';
 import { aiOverlayApi } from '../api/aiOverlayApi';
 import { useAiOverlayStore } from '../store/aiOverlayStore';
 
@@ -10,10 +10,12 @@ export function useAiCommandBar() {
   const session = useAiOverlayStore((s) => s.session);
   const isConfigured = useAiOverlayStore((s) => s.isConfigured);
   const isAutonomous = useAiOverlayStore((s) => s.isAutonomous);
+  const executionMode = useAiOverlayStore((s) => s.executionMode);
   const activeTaskId = useAiOverlayStore((s) => s.activeTaskId);
   const lastSentRequest = useAiOverlayStore((s) => s.lastSentRequest);
   const hydrateSession = useAiOverlayStore((s) => s.hydrateSession);
   const setAutonomous = useAiOverlayStore((s) => s.setAutonomous);
+  const setExecutionModeState = useAiOverlayStore((s) => s.setExecutionMode);
   const setActiveTaskId = useAiOverlayStore((s) => s.setActiveTaskId);
   const setLastSentRequest = useAiOverlayStore((s) => s.setLastSentRequest);
   const setOverlayState = useAiOverlayStore((s) => s.setOverlayState);
@@ -22,7 +24,7 @@ export function useAiCommandBar() {
 
   const refreshSession = useCallback(async () => {
     const res = await aiOverlayApi.getActiveSession();
-    hydrateSession(res.session, res.isConfigured, res.isAutonomous);
+    hydrateSession(res.session, res.isConfigured, res.isAutonomous, res.executionMode);
     return res;
   }, [hydrateSession]);
 
@@ -34,11 +36,26 @@ export function useAiCommandBar() {
 
   const setAutonomousMode = useCallback(
     async (enabled: boolean) => {
-      const res = await aiOverlayApi.setAutonomousMode({ enabled });
+      const mode: ExecutionMode = enabled ? 'autonomous' : 'confirm';
+      const res = await aiOverlayApi.setAutonomousMode({ enabled, executionMode: mode });
       setAutonomous(res.enabled);
+      setExecutionModeState(res.executionMode ?? mode);
       return res.enabled;
     },
-    [setAutonomous],
+    [setAutonomous, setExecutionModeState],
+  );
+
+  const setExecutionMode = useCallback(
+    async (mode: ExecutionMode) => {
+      const res = await aiOverlayApi.setAutonomousMode({
+        enabled: mode !== 'confirm',
+        executionMode: mode,
+      });
+      const resolved = res.executionMode ?? mode;
+      setExecutionModeState(resolved);
+      return resolved;
+    },
+    [setExecutionModeState],
   );
 
   const grantSensitiveOverride = useCallback(
@@ -57,7 +74,7 @@ export function useAiCommandBar() {
       let currentSessionId = session?.id;
       if (!currentSessionId) {
         const fetched = await aiOverlayApi.getActiveSession();
-        hydrateSession(fetched.session, fetched.isConfigured, fetched.isAutonomous);
+        hydrateSession(fetched.session, fetched.isConfigured, fetched.isAutonomous, fetched.executionMode);
         currentSessionId = fetched.session.id;
       }
 
@@ -100,10 +117,12 @@ export function useAiCommandBar() {
     session,
     isConfigured,
     isAutonomous,
+    executionMode,
     activeTaskId,
     refreshSession,
     resetSession,
     setAutonomousMode,
+    setExecutionMode,
     grantSensitiveOverride,
     sendMessage,
     retryLastMessage,

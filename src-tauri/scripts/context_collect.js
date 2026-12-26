@@ -307,7 +307,7 @@
     let curDoc = document;
     let curX = x;
     let curY = y;
-    let el = curDoc.elementFromPoint(curX, curY);
+    let el = curDoc.elementFromPoint ? curDoc.elementFromPoint(curX, curY) : null;
     for (let depth = 0; depth < 16 && el; depth++) {
       if (el.shadowRoot && typeof el.shadowRoot.elementFromPoint === 'function') {
         const shadowEl = el.shadowRoot.elementFromPoint(curX, curY);
@@ -355,6 +355,22 @@
     if (el.readOnly) states.push('readonly');
     if (el.required) states.push('required');
     return states.length > 0 ? states.join(',') : undefined;
+  }
+
+  function inferFormHint(el) {
+    const form = el.closest?.('form');
+    if (!form) return undefined;
+    const parts = [];
+    const role = (form.getAttribute('role') || '').trim();
+    const aria = (form.getAttribute('aria-label') || '').trim();
+    const id = (form.id || '').trim();
+    const cls = typeof form.className === 'string' ? form.className.trim() : '';
+    if (role) parts.push(`role=${role}`);
+    if (aria) parts.push(`aria=${aria}`);
+    if (id) parts.push(`id=${id}`);
+    if (cls) parts.push(`class=${cls}`);
+    const joined = parts.join(' ').trim();
+    return joined ? joined.slice(0, 120) : undefined;
   }
 
   function collectVisibleViewportText() {
@@ -447,6 +463,7 @@
           framePath: fullPath,
           landmark: inferLandmark(el, framePath),
           state: inferElementState(el),
+          formHint: inferFormHint(el),
           bounds: {
             x: Math.round(offsetX + rect.left),
             y: Math.round(offsetY + rect.top),

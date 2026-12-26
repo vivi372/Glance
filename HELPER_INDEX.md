@@ -20,6 +20,7 @@
 | `domains::context::service` | `ContextReaderService`, `ContextService`, `resize_to_vision_jpeg`, `crop_region_jpeg` | 리더 모드(12,000자), DOM(150개)·DOM Diff 수집, 비전 리사이즈(1280px JPEG 80%)·크롭·인메모리 썸네일 캐시 |
 | `domains::browser::service` | `resolve_navigation_input` | `glance://*`, `http(s)`, 기본 검색엔진 URL 판별 및 비허용 스킴 차단 |
 | `domains::ai_agent::service::coordinate_mapper` | `CoordinateMapper` | 비전 캡처 이미지 픽셀 좌표를 DPI·뷰포트 CSS 논리 좌표(`pane_offset` 예약)로 단일 정규화 변환 |
+| `domains::ai_agent::service::budget_tracker` | `TaskBudgetTracker` | 실행(120초)·대기(90초)·HITL 일시정지(미차감)·전체 상한(420초) 3중 타이머 예산 독립 추적 |
 | `scripts/context_collect.js` | `traverseAccessibleRoots`, `resolveAiElement`, `deepElementFromPoint`, `collectQaDiagnostics` | 동일 출처 `iframe`·Open Shadow DOM 재귀 순회, 보안 마스킹/민감 감지 공유, SPA 재탐색·좌표 관통 및 QA 콘솔/오버플로우 수집 |
 
 ## Frontend (`src/shared/`)

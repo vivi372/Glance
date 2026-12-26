@@ -162,11 +162,46 @@ export function AiFloatingOverlay({
     setProtectedOneTimeAllowed(true);
   };
 
+  const [afkConfirmOpen, setAfkConfirmOpen] = useState(false);
+  const executionMode = bindings?.aiOverlay?.executionMode ?? (bindings?.aiOverlay?.isAutonomous ? 'autonomous' : 'confirm');
+
   const handleToggleAutonomousClick = () => {
-    if (isTauriAi) {
-      void bindings.aiOverlay.onSetAutonomousMode(!bindings.aiOverlay.isAutonomous);
+    if (!isTauriAi) return;
+    if (executionMode === 'confirm') {
+      setAfkConfirmOpen(false);
+      if (bindings.aiOverlay.onSetExecutionMode) {
+        void bindings.aiOverlay.onSetExecutionMode('autonomous');
+      } else {
+        void bindings.aiOverlay.onSetAutonomousMode(true);
+      }
+      return;
+    }
+    if (executionMode === 'autonomous') {
+      setAfkConfirmOpen(true);
+      return;
+    }
+    // 완전 자동에서 재클릭 시 확인 배너 없이 바로 확인 후 실행으로 순환
+    setAfkConfirmOpen(false);
+    if (bindings.aiOverlay.onSetExecutionMode) {
+      void bindings.aiOverlay.onSetExecutionMode('confirm');
+    } else {
+      void bindings.aiOverlay.onSetAutonomousMode(false);
     }
   };
+
+  const handleConfirmFullAuto = () => {
+    setAfkConfirmOpen(false);
+    if (bindings?.aiOverlay?.onSetExecutionMode) {
+      void bindings.aiOverlay.onSetExecutionMode('full_auto_afk');
+    }
+  };
+
+  const executionModeLabel =
+    executionMode === 'full_auto_afk'
+      ? '완전 자동'
+      : executionMode === 'autonomous'
+        ? '단순 자동'
+        : '확인 후 실행';
 
   const handleRevisePlanClick = () => {
     if (isTauriAi) {
@@ -265,6 +300,11 @@ export function AiFloatingOverlay({
                   onMouseDown={(e) => e.stopPropagation()}
                   className="flex items-center gap-1 shrink-0"
                 >
+                  {executionMode === 'full_auto_afk' && (
+                    <span className="h-5 px-2 rounded-full bg-amber-500/20 text-amber-300 text-[10.5px] font-semibold inline-flex items-center">
+                      완전 자동 실행 중
+                    </span>
+                  )}
                   {isRunningPlan && (
                     <button
                       onClick={() => setStatusChecklistOpen((v: any) => !v)}
@@ -645,10 +685,10 @@ export function AiFloatingOverlay({
                         {isTauriAi && (
                           <button
                             onClick={handleToggleAutonomousClick}
-                            title="실행 모드 전환"
+                            title="실행 모드 전환 (확인 후 실행 → 단순 자동 → 완전 자동)"
                             className="h-7 px-2.5 rounded-full bg-[var(--bg-subtle)] hover:bg-[var(--ring-subtle)] text-[11px] font-medium text-[var(--text-primary)]"
                           >
-                            {bindings.aiOverlay.isAutonomous ? '자율 실행' : '확인 후 실행'}
+                            {executionModeLabel}
                           </button>
                         )}
                         {showProtectedBadge && (
@@ -685,6 +725,28 @@ export function AiFloatingOverlay({
                         </button>
                       </div>
                     </div>
+
+                    {afkConfirmOpen && (
+                      <div className="mt-2 px-2.5 py-1.5 rounded-lg bg-amber-500/15 border border-amber-500/30 flex items-center justify-between gap-2 text-[11px]">
+                        <span className="text-[var(--text-primary)]">
+                          결제·삭제 등 고위험 동작도 승인 없이 자동 실행됩니다. 완전 자동 모드를 켤까요?
+                        </span>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            onClick={handleConfirmFullAuto}
+                            className="h-6 px-2 rounded-md bg-amber-500 text-white font-medium"
+                          >
+                            활성화
+                          </button>
+                          <button
+                            onClick={() => setAfkConfirmOpen(false)}
+                            className="h-6 px-2 rounded-md bg-[var(--bg-subtle)] text-[var(--text-primary)]"
+                          >
+                            취소
+                          </button>
+                        </div>
+                      </div>
+                    )}
                   </div>
                 )}
 

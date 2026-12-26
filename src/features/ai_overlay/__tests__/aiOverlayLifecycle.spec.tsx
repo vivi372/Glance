@@ -276,7 +276,7 @@ describe('ai_overlay lifecycle integration', () => {
       await bar.abortTask();
       await bar.resetSession();
     });
-    expect(autoSpy).toHaveBeenCalledWith({ enabled: true });
+    expect(autoSpy).toHaveBeenCalledWith({ enabled: true, executionMode: 'autonomous' });
     expect(overrideSpy).toHaveBeenCalledWith({ tabId: 'tab-1' });
     expect(interviewSpy).toHaveBeenCalledWith({ taskId: 'task-9', answers: { q1: 'A' } });
     expect(planSpy).toHaveBeenCalledWith({

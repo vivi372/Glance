@@ -205,6 +205,7 @@ pub(super) fn handle_glance_cmd_navigation(nav_url: &Url, ctx: &NavCmdContext) {
             let mut decision: Option<String> = None;
             let mut modified_text: Option<String> = None;
             let mut reject_reason: Option<String> = None;
+            let mut auto_approve_rev = false;
             for (k, v) in nav_url.query_pairs() {
                 match k.as_ref() {
                     "token" => token = Some(v.into_owned()),
@@ -213,6 +214,9 @@ pub(super) fn handle_glance_cmd_navigation(nav_url: &Url, ctx: &NavCmdContext) {
                     "decision" => decision = Some(v.into_owned()),
                     "modifiedText" => modified_text = Some(v.into_owned()),
                     "rejectReason" => reject_reason = Some(v.into_owned()),
+                    "autoApproveReversible" => {
+                        auto_approve_rev = matches!(v.as_ref(), "1" | "true");
+                    }
                     _ => {}
                 }
             }
@@ -220,8 +224,13 @@ pub(super) fn handle_glance_cmd_navigation(nav_url: &Url, ctx: &NavCmdContext) {
                 if let (Some(tid), Some(aid), Some(dec), Ok(guard)) =
                     (task_id, action_id, decision, ctx.hooks.read())
                 {
+                    let eff_dec = if dec == "approve" && auto_approve_rev {
+                        "approve_auto"
+                    } else {
+                        dec.as_str()
+                    };
                     if let Some(hooks) = guard.as_ref() {
-                        hooks.on_hitl_resolved(&tid, &aid, &dec, modified_text, reject_reason);
+                        hooks.on_hitl_resolved(&tid, &aid, eff_dec, modified_text, reject_reason);
                     }
                 }
             }

@@ -443,6 +443,7 @@ export function AiOverlayWindowApp() {
         activeTaskId: aiOverlayState.activeTaskId,
         isConfigured: aiOverlayState.isConfigured,
         isAutonomous: aiOverlayState.isAutonomous,
+        executionMode: aiOverlayState.executionMode,
         overlayState: aiOverlayState.overlayState,
         protectionReason: pageProtection.reason || aiOverlayState.protectionReason,
         switchedModel: aiOverlayState.switchedModel,
@@ -476,6 +477,8 @@ export function AiOverlayWindowApp() {
           });
         },
         onSetAutonomousMode: (enabled) => void aiCommandBar.setAutonomousMode(enabled),
+        onSetExecutionMode: (mode: Parameters<typeof aiCommandBar.setExecutionMode>[0]) =>
+          void aiCommandBar.setExecutionMode(mode),
         onRetryLastMessage: () => void aiCommandBar.retryLastMessage(),
         onOpenSettings: () => void launcher.openInternalTab('settings'),
         onSetOverlayState: (state) => {

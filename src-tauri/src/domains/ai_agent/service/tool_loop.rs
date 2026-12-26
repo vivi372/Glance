@@ -3,14 +3,17 @@ use std::time::Duration;
 use tokio::sync::{oneshot, watch};
 use uuid::Uuid;
 
+use super::budget_tracker::{TaskBudgetTracker, HITL_SINGLE_WAIT_CAP};
 use super::coordinate_mapper::CoordinateMapper;
 use super::pipeline::{find_tab_meta, wait_cancel, PipelineDeps};
 use super::{
     emit_status, AiCursorMovedEvent, AiToolStepEvent, HitlApprovalRequestedEvent,
     HitlResolutionInput, ParsedToolCall, TabLineage, DOM_STABILIZE_MS,
 };
-use crate::clients::webview::{DomActionRequest, HitlCursorCoord, HitlPopoverRequest, RawDomElement};
-use crate::domains::security::service::ToolGateDecision;
+use crate::clients::webview::{
+    DomActionRequest, ElementBounds, FailureKind, HitlCursorCoord, HitlPopoverRequest, RawDomElement,
+};
+use crate::domains::security::service::{ExecutionMode, RiskTier, ToolGateDecision};
 use crate::shared::error::{AppError, AppResult};
 
 pub(super) enum ToolStepOutcome {
@@ -154,13 +157,18 @@ async fn wait_for_hitl_approval(
     target_tag: &str,
     target_label: &str,
     coord: HitlCursorCoord,
+    target_bounds: Option<ElementBounds>,
+    plan_badge: Option<&str>,
     input_value: Option<String>,
     forced_by_security: bool,
     security_reason: Option<String>,
+    risk_tier: RiskTier,
+    budget: &mut TaskBudgetTracker,
     cancel_rx: &mut watch::Receiver<bool>,
 ) -> Option<HitlResolutionInput> {
     let action_id = Uuid::new_v4().to_string();
     let hitl_started = std::time::Instant::now();
+    budget.enter_hitl();
     crate::shared::logger::log_info(
         task_id,
         "ai_agent::tool_loop",
@@ -171,7 +179,15 @@ async fn wait_for_hitl_approval(
     );
     let _ = deps
         .webview
-        .show_ai_cursor(tab_id, coord.x, coord.y, "move", Some(target_label))
+        .show_ai_cursor_with_glow(
+            tab_id,
+            coord.x,
+            coord.y,
+            "move",
+            Some(target_label),
+            target_bounds,
+            plan_badge,
+        )
         .await;
     deps.emitter.emit_cursor_moved(AiCursorMovedEvent {
         task_id: task_id.to_string(),
@@ -192,6 +208,11 @@ async fn wait_for_hitl_approval(
         None,
     );
 
+    let tier_label = match risk_tier {
+        RiskTier::SafeRead => "tier1",
+        RiskTier::ReversibleWrite => "tier2",
+        RiskTier::SensitiveWrite => "tier3",
+    };
     let popover = HitlPopoverRequest {
         task_id: task_id.to_string(),
         action_id: action_id.clone(),
@@ -203,6 +224,7 @@ async fn wait_for_hitl_approval(
         input_value: input_value.clone(),
         forced_by_security,
         security_reason: security_reason.clone(),
+        risk_tier: Some(tier_label.to_string()),
     };
     let _ = deps.webview.show_hitl_popover(tab_id, popover).await;
 
@@ -226,8 +248,10 @@ async fn wait_for_hitl_approval(
 
     let result = tokio::select! {
         _ = wait_cancel(cancel_rx) => None,
+        _ = tokio::time::sleep(HITL_SINGLE_WAIT_CAP) => None,
         res = hrx => res.ok(),
     };
+    budget.exit_hitl();
     let decision_label = match result.as_ref() {
         Some(r) if r.decision == "reject" => "rejected",
         Some(_) => "approved",
@@ -598,6 +622,26 @@ pub(super) fn resolve_closed_tab_fallback_id(
         })
 }
 
+/// Tier 3 대상 또는 체크박스·라디오·제출 버튼에 대한 `NoDomEffect` 자동 비전 재클릭을 금지합니다.
+pub(super) fn is_no_dom_effect_reclick_forbidden(
+    tier: RiskTier,
+    matched_el: Option<&RawDomElement>,
+) -> bool {
+    if matches!(tier, RiskTier::SensitiveWrite) {
+        return true;
+    }
+    if let Some(el) = matched_el {
+        let it = el.input_type.as_deref().unwrap_or("").to_ascii_lowercase();
+        let role = el.role.as_deref().unwrap_or("").to_ascii_lowercase();
+        if matches!(it.as_str(), "checkbox" | "radio" | "submit")
+            || matches!(role.as_str(), "checkbox" | "radio")
+        {
+            return true;
+        }
+    }
+    false
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn execute_agent_tool(
     deps: &PipelineDeps,
@@ -605,16 +649,16 @@ pub(super) async fn execute_agent_tool(
     session_id: &str,
     current_tab_id: &mut String,
     allowed_tabs: &mut HashMap<String, TabLineage>,
-    autonomous_mode: bool,
+    execution_mode: ExecutionMode,
+    auto_approve_reversible_host: &mut Option<String>,
+    plan_badge: Option<&str>,
     can_vision_fallback: bool,
     step: usize,
     max_steps: usize,
     call: &ParsedToolCall,
     cancel_rx: &mut watch::Receiver<bool>,
-    active_elapsed: &mut Duration,
-    max_loop_duration: Duration,
+    budget: &mut TaskBudgetTracker,
 ) -> AppResult<ToolStepOutcome> {
-    let step_started = tokio::time::Instant::now();
     let tool = call.tool.trim();
     let args = &call.args;
 
@@ -683,30 +727,41 @@ pub(super) async fn execute_agent_tool(
         tool == "click_element" && args.get("aiId").is_none() && args.get("x").is_some();
 
     let allowed_tab_ids: Vec<String> = allowed_tabs.keys().cloned().collect();
-    let mut gate = deps
+    let is_external_derived = allowed_tabs
+        .get(current_tab_id)
+        .map(|l| l.is_external_domain)
+        .unwrap_or(false);
+    let current_host = current_page_url
+        .as_deref()
+        .map(extract_host_lower)
+        .unwrap_or_default();
+    let session_auto_approve = auto_approve_reversible_host
+        .as_deref()
+        .is_some_and(|h| !h.is_empty() && h == current_host && !is_external_derived);
+    let gate_outcome = deps
         .security
-        .evaluate_tool_gate(
+        .evaluate_tool_gate_tiered(
             tool,
             &target_label,
             target_url,
             current_page_url.as_deref(),
             is_coord_click,
-            autonomous_mode,
+            execution_mode,
+            session_auto_approve,
+            is_external_derived,
+            matched_el.map(|e| e.tag.as_str()),
+            target_input_type.as_deref(),
+            matched_el.and_then(|e| e.form_hint.as_deref()),
             &allowed_tab_ids,
             target_tab_id,
         )
         .await?;
-    let is_external_derived = allowed_tabs
-        .get(current_tab_id)
-        .map(|l| l.is_external_domain)
-        .unwrap_or(false);
-    if matches!(gate, ToolGateDecision::Allowed) {
-        if let Some(forced_gate) = deps
-            .security
-            .check_external_derived_tab_gate(tool, is_external_derived)
-        {
-            gate = forced_gate;
-        }
+    if gate_outcome.auto_approved_by_afk && matches!(gate_outcome.tier, RiskTier::SensitiveWrite) {
+        crate::shared::logger::log_info(
+            task_id,
+            "ai_agent::tool_loop",
+            &format!("autoApprovedByAfk=true tool={tool} label={target_label}"),
+        );
     }
 
     deps.emitter.emit_tool_step(AiToolStepEvent {
@@ -743,7 +798,7 @@ pub(super) async fn execute_agent_tool(
     if let ToolGateDecision::RequireHitl {
         forced_by_security,
         security_reason,
-    } = gate
+    } = gate_outcome.decision
     {
         let coord = resolve_hitl_cursor_coord(matched_el, args);
         let initial_input_val = if tool == "select_option" {
@@ -751,8 +806,6 @@ pub(super) async fn execute_agent_tool(
         } else {
             effective_text.clone()
         };
-        // HITL 무기한 대기 시간은 전체 루프 실행 타임아웃(90s/180s)에 합산하지 않음
-        *active_elapsed += step_started.elapsed();
         let Some(resolution) = wait_for_hitl_approval(
             deps,
             task_id,
@@ -762,9 +815,13 @@ pub(super) async fn execute_agent_tool(
             &target_tag,
             &target_label,
             coord,
+            matched_el.and_then(|e| e.bounds.clone()),
+            plan_badge,
             initial_input_val,
             forced_by_security,
             security_reason,
+            gate_outcome.tier,
+            budget,
             cancel_rx,
         )
         .await
@@ -786,6 +843,14 @@ pub(super) async fn execute_agent_tool(
             });
             return Ok(ToolStepOutcome::Continue(format!("사용자 거절: {reason}")));
         }
+        // Rust 이중 검증: 실제 Tier 2 카드일 때만 세션 자동 승인 활성화
+        if resolution.auto_approve_reversible
+            && matches!(gate_outcome.tier, RiskTier::ReversibleWrite)
+            && !is_external_derived
+            && !current_host.is_empty()
+        {
+            *auto_approve_reversible_host = Some(current_host.clone());
+        }
         if let Some(mod_txt) = resolution.modified_text {
             if tool == "select_option" {
                 effective_value = Some(mod_txt);
@@ -795,10 +860,6 @@ pub(super) async fn execute_agent_tool(
         }
     }
 
-    let mut exec_started = tokio::time::Instant::now();
-    let calc_remaining = |elapsed: Duration, started: tokio::time::Instant| {
-        max_loop_duration.saturating_sub(elapsed + started.elapsed())
-    };
     emit_status(
         &deps.emitter,
         task_id,
@@ -937,10 +998,26 @@ pub(super) async fn execute_agent_tool(
                     "이전 페이지 히스토리가 없습니다".to_string(),
                 ));
             }
+            let _ = deps
+                .webview
+                .update_ai_cursor_status(current_tab_id, "로딩 대기 중…", plan_badge)
+                .await;
+            budget.enter_wait();
+            if budget.is_wait_exhausted() {
+                budget.exit_wait();
+                return Ok(ToolStepOutcome::Continue("대기 예산 소진".to_string()));
+            }
             let wait_start = tokio::time::Instant::now();
             while wait_start.elapsed() < Duration::from_millis(2500) {
+                if budget.is_wait_exhausted() {
+                    budget.exit_wait();
+                    return Ok(ToolStepOutcome::Continue("대기 예산 소진".to_string()));
+                }
                 tokio::select! {
-                    _ = wait_cancel(cancel_rx) => return Ok(ToolStepOutcome::Aborted),
+                    _ = wait_cancel(cancel_rx) => {
+                        budget.exit_wait();
+                        return Ok(ToolStepOutcome::Aborted);
+                    }
                     _ = tokio::time::sleep(Duration::from_millis(150)) => {}
                 }
                 if let Some(meta) = find_tab_meta(&deps.browser, current_tab_id).await? {
@@ -950,9 +1027,13 @@ pub(super) async fn execute_agent_tool(
                 }
             }
             tokio::select! {
-                _ = wait_cancel(cancel_rx) => return Ok(ToolStepOutcome::Aborted),
+                _ = wait_cancel(cancel_rx) => {
+                    budget.exit_wait();
+                    return Ok(ToolStepOutcome::Aborted);
+                }
                 _ = tokio::time::sleep(Duration::from_millis(300)) => {}
             }
+            budget.exit_wait();
             let tab_meta = find_tab_meta(&deps.browser, current_tab_id).await?;
             let (url, title, sleeping) = tab_meta
                 .map(|t| (t.url, t.title, t.is_sleeping))
@@ -1120,6 +1201,16 @@ pub(super) async fn execute_agent_tool(
             Ok(ToolStepOutcome::Continue(sanitized))
         }
         "scroll" | "wait_for" => {
+            if tool == "wait_for" {
+                let _ = deps
+                    .webview
+                    .update_ai_cursor_status(current_tab_id, "로딩 대기 중…", plan_badge)
+                    .await;
+                if budget.is_wait_exhausted() {
+                    return Ok(ToolStepOutcome::Continue("대기 예산 소진".to_string()));
+                }
+                budget.enter_wait();
+            }
             let req = DomActionRequest {
                 tool_name: tool.to_string(),
                 ai_id: args.get("aiId").and_then(|v| v.as_str()).map(ToString::to_string),
@@ -1133,18 +1224,29 @@ pub(super) async fn execute_agent_tool(
                 amount: args.get("amount").and_then(|v| v.as_i64()).map(|v| v as i32),
                 ..Default::default()
             };
-            let Some(res) = run_dom_action_with_limits(
+            let action_limit = if tool == "wait_for" {
+                budget.remaining_wait()
+            } else {
+                budget.remaining_exec()
+            };
+            let res_opt = run_dom_action_with_limits(
                 deps,
                 current_tab_id,
                 req,
                 cancel_rx,
-                calc_remaining(*active_elapsed, exec_started),
+                action_limit,
             )
-            .await?
-            else {
+            .await?;
+            if tool == "wait_for" {
+                budget.exit_wait();
+            }
+            let Some(res) = res_opt else {
                 return Ok(ToolStepOutcome::Aborted);
             };
             if !res.ok {
+                if tool == "wait_for" && budget.is_wait_exhausted() {
+                    return Ok(ToolStepOutcome::Continue("대기 예산 소진".to_string()));
+                }
                 return Err(AppError::ai_inline_tool_failed(
                     res.error.unwrap_or_else(|| "화면 동작에 실패했습니다.".to_string()),
                 ));
@@ -1204,12 +1306,33 @@ pub(super) async fn execute_agent_tool(
                 HashSet::new()
             };
 
+            // 실행 직전 220ms 1.5px 시안 글로우 + 베지어 커서 + 상태 칩 선행 표시
+            let chip_label = if tool == "type_text" {
+                "입력 중…"
+            } else {
+                "클릭 중…"
+            };
+            let act_type = if tool == "type_text" { "type" } else { "click" };
+            let _ = deps
+                .webview
+                .show_ai_cursor_with_glow(
+                    current_tab_id,
+                    resolved_coord.x,
+                    resolved_coord.y,
+                    act_type,
+                    Some(chip_label),
+                    matched_el.and_then(|e| e.bounds.clone()),
+                    plan_badge,
+                )
+                .await;
+
+            let rem = budget.remaining_exec();
             let Some(mut last_res) = run_dom_action_with_limits(
                 deps,
                 current_tab_id,
                 base_req.clone(),
                 cancel_rx,
-                calc_remaining(*active_elapsed, exec_started),
+                rem,
             )
             .await?
             else {
@@ -1218,21 +1341,71 @@ pub(super) async fn execute_agent_tool(
             let mut retry_count = 0;
             while !last_res.ok && retry_count < 2 {
                 retry_count += 1;
+                let fk = last_res.failure_kind;
+                let _ = deps
+                    .webview
+                    .update_ai_cursor_status(current_tab_id, "대안 탐색 중…", plan_badge)
+                    .await;
                 deps.emitter.emit_tool_step(AiToolStepEvent {
                     task_id: task_id.to_string(),
                     step,
                     max_steps,
                     tool_name: tool.to_string(),
                     status: "retrying".to_string(),
-                    detail: Some(format!("DOM 재탐색 {retry_count}/2")),
+                    detail: Some(format!("실패 원인({fk:?}) 재시도 {retry_count}/2")),
                 });
-                let _ = deps.webview.collect_dom_context(current_tab_id).await;
+
+                match fk {
+                    Some(FailureKind::ElementNotFound) => {
+                        let _ = deps.webview.collect_dom_context(current_tab_id).await;
+                        // ElementNotFound는 헛클릭 대신 즉시 Fresh DOM 수집 후 LLM에 갱신 목록 전달
+                        if retry_count >= 1 {
+                            break;
+                        }
+                    }
+                    Some(FailureKind::OccludedOrDisabled) => {
+                        if let Some(ref aid) = base_req.ai_id {
+                            let scroll_req = DomActionRequest {
+                                tool_name: "scroll".to_string(),
+                                ai_id: Some(aid.clone()),
+                                ..Default::default()
+                            };
+                            let rem_s = budget.remaining_exec();
+                            let _ = run_dom_action_with_limits(
+                                deps,
+                                current_tab_id,
+                                scroll_req,
+                                cancel_rx,
+                                rem_s,
+                            )
+                            .await?;
+                        }
+                        budget.enter_wait();
+                        tokio::select! {
+                            _ = wait_cancel(cancel_rx) => {
+                                budget.exit_wait();
+                                return Ok(ToolStepOutcome::Aborted);
+                            }
+                            _ = tokio::time::sleep(Duration::from_millis(500)) => {}
+                        }
+                        budget.exit_wait();
+                    }
+                    Some(FailureKind::NoDomEffect) => {
+                        // NoDomEffect는 DOM 반복 클릭 대신 비전 폴백(+1) 또는 안전 보고로 분기
+                        break;
+                    }
+                    None => {
+                        let _ = deps.webview.collect_dom_context(current_tab_id).await;
+                    }
+                }
+
+                let rem_next = budget.remaining_exec();
                 let Some(next_res) = run_dom_action_with_limits(
                     deps,
                     current_tab_id,
                     base_req.clone(),
                     cancel_rx,
-                    calc_remaining(*active_elapsed, exec_started),
+                    rem_next,
                 )
                 .await?
                 else {
@@ -1241,7 +1414,14 @@ pub(super) async fn execute_agent_tool(
                 last_res = next_res;
             }
 
-            if !last_res.ok && can_vision_fallback {
+            let no_dom_effect_forbidden = matches!(last_res.failure_kind, Some(FailureKind::NoDomEffect))
+                && is_no_dom_effect_reclick_forbidden(gate_outcome.tier, matched_el);
+
+            if !last_res.ok
+                && can_vision_fallback
+                && !matches!(last_res.failure_kind, Some(FailureKind::ElementNotFound))
+                && !no_dom_effect_forbidden
+            {
                 let vision_jpeg = deps
                     .context
                     .capture_vision_jpeg(current_tab_id)
@@ -1298,13 +1478,18 @@ pub(super) async fn execute_agent_tool(
                 };
                 let gate_fb = deps
                     .security
-                    .evaluate_tool_gate(
+                    .evaluate_tool_gate_tiered(
                         "click_element",
                         &target_label,
                         None,
                         current_page_url.as_deref(),
                         true,
-                        autonomous_mode,
+                        execution_mode,
+                        false,
+                        is_external_derived,
+                        matched_el.map(|e| e.tag.as_str()),
+                        target_input_type.as_deref(),
+                        matched_el.and_then(|e| e.form_hint.as_deref()),
                         &allowed_tab_ids,
                         None,
                     )
@@ -1312,9 +1497,8 @@ pub(super) async fn execute_agent_tool(
                 if let ToolGateDecision::RequireHitl {
                     forced_by_security,
                     security_reason,
-                } = gate_fb
+                } = gate_fb.decision
                 {
-                    *active_elapsed += exec_started.elapsed();
                     let Some(res_fb) = wait_for_hitl_approval(
                         deps,
                         task_id,
@@ -1325,8 +1509,12 @@ pub(super) async fn execute_agent_tool(
                         &target_label,
                         coord.clone(),
                         None,
+                        plan_badge,
+                        None,
                         forced_by_security,
                         security_reason,
+                        gate_fb.tier,
+                        budget,
                         cancel_rx,
                     )
                     .await
@@ -1339,7 +1527,6 @@ pub(super) async fn execute_agent_tool(
                             .unwrap_or_else(|| "사용자가 좌표 클릭을 거절했습니다.".to_string());
                         return Ok(ToolStepOutcome::Continue(format!("사용자 거절: {reason}")));
                     }
-                    exec_started = tokio::time::Instant::now();
                 }
 
                 deps.emitter.emit_tool_step(AiToolStepEvent {
@@ -1365,12 +1552,13 @@ pub(super) async fn execute_agent_tool(
                     y: Some(coord.y),
                     ..Default::default()
                 };
+                let rem_fb = budget.remaining_exec();
                 let Some(fb_res) = run_dom_action_with_limits(
                     deps,
                     current_tab_id,
                     coord_req,
                     cancel_rx,
-                    calc_remaining(*active_elapsed, exec_started),
+                    rem_fb,
                 )
                 .await?
                 else {
@@ -1389,6 +1577,25 @@ pub(super) async fn execute_agent_tool(
                         "외부 도메인(Cross-Origin) iframe 내부 요소는 보안상 직접 제어할 수 없습니다. 해당 영역을 직접 조작하거나 다른 작업을 선택해 주세요.".to_string(),
                     ));
                 }
+                if let Some(FailureKind::OccludedOrDisabled) = last_res.failure_kind {
+                    let b_tag = last_res.blocker_tag.as_deref().unwrap_or("unknown");
+                    let b_txt = last_res.blocker_text.as_deref().unwrap_or("");
+                    return Ok(ToolStepOutcome::Continue(format!(
+                        "요소가 가려져 있거나 비활성화 상태입니다(OccludedOrDisabled). 차단 요소=<{b_tag}> {b_txt} — 선행 조작(모달 닫기, 체크박스 체크 등)을 먼저 진행하세요."
+                    )));
+                }
+                if let Some(FailureKind::NoDomEffect) = last_res.failure_kind {
+                    return Ok(ToolStepOutcome::Continue(
+                        "클릭/입력 후 350ms 동안 화면 변화가 감지되지 않았습니다(NoDomEffect). 다른 대안 요소를 찾거나 사용자에게 안내하세요."
+                            .to_string(),
+                    ));
+                }
+                if let Some(FailureKind::ElementNotFound) = last_res.failure_kind {
+                    return Ok(ToolStepOutcome::Continue(
+                        "대상 요소를 찾을 수 없어 최신 화면 요소를 다시 수집했습니다(ElementNotFound). 갱신된 aiId로 다시 시도하세요."
+                            .to_string(),
+                    ));
+                }
                 deps.emitter.emit_tool_step(AiToolStepEvent {
                     task_id: task_id.to_string(),
                     step,
@@ -1405,10 +1612,17 @@ pub(super) async fn execute_agent_tool(
             }
 
             if let (Some(cx), Some(cy)) = (last_res.x, last_res.y) {
-                let act_type = if tool == "type_text" { "type" } else { "click" };
                 let _ = deps
                     .webview
-                    .show_ai_cursor(current_tab_id, cx, cy, act_type, Some(&target_label))
+                    .show_ai_cursor_with_glow(
+                        current_tab_id,
+                        cx,
+                        cy,
+                        act_type,
+                        Some(chip_label),
+                        matched_el.and_then(|e| e.bounds.clone()),
+                        plan_badge,
+                    )
                     .await;
                 deps.emitter.emit_cursor_moved(AiCursorMovedEvent {
                     task_id: task_id.to_string(),
@@ -1433,7 +1647,6 @@ pub(super) async fn execute_agent_tool(
 
             let combined_diff_text = format!("{} {}", diff.summary, diff.new_alerts.join(" "));
             if let Some(blocker) = detect_unexpected_blocker_text(&combined_diff_text) {
-                *active_elapsed += exec_started.elapsed();
                 return Ok(ToolStepOutcome::UnexpectedBlocker(blocker));
             }
 
@@ -1480,7 +1693,14 @@ pub(super) async fn execute_agent_tool(
             Ok(ToolStepOutcome::Continue(summary))
         }
     };
-    *active_elapsed += exec_started.elapsed();
+    let (exec_ms, wait_ms, hitl_ms) = budget.snapshot_ms();
+    crate::shared::logger::log_info(
+        task_id,
+        "ai_agent::tool_loop",
+        &format!(
+            "예산 추적 tool={tool} execUsedMs={exec_ms} waitUsedMs={wait_ms} hitlPausedMs={hitl_ms}"
+        ),
+    );
     outcome
 }
 

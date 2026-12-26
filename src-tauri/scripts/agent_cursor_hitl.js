@@ -14,9 +14,21 @@
   let cursorHost = null;
   let popoverHost = null;
   let activeHitlTaskId = null;
+  let cursorPos = null;
+  let cursorAnimId = null;
+  let targetGlowTimer = null;
 
   function clearOverlays() {
     activeHitlTaskId = null;
+    if (cursorAnimId !== null && typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(cursorAnimId);
+      cursorAnimId = null;
+    }
+    if (targetGlowTimer !== null) {
+      clearTimeout(targetGlowTimer);
+      targetGlowTimer = null;
+    }
+    cursorPos = null;
     if (cursorHost && cursorHost.parentNode) {
       cursorHost.parentNode.removeChild(cursorHost);
     }
@@ -27,77 +39,242 @@
     popoverHost = null;
   }
 
-  function showCursor(x, y, actionType, targetLabel) {
-    if (!cursorHost) {
-      cursorHost = document.createElement('div');
-      cursorHost.style.position = 'fixed';
-      cursorHost.style.inset = '0';
-      cursorHost.style.pointerEvents = 'none';
-      cursorHost.style.zIndex = '2147483645';
-      const shadow = cursorHost.attachShadow({ mode: 'open' });
+  function ensureCursorHost() {
+    if (cursorHost && cursorHost.parentNode) {
+      return cursorHost.shadowRoot;
+    }
+    cursorHost = document.createElement('div');
+    cursorHost.style.position = 'fixed';
+    cursorHost.style.inset = '0';
+    cursorHost.style.pointerEvents = 'none';
+    cursorHost.style.zIndex = '2147483645';
+    const shadow = cursorHost.attachShadow({ mode: 'open' });
 
-      const glow = document.createElement('div');
-      glow.id = 'glance-glow';
-      glow.style.position = 'fixed';
-      glow.style.inset = '0';
-      glow.style.pointerEvents = 'none';
-      glow.style.boxShadow =
-        'inset 0 0 0 1.5px rgba(96, 165, 250, 0.9), inset 0 0 16px rgba(96, 165, 250, 0.35)';
+    const glow = document.createElement('div');
+    glow.id = 'glance-glow';
+    glow.style.position = 'fixed';
+    glow.style.inset = '0';
+    glow.style.pointerEvents = 'none';
+    glow.style.boxShadow =
+      'inset 0 0 0 1.5px rgba(56, 189, 248, 0.72), inset 0 0 14px rgba(59, 130, 246, 0.25)';
 
-      const pointer = document.createElement('div');
-      pointer.id = 'glance-cursor';
-      pointer.style.position = 'fixed';
-      pointer.style.width = '18px';
-      pointer.style.height = '18px';
-      pointer.style.borderRadius = '9999px';
-      pointer.style.background = 'rgba(59, 130, 246, 0.95)';
-      pointer.style.border = '2px solid #ffffff';
-      pointer.style.boxShadow = '0 2px 10px rgba(37, 99, 235, 0.6)';
-      pointer.style.transform = 'translate(-50%, -50%)';
-      pointer.style.transition = 'left 160ms ease, top 160ms ease, transform 120ms ease';
-      pointer.style.pointerEvents = 'none';
+    const targetGlow = document.createElement('div');
+    targetGlow.id = 'glance-target-glow';
+    targetGlow.style.position = 'fixed';
+    targetGlow.style.pointerEvents = 'none';
+    targetGlow.style.borderRadius = '8px';
+    targetGlow.style.border = '1.5px solid rgba(56, 189, 248, 0.96)';
+    targetGlow.style.boxShadow =
+      '0 0 0 1px rgba(59, 130, 246, 0.45), 0 0 14px rgba(56, 189, 248, 0.55)';
+    targetGlow.style.display = 'none';
 
-      const isDark =
-        (window.__GLANCE_RESOLVED_THEME__ || ('__GLANCE_THEME__' === 'dark' ? 'dark' : 'light')) ===
-        'dark';
-      const badge = document.createElement('div');
-      badge.id = 'glance-cursor-label';
-      badge.style.position = 'fixed';
-      badge.style.padding = '2px 8px';
-      badge.style.borderRadius = '6px';
-      badge.style.background = isDark ? '#1A1A19' : '#FFFFFF';
-      badge.style.color = isDark ? '#F4F3EF' : '#141413';
-      badge.style.fontSize = '11px';
-      badge.style.border = isDark
-        ? '1px solid rgba(255,255,255,0.16)'
-        : '1px solid rgba(20,20,19,0.12)';
-      badge.style.pointerEvents = 'none';
-      badge.style.display = 'none';
+    const ripple = document.createElement('div');
+    ripple.id = 'glance-click-ripple';
+    ripple.style.position = 'fixed';
+    ripple.style.width = '18px';
+    ripple.style.height = '18px';
+    ripple.style.borderRadius = '9999px';
+    ripple.style.border = '2px solid rgba(56, 189, 248, 0.95)';
+    ripple.style.transform = 'translate(-50%, -50%) scale(0.4)';
+    ripple.style.opacity = '0';
+    ripple.style.pointerEvents = 'none';
+    ripple.style.transition = 'transform 260ms ease-out, opacity 260ms ease-out';
 
-      shadow.appendChild(glow);
-      shadow.appendChild(pointer);
-      shadow.appendChild(badge);
-      document.documentElement.appendChild(cursorHost);
+    // (0, 0) 핫스팟 정렬 SVG 화살표 포인터
+    const pointer = document.createElement('div');
+    pointer.id = 'glance-cursor';
+    pointer.style.position = 'fixed';
+    pointer.style.width = '24px';
+    pointer.style.height = '24px';
+    pointer.style.transform = 'translate(0, 0)';
+    pointer.style.pointerEvents = 'none';
+    pointer.style.filter = 'drop-shadow(0 2px 6px rgba(37, 99, 235, 0.5))';
+    pointer.innerHTML =
+      '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">' +
+      '<defs><linearGradient id="glanceArrowGrad" x1="0" y1="0" x2="18" y2="20" gradientUnits="userSpaceOnUse">' +
+      '<stop offset="0%" stop-color="#38BDF8"/><stop offset="100%" stop-color="#2563EB"/>' +
+      '</linearGradient></defs>' +
+      '<path d="M0 0L16.5 11.2L9.6 13.1L13.2 20.6L10.3 22L6.7 14.5L1.4 18.6L0 0Z" ' +
+      'fill="url(#glanceArrowGrad)" stroke="#FFFFFF" stroke-width="1.5" stroke-linejoin="round"/>' +
+      '</svg>';
+
+    // 피그마 스타일 마이크로 상태 칩 + @plan 단계 배지
+    const chip = document.createElement('div');
+    chip.id = 'glance-cursor-chip';
+    chip.style.position = 'fixed';
+    chip.style.display = 'none';
+    chip.style.alignItems = 'center';
+    chip.style.gap = '6px';
+    chip.style.padding = '3px 9px';
+    chip.style.borderRadius = '9999px';
+    chip.style.background = 'rgba(20, 20, 22, 0.86)';
+    chip.style.color = '#F4F4F5';
+    chip.style.fontSize = '11px';
+    chip.style.fontWeight = '500';
+    chip.style.border = '1px solid rgba(255, 255, 255, 0.16)';
+    chip.style.boxShadow = '0 4px 14px rgba(0, 0, 0, 0.28)';
+    chip.style.whiteSpace = 'nowrap';
+    chip.style.pointerEvents = 'none';
+
+    const planPill = document.createElement('span');
+    planPill.id = 'glance-cursor-plan';
+    planPill.style.display = 'none';
+    planPill.style.padding = '1px 5px';
+    planPill.style.borderRadius = '9999px';
+    planPill.style.background = 'rgba(56, 189, 248, 0.22)';
+    planPill.style.color = '#7DD3FC';
+    planPill.style.fontSize = '10px';
+    planPill.style.fontWeight = '600';
+
+    const labelSpan = document.createElement('span');
+    labelSpan.id = 'glance-cursor-label';
+    chip.appendChild(planPill);
+    chip.appendChild(labelSpan);
+
+    shadow.appendChild(glow);
+    shadow.appendChild(targetGlow);
+    shadow.appendChild(ripple);
+    shadow.appendChild(pointer);
+    shadow.appendChild(chip);
+    document.documentElement.appendChild(cursorHost);
+    return shadow;
+  }
+
+  function positionChipNear(shadow, x, y, statusText, planBadge) {
+    const chip = shadow.getElementById('glance-cursor-chip');
+    const planPill = shadow.getElementById('glance-cursor-plan');
+    const labelSpan = shadow.getElementById('glance-cursor-label');
+    if (!chip || !labelSpan) return;
+
+    if (planBadge && planPill) {
+      planPill.textContent = String(planBadge);
+      planPill.style.display = 'inline-block';
+    } else if (planPill) {
+      planPill.style.display = 'none';
     }
 
-    const shadow = cursorHost.shadowRoot;
-    const pointer = shadow.getElementById('glance-cursor');
-    const badge = shadow.getElementById('glance-cursor-label');
-    const clampedX = Math.max(8, Math.min(x, window.innerWidth - 8));
-    const clampedY = Math.max(8, Math.min(y, window.innerHeight - 8));
-
-    pointer.style.left = `${clampedX}px`;
-    pointer.style.top = `${clampedY}px`;
-    pointer.style.transform =
-      actionType === 'click' ? 'translate(-50%, -50%) scale(0.82)' : 'translate(-50%, -50%) scale(1)';
-
-    if (targetLabel) {
-      badge.textContent = String(targetLabel).slice(0, 40);
-      badge.style.left = `${Math.min(clampedX + 14, window.innerWidth - 150)}px`;
-      badge.style.top = `${Math.min(clampedY + 14, window.innerHeight - 28)}px`;
-      badge.style.display = 'block';
+    if (statusText) {
+      labelSpan.textContent = String(statusText).slice(0, 42);
+      chip.style.display = 'inline-flex';
+      const flipLeft = x + 160 > window.innerWidth;
+      const flipUp = y + 42 > window.innerHeight;
+      const left = flipLeft ? Math.max(8, x - 140) : Math.min(x + 14, window.innerWidth - 150);
+      const top = flipUp ? Math.max(8, y - 30) : Math.min(y + 14, window.innerHeight - 28);
+      chip.style.left = `${left}px`;
+      chip.style.top = `${top}px`;
     } else {
-      badge.style.display = 'none';
+      chip.style.display = 'none';
+    }
+  }
+
+  function applyCursorCoords(shadow, x, y, statusText, planBadge) {
+    const pointer = shadow.getElementById('glance-cursor');
+    if (pointer) {
+      pointer.style.left = `${x}px`;
+      pointer.style.top = `${y}px`;
+    }
+    positionChipNear(shadow, x, y, statusText, planBadge);
+  }
+
+  function updateCursorStatus(statusText, planBadge) {
+    const shadow = ensureCursorHost();
+    if (!cursorPos) {
+      cursorPos = {
+        x: Math.round((window.innerWidth || 1280) * 0.5),
+        y: 72,
+      };
+    }
+    applyCursorCoords(shadow, cursorPos.x, cursorPos.y, statusText, planBadge);
+  }
+
+  function showCursor(x, y, actionType, targetLabel, targetBounds, planBadge) {
+    const shadow = ensureCursorHost();
+    const targetX = Math.max(4, Math.min(x, (window.innerWidth || 1280) - 4));
+    const targetY = Math.max(4, Math.min(y, (window.innerHeight || 800) - 4));
+
+    if (targetBounds && targetBounds.width > 0 && targetBounds.height > 0) {
+      const targetGlow = shadow.getElementById('glance-target-glow');
+      if (targetGlow) {
+        targetGlow.style.left = `${targetBounds.x}px`;
+        targetGlow.style.top = `${targetBounds.y}px`;
+        targetGlow.style.width = `${targetBounds.width}px`;
+        targetGlow.style.height = `${targetBounds.height}px`;
+        targetGlow.style.display = 'block';
+        if (targetGlowTimer !== null) clearTimeout(targetGlowTimer);
+        targetGlowTimer = setTimeout(() => {
+          targetGlow.style.display = 'none';
+        }, 220);
+      }
+    }
+
+    if (cursorAnimId !== null && typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(cursorAnimId);
+      cursorAnimId = null;
+    }
+
+    const startPos = cursorPos || {
+      x: Math.round((window.innerWidth || 1280) * 0.5),
+      y: 72,
+    };
+    const reducedMotion = Boolean(
+      window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches,
+    );
+    const dist = Math.hypot(targetX - startPos.x, targetY - startPos.y);
+
+    if (reducedMotion || dist < 4 || typeof requestAnimationFrame !== 'function') {
+      cursorPos = { x: targetX, y: targetY };
+      applyCursorCoords(shadow, targetX, targetY, targetLabel, planBadge);
+    } else {
+      const duration = Math.max(180, Math.min(360, 180 + dist * 0.25));
+      const ctrl1 = {
+        x: startPos.x + (targetX - startPos.x) * 0.25,
+        y: startPos.y + (targetY - startPos.y) * 0.05,
+      };
+      const ctrl2 = {
+        x: startPos.x + (targetX - startPos.x) * 0.75,
+        y: startPos.y + (targetY - startPos.y) * 0.95,
+      };
+      const startTime = performance.now();
+      const stepAnim = (now) => {
+        const rawT = Math.min(1, (now - startTime) / duration);
+        const t = 1 - Math.pow(1 - rawT, 3);
+        const u = 1 - t;
+        const bx = Math.round(
+          u * u * u * startPos.x +
+            3 * u * u * t * ctrl1.x +
+            3 * u * t * t * ctrl2.x +
+            t * t * t * targetX,
+        );
+        const by = Math.round(
+          u * u * u * startPos.y +
+            3 * u * u * t * ctrl1.y +
+            3 * u * t * t * ctrl2.y +
+            t * t * t * targetY,
+        );
+        cursorPos = { x: bx, y: by };
+        applyCursorCoords(shadow, bx, by, targetLabel, planBadge);
+        if (rawT < 1) {
+          cursorAnimId = requestAnimationFrame(stepAnim);
+        } else {
+          cursorAnimId = null;
+        }
+      };
+      cursorAnimId = requestAnimationFrame(stepAnim);
+    }
+
+    if (actionType === 'click') {
+      const ripple = shadow.getElementById('glance-click-ripple');
+      if (ripple) {
+        ripple.style.transition = 'none';
+        ripple.style.left = `${targetX}px`;
+        ripple.style.top = `${targetY}px`;
+        ripple.style.transform = 'translate(-50%, -50%) scale(0.35)';
+        ripple.style.opacity = '0.95';
+        void ripple.offsetWidth;
+        ripple.style.transition = 'transform 260ms ease-out, opacity 260ms ease-out';
+        ripple.style.transform = 'translate(-50%, -50%) scale(1.65)';
+        ripple.style.opacity = '0';
+      }
     }
   }
 
@@ -192,6 +369,25 @@
     rejectInput.style.color = '#ffffff';
     card.appendChild(rejectInput);
 
+    let autoApproveCheckbox = null;
+    if (payload.riskTier === 'tier2' && !payload.forcedBySecurity) {
+      const toggleRow = document.createElement('label');
+      toggleRow.style.display = 'flex';
+      toggleRow.style.alignItems = 'center';
+      toggleRow.style.gap = '6px';
+      toggleRow.style.marginBottom = '10px';
+      toggleRow.style.fontSize = '11px';
+      toggleRow.style.cursor = 'pointer';
+      autoApproveCheckbox = document.createElement('input');
+      autoApproveCheckbox.type = 'checkbox';
+      autoApproveCheckbox.checked = false;
+      const toggleTxt = document.createElement('span');
+      toggleTxt.textContent = '이번 작업 동안 단순 조작 자동 승인';
+      toggleRow.appendChild(autoApproveCheckbox);
+      toggleRow.appendChild(toggleTxt);
+      card.appendChild(toggleRow);
+    }
+
     const row = document.createElement('div');
     row.style.display = 'flex';
     row.style.gap = '6px';
@@ -203,6 +399,9 @@
         actionId: payload.actionId,
         decision,
       });
+      if (decision === 'approve' && autoApproveCheckbox && autoApproveCheckbox.checked) {
+        params.set('autoApproveReversible', '1');
+      }
       if (textInput) params.set('modifiedText', textInput.value);
       if (rejectInput.value.trim()) params.set('rejectReason', rejectInput.value.trim());
       if (popoverHost && popoverHost.parentNode) {
@@ -499,46 +698,170 @@
     let result = { ok: false, error: '요청된 동작을 수행할 수 없습니다.' };
     try {
       const tool = action.toolName;
+      const isRelatedNode = (a, b) => {
+        if (!a || !b) return false;
+        if (a === b || a.contains?.(b) || b.contains?.(a)) return true;
+        let cur = b;
+        for (let i = 0; i < 8 && cur; i += 1) {
+          const root = cur.getRootNode?.();
+          if (root && root.host) {
+            if (root.host === a || a.contains?.(root.host)) return true;
+            cur = root.host;
+          } else {
+            break;
+          }
+        }
+        return false;
+      };
+      const checkOccludedOrDisabled = (el, coord) => {
+        const disabled =
+          Boolean(el.disabled) || el.getAttribute?.('aria-disabled') === 'true';
+        const r = el.getBoundingClientRect();
+        if (disabled || r.width <= 0 || r.height <= 0) {
+          return {
+            ok: false,
+            failureKind: 'occluded_or_disabled',
+            blockerTag: el.tagName?.toLowerCase(),
+            blockerText: 'disabled',
+            error: '대상 요소가 비활성화(disabled) 상태입니다.',
+          };
+        }
+        const hitEl = window.__GLANCE_COLLECT_API__?.deepElementFromPoint
+          ? window.__GLANCE_COLLECT_API__.deepElementFromPoint(coord.x, coord.y)
+          : document.elementFromPoint?.(coord.x, coord.y);
+        if (hitEl && !isRelatedNode(el, hitEl)) {
+          return {
+            ok: false,
+            failureKind: 'occluded_or_disabled',
+            blockerTag: hitEl.tagName?.toLowerCase(),
+            blockerText: (hitEl.innerText || '').trim().slice(0, 60),
+            error: '대상 요소가 다른 요소에 가려져 있습니다.',
+          };
+        }
+        return null;
+      };
+
       if (tool === 'click_element') {
         let target = findTargetElement(action.aiId);
         let coord = { x: action.x || 0, y: action.y || 0 };
-        if (target) {
-          coord = ensureInViewport(target);
-        } else if (action.x != null && action.y != null) {
-          target = window.__GLANCE_COLLECT_API__?.deepElementFromPoint
-            ? window.__GLANCE_COLLECT_API__.deepElementFromPoint(action.x, action.y)
-            : document.elementFromPoint(action.x, action.y);
-        }
-        if (target) {
-          showCursor(coord.x, coord.y, 'click', action.aiId || '');
-          target.click();
-          result = { ok: true, x: coord.x, y: coord.y };
+        if (action.aiId && !target) {
+          result = {
+            ok: false,
+            failureKind: 'element_not_found',
+            error: '대상 요소를 찾을 수 없습니다.',
+          };
         } else {
-          result = { ok: false, error: '대상 요소를 찾을 수 없습니다.' };
+          if (target) {
+            coord = ensureInViewport(target);
+            const occ = checkOccludedOrDisabled(target, coord);
+            if (occ) {
+              result = occ;
+            }
+          } else if (action.x != null && action.y != null) {
+            target = window.__GLANCE_COLLECT_API__?.deepElementFromPoint
+              ? window.__GLANCE_COLLECT_API__.deepElementFromPoint(action.x, action.y)
+              : document.elementFromPoint(action.x, action.y);
+          }
+          if (!result.failureKind) {
+            if (target) {
+              let mutCount = 0;
+              const obs =
+                typeof MutationObserver === 'function' && document.body
+                  ? new MutationObserver(() => {
+                      mutCount += 1;
+                    })
+                  : null;
+              obs?.observe(document.body, {
+                childList: true,
+                subtree: true,
+                attributes: true,
+                characterData: true,
+              });
+              const snapActive = document.activeElement;
+              const snapChecked = Boolean(target.checked);
+              const snapExpanded = target.getAttribute?.('aria-expanded');
+              const snapHref = window.location.href;
+              const snapScrollY = Math.round(window.scrollY || 0);
+
+              const r = target.getBoundingClientRect();
+              const off = getTopOffset(target);
+              showCursor(coord.x, coord.y, 'click', '클릭 중…', {
+                x: Math.round(off.offX + r.left),
+                y: Math.round(off.offY + r.top),
+                width: Math.round(r.width),
+                height: Math.round(r.height),
+              });
+              target.click();
+              await new Promise((res) => setTimeout(res, 350));
+              obs?.disconnect();
+
+              const changed =
+                mutCount > 0 ||
+                document.activeElement !== snapActive ||
+                Boolean(target.checked) !== snapChecked ||
+                target.getAttribute?.('aria-expanded') !== snapExpanded ||
+                window.location.href !== snapHref ||
+                Math.round(window.scrollY || 0) !== snapScrollY;
+
+              if (!changed && action.aiId) {
+                result = {
+                  ok: false,
+                  failureKind: 'no_dom_effect',
+                  x: coord.x,
+                  y: coord.y,
+                  error: '클릭 후 350ms 동안 화면 변화가 없습니다.',
+                };
+              } else {
+                result = { ok: true, x: coord.x, y: coord.y };
+              }
+            } else {
+              result = {
+                ok: false,
+                failureKind: 'element_not_found',
+                error: '대상 요소를 찾을 수 없습니다.',
+              };
+            }
+          }
         }
       } else if (tool === 'type_text') {
         const target = findTargetElement(action.aiId);
         if (!target) {
-          result = { ok: false, error: '입력 대상을 찾을 수 없습니다.' };
+          result = {
+            ok: false,
+            failureKind: 'element_not_found',
+            error: '입력 대상을 찾을 수 없습니다.',
+          };
         } else if (isSensitiveDomField(target)) {
           result = { ok: false, error: '민감 입력 필드는 자동 입력이 제한됩니다.' };
         } else {
           const coord = ensureInViewport(target);
-          showCursor(coord.x, coord.y, 'type', action.aiId || '');
-          if (isRichTextTarget(target)) {
-            const replace = action.replace === true;
-            const inputLength = insertIntoRichEditor(target, action.text, replace);
-            result = { ok: true, inputLength, x: coord.x, y: coord.y };
+          const occ = checkOccludedOrDisabled(target, coord);
+          if (occ) {
+            result = occ;
           } else {
-            target.focus();
-            const replace = action.replace !== false;
-            const nextVal = replace
-              ? String(action.text || '')
-              : `${target.value || ''}${String(action.text || '')}`;
-            target.value = nextVal;
-            target.dispatchEvent(new Event('input', { bubbles: true }));
-            target.dispatchEvent(new Event('change', { bubbles: true }));
-            result = { ok: true, inputLength: nextVal.length, x: coord.x, y: coord.y };
+            const r = target.getBoundingClientRect();
+            const off = getTopOffset(target);
+            showCursor(coord.x, coord.y, 'type', '입력 중…', {
+              x: Math.round(off.offX + r.left),
+              y: Math.round(off.offY + r.top),
+              width: Math.round(r.width),
+              height: Math.round(r.height),
+            });
+            if (isRichTextTarget(target)) {
+              const replace = action.replace === true;
+              const inputLength = insertIntoRichEditor(target, action.text, replace);
+              result = { ok: true, inputLength, x: coord.x, y: coord.y };
+            } else {
+              target.focus();
+              const replace = action.replace !== false;
+              const nextVal = replace
+                ? String(action.text || '')
+                : `${target.value || ''}${String(action.text || '')}`;
+              target.value = nextVal;
+              target.dispatchEvent(new Event('input', { bubbles: true }));
+              target.dispatchEvent(new Event('change', { bubbles: true }));
+              result = { ok: true, inputLength: nextVal.length, x: coord.x, y: coord.y };
+            }
           }
         }
       } else if (tool === 'press_key') {
@@ -726,6 +1049,7 @@
 
   window.__GLANCE_AGENT_API__ = {
     showCursor,
+    updateCursorStatus,
     showHitlPopover,
     clearOverlays,
     executeDomAction,
