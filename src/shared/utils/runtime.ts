@@ -16,7 +16,8 @@ export type GlanceWindowLabel =
   | 'dock'
   | 'split_bar_left'
   | 'split_bar_right'
-  | 'fx_overlay';
+  | 'fx_overlay'
+  | 'ai_popup';
 
 /**
  * 현재 Tauri 창의 라벨(`main` | `ai_overlay` | `dock` | `split_bar_left` | `split_bar_right` | `fx_overlay`)을 반환한다.
@@ -34,7 +35,8 @@ export function getTauriWindowLabel(): GlanceWindowLabel {
     label === 'dock' ||
     label === 'split_bar_left' ||
     label === 'split_bar_right' ||
-    label === 'fx_overlay'
+    label === 'fx_overlay' ||
+    label === 'ai_popup'
   ) {
     return label;
   }

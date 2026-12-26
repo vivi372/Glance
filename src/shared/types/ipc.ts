@@ -510,6 +510,7 @@ export interface AiSendMessageRequest {
   skipInterview?: boolean;
   planMode?: boolean;
   skillSlug?: string;
+  usePopup?: boolean;
 }
 
 export interface AiSendMessageResponse {
@@ -710,6 +711,21 @@ export interface HitlApprovalRequestedPayload {
   inputValue?: string;
   forcedBySecurity: boolean;
   securityReason?: string;
+  riskTier?: string;
+  routeToOverlay?: boolean;
+}
+
+export interface AiPopupSessionDto {
+  popupWebviewId: string;
+  url: string;
+  title: string;
+}
+
+export interface AiPopupChangedPayload {
+  open: boolean;
+  popupWebviewId?: string;
+  url?: string;
+  title?: string;
 }
 
 export interface HitlAbortedByUserPayload {

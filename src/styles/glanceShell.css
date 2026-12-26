@@ -383,3 +383,92 @@
 .glance-reader-rise {
   animation: glanceReaderRise 260ms var(--ease-liquid) forwards;
 }
+
+/* Dynamic Island 스타일 status_bar 통합 승인 카드 확장/접힘 모션 */
+.glance-island-expand {
+  display: grid;
+  grid-template-rows: 0fr;
+  transition: grid-template-rows 300ms cubic-bezier(0.34, 1.25, 0.64, 1);
+}
+.glance-island-expand[data-open='true'] {
+  grid-template-rows: 1fr;
+}
+.glance-island-expand[data-closing='true'] {
+  grid-template-rows: 0fr;
+  transition: grid-template-rows 190ms cubic-bezier(0.4, 0, 1, 1);
+}
+.glance-island-expand-inner {
+  overflow: hidden;
+  min-height: 0;
+}
+
+@keyframes glanceIslandStaggerIn {
+  0% {
+    opacity: 0;
+    transform: translateY(-8px) scale(0.98);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+.glance-island-stagger-1 {
+  animation: glanceIslandStaggerIn 240ms cubic-bezier(0.34, 1.25, 0.64, 1) 40ms both;
+}
+.glance-island-stagger-2 {
+  animation: glanceIslandStaggerIn 240ms cubic-bezier(0.34, 1.25, 0.64, 1) 85ms both;
+}
+.glance-island-stagger-3 {
+  animation: glanceIslandStaggerIn 240ms cubic-bezier(0.34, 1.25, 0.64, 1) 130ms both;
+}
+
+@keyframes glanceRiskPulseBlue {
+  0% { box-shadow: 0 0 0 1.5px rgba(59, 130, 246, 0.85), 0 0 18px rgba(59, 130, 246, 0.36); }
+  100% { box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.14), 0 12px 32px rgba(0, 0, 0, 0.36); }
+}
+@keyframes glanceRiskPulseAmber {
+  0% { box-shadow: 0 0 0 1.5px rgba(245, 158, 11, 0.9), 0 0 20px rgba(245, 158, 11, 0.4); }
+  100% { box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.14), 0 12px 32px rgba(0, 0, 0, 0.36); }
+}
+@keyframes glanceRiskPulseRed {
+  0% { box-shadow: 0 0 0 1.5px rgba(239, 68, 68, 0.92), 0 0 22px rgba(239, 68, 68, 0.42); }
+  100% { box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.14), 0 12px 32px rgba(0, 0, 0, 0.36); }
+}
+.glance-risk-pulse-blue {
+  animation: glanceRiskPulseBlue 900ms var(--ease-fluid-settle) forwards;
+}
+.glance-risk-pulse-amber {
+  animation: glanceRiskPulseAmber 900ms var(--ease-fluid-settle) forwards;
+}
+.glance-risk-pulse-red {
+  animation: glanceRiskPulseRed 900ms var(--ease-fluid-settle) forwards;
+}
+
+/* ai_popup 4면 AI 작동 글로우 테두리 */
+@keyframes glanceAiPopupGlow {
+  0%, 100% {
+    box-shadow: inset 0 0 0 2.5px rgba(59, 130, 246, 0.88), inset 0 0 14px rgba(56, 189, 248, 0.42);
+  }
+  50% {
+    box-shadow: inset 0 0 0 2.5px rgba(56, 189, 248, 0.98), inset 0 0 20px rgba(59, 130, 246, 0.56);
+  }
+}
+.glance-ai-popup-glow {
+  animation: glanceAiPopupGlow 2.1s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .glance-island-expand,
+  .glance-island-expand[data-closing='true'] {
+    transition: none;
+  }
+  .glance-island-stagger-1,
+  .glance-island-stagger-2,
+  .glance-island-stagger-3,
+  .glance-risk-pulse-blue,
+  .glance-risk-pulse-amber,
+  .glance-risk-pulse-red,
+  .glance-ai-popup-glow {
+    animation: none;
+  }
+}

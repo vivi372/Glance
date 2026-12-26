@@ -15,6 +15,7 @@ interface UseAiOverlayActionsOptions {
   parseRichEditor: () => {
     text: string;
     hasPlan: boolean;
+    hasPopup?: boolean;
     hasCapture: boolean;
     mentionedTabIds: string[];
     skillSlug?: string;
@@ -187,6 +188,7 @@ export function useAiOverlayActions({
         ? {
             text: overridePrompt,
             hasPlan: forcePlan || overridePrompt.includes('@plan'),
+            hasPopup: overridePrompt.includes('@popup'),
             hasCapture: false,
             mentionedTabIds: [] as string[],
             skillSlug: undefined as string | undefined,
@@ -208,6 +210,7 @@ export function useAiOverlayActions({
           mentionedTabIds: parsed.mentionedTabIds.length > 0 ? parsed.mentionedTabIds : undefined,
           planMode: parsed.hasPlan,
           skillSlug: parsed.skillSlug,
+          usePopup: parsed.hasPopup || undefined,
         });
       };
 
@@ -219,6 +222,7 @@ export function useAiOverlayActions({
         mentionedTabIds: parsed.mentionedTabIds.length > 0 ? parsed.mentionedTabIds : undefined,
         planMode: parsed.hasPlan,
         skillSlug: parsed.skillSlug,
+        usePopup: parsed.hasPopup || undefined,
       });
       clearRichEditor();
     },

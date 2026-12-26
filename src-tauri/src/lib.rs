@@ -22,9 +22,9 @@ use crate::domains::ai_agent::service::{
 use crate::domains::browser::adblock::AdblockConfigStore;
 use crate::domains::browser::repository::BrowserRepository;
 use crate::domains::browser::service::{
-    BrowserEventEmitter, BrowserService, ContextMenuActionEvent, DownloadUpdatedEvent,
-    FindResultEvent, NavigationUpdatedEvent, RegionCapturedEvent, SelectionAskedEvent,
-    TabStateChangedEvent, ThumbnailUpdatedEvent, WebviewCrashedEvent,
+    AiPopupChangedEvent, BrowserEventEmitter, BrowserService, ContextMenuActionEvent,
+    DownloadUpdatedEvent, FindResultEvent, NavigationUpdatedEvent, RegionCapturedEvent,
+    SelectionAskedEvent, TabStateChangedEvent, ThumbnailUpdatedEvent, WebviewCrashedEvent,
 };
 use crate::domains::context::service::{ContextReaderService, ContextService};
 use crate::domains::security::repository::SecurityRepository;
@@ -112,6 +112,10 @@ impl BrowserEventEmitter for TauriBrowserEmitter {
             "browser:tab_ready_to_reveal",
             serde_json::json!({ "tabId": tab_id }),
         );
+    }
+
+    fn emit_ai_popup_changed(&self, payload: AiPopupChangedEvent) {
+        let _ = self.app_handle.emit("browser:ai_popup_changed", payload);
     }
 
     fn emit_state_snapshot(
@@ -668,6 +672,7 @@ pub fn run() {
             domains::browser::controller::browser_reopen_closed_tab,
             domains::browser::controller::browser_toggle_pin_tab,
             domains::browser::controller::browser_toggle_mute_tab,
+            domains::browser::controller::browser_toggle_translate,
             domains::browser::controller::browser_list_tab_groups,
             domains::browser::controller::browser_upsert_tab_group,
             domains::browser::controller::browser_delete_tab_group,
@@ -700,6 +705,10 @@ pub fn run() {
             domains::browser::controller::browser_set_split_bars_visible,
             domains::browser::controller::browser_start_region_capture,
             domains::browser::controller::browser_clear_captured_region_highlight,
+            domains::browser::controller::browser_open_ai_popup,
+            domains::browser::controller::browser_close_ai_popup,
+            domains::browser::controller::browser_promote_ai_popup,
+            domains::browser::controller::browser_get_ai_popup_state,
             domains::ai_agent::controller::ai_set_overlay_window,
             domains::ai_agent::controller::ai_get_active_session,
             domains::ai_agent::controller::ai_reset_session,
@@ -726,6 +735,7 @@ pub fn run() {
                         tauri::WindowEvent::CloseRequested { .. } => {
                             for child_label in [
                                 "ai_overlay",
+                                "ai_popup",
                                 "dock",
                                 "split_bar_left",
                                 "split_bar_right",
@@ -868,6 +878,16 @@ pub fn run() {
                                         tauri::async_runtime::spawn(async move {
                                             let _ = browser.refresh_split_bars_position().await;
                                         });
+                                        if let Some(popup) = window.app_handle().get_webview_window("ai_popup") {
+                                            let is_min = window.is_minimized().unwrap_or(false);
+                                            if is_min {
+                                                let _ = popup.hide();
+                                            } else if app_state.browser.get_ai_popup_state().is_some()
+                                                && !popup.is_visible().unwrap_or(false)
+                                            {
+                                                let _ = popup.show();
+                                            }
+                                        }
                                     }
                                 }
                             }

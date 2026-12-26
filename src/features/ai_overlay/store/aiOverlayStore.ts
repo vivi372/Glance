@@ -11,6 +11,7 @@ import type {
   AiToolStepPayload,
   ChatSessionDto,
   ExecutionMode,
+  HitlApprovalRequestedPayload,
   OverlayState,
   SkillDefinition,
   WebviewActingState,
@@ -48,6 +49,7 @@ export interface AiOverlayState {
   planStepStatuses: Record<string, PlanStepStatus>;
   skills: SkillDefinition[];
   pendingSkillSave: AiSkillSaveRequestedPayload | null;
+  pendingOverlayHitl: HitlApprovalRequestedPayload | null;
 
   /** 상태 표시줄 & 스트리밍 결과 */
   toolSteps: AiToolStepPayload[];
@@ -124,6 +126,8 @@ export interface AiOverlayState {
   setSkills: (skills: SkillDefinition[]) => void;
   applySkillSaveRequested: (payload: AiSkillSaveRequestedPayload) => void;
   clearSkillSave: () => void;
+  applyOverlayHitlRequested: (payload: HitlApprovalRequestedPayload) => void;
+  clearOverlayHitl: () => void;
   applyStatusChanged: (payload: AiStatusChangedPayload) => void;
   applyInterviewRequested: (payload: AiInterviewRequestedPayload) => void;
   applyPlanProposed: (taskId: string, steps: AiPlanStepDto[]) => void;
@@ -160,6 +164,7 @@ export const useAiOverlayStore = create<AiOverlayState>((set) => ({
   planStepStatuses: {},
   skills: [],
   pendingSkillSave: null,
+  pendingOverlayHitl: null,
 
   toolSteps: [],
   streamText: '',
@@ -281,14 +286,24 @@ export const useAiOverlayStore = create<AiOverlayState>((set) => ({
   applySkillSaveRequested: (payload) =>
     set({
       pendingSkillSave: payload,
-      overlayState: 'Interviewing',
-      aiStage: 'skill_save',
+      overlayState: 'StatusBar',
+      aiStage: 'status',
     }),
   clearSkillSave: () =>
     set((s) => ({
       pendingSkillSave: null,
       aiStage: s.activeTaskId ? 'status' : 'command',
     })),
+  applyOverlayHitlRequested: (payload) =>
+    set({
+      pendingOverlayHitl: payload,
+      overlayState: 'StatusBar',
+      aiStage: 'status',
+    }),
+  clearOverlayHitl: () =>
+    set({
+      pendingOverlayHitl: null,
+    }),
   applyStatusChanged: (payload) =>
     set({
       activeTaskId: payload.taskId,
@@ -377,6 +392,8 @@ export const useAiOverlayStore = create<AiOverlayState>((set) => ({
         // 부분 응답과 플랜 단계 상태는 그대로 보존한다
         streamText: state.streamText,
         planStepStatuses: state.planStepStatuses,
+        pendingOverlayHitl: null,
+        pendingSkillSave: null,
       };
     }),
 
@@ -423,6 +440,8 @@ export const useAiOverlayStore = create<AiOverlayState>((set) => ({
       switchedModel: null,
       quoteText: null,
       regionCropBase64: null,
+      pendingOverlayHitl: null,
+      pendingSkillSave: null,
       interviewReason: null,
       interviewQuestions: [],
       planSteps: [],

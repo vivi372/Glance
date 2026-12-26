@@ -435,6 +435,120 @@ pub async fn browser_preview_back(
 }
 
 #[tauri::command]
+pub async fn browser_open_ai_popup(
+    state: State<'_, AppState>,
+    url: Option<String>,
+) -> AppResult<crate::domains::browser::service::AiPopupSession> {
+    let trace_id = Uuid::new_v4().to_string();
+    let started = Instant::now();
+    let params = format!("url={}", url.as_deref().unwrap_or("<inherit>"));
+    let blocked: Vec<String> = state
+        .security
+        .list_blocked_domains()
+        .await
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|d| d.is_enabled)
+        .map(|d| d.domain_pattern)
+        .collect();
+    match state.browser.open_ai_popup(url.as_deref(), &blocked).await {
+        Ok(session) => {
+            log_ipc_ok(
+                &trace_id,
+                "browser::controller",
+                "browser_open_ai_popup",
+                &params,
+                &format!("popupId={}", session.popup_webview_id),
+                started.elapsed().as_millis(),
+            );
+            Ok(session)
+        }
+        Err(err) => {
+            log_ipc_err(
+                &trace_id,
+                "browser::controller",
+                "browser_open_ai_popup",
+                &params,
+                &err,
+                started.elapsed().as_millis(),
+            );
+            Err(err)
+        }
+    }
+}
+
+#[tauri::command]
+pub async fn browser_close_ai_popup(
+    state: State<'_, AppState>,
+) -> AppResult<BrowserSuccessResponse> {
+    let trace_id = Uuid::new_v4().to_string();
+    let started = Instant::now();
+    match state.browser.close_ai_popup().await {
+        Ok(success) => {
+            log_ipc_ok(
+                &trace_id,
+                "browser::controller",
+                "browser_close_ai_popup",
+                "{}",
+                &format!("success={success}"),
+                started.elapsed().as_millis(),
+            );
+            Ok(BrowserSuccessResponse { success })
+        }
+        Err(err) => {
+            log_ipc_err(
+                &trace_id,
+                "browser::controller",
+                "browser_close_ai_popup",
+                "{}",
+                &err,
+                started.elapsed().as_millis(),
+            );
+            Err(err)
+        }
+    }
+}
+
+#[tauri::command]
+pub async fn browser_promote_ai_popup(
+    state: State<'_, AppState>,
+) -> AppResult<ActivateTabResponse> {
+    let trace_id = Uuid::new_v4().to_string();
+    let started = Instant::now();
+    match state.browser.promote_ai_popup().await {
+        Ok(tab) => {
+            log_ipc_ok(
+                &trace_id,
+                "browser::controller",
+                "browser_promote_ai_popup",
+                "{}",
+                &format!("tabId={}", tab.id),
+                started.elapsed().as_millis(),
+            );
+            Ok(ActivateTabResponse { tab })
+        }
+        Err(err) => {
+            log_ipc_err(
+                &trace_id,
+                "browser::controller",
+                "browser_promote_ai_popup",
+                "{}",
+                &err,
+                started.elapsed().as_millis(),
+            );
+            Err(err)
+        }
+    }
+}
+
+#[tauri::command]
+pub async fn browser_get_ai_popup_state(
+    state: State<'_, AppState>,
+) -> AppResult<Option<crate::domains::browser::service::AiPopupSession>> {
+    Ok(state.browser.get_ai_popup_state())
+}
+
+#[tauri::command]
 pub async fn browser_history_action(
     state: State<'_, AppState>,
     tab_id: String,

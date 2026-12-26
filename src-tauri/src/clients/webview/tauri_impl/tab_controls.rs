@@ -58,10 +58,18 @@ impl TauriWebviewController {
             res.map_err(|_| AppError::internal_toast("화면 표시 상태를 변경할 수 없습니다."))?;
             if visible {
                 if webview_id.starts_with("preview-") {
-                    super::overlay_windows::apply_preview_bottom_rounded_rgn(
+                    super::overlay_windows::apply_bottom_rounded_rgn(
                         &self.app_handle,
+                        "main",
                         webview_id,
                         16.0,
+                    );
+                } else if webview_id.starts_with("ai-popup-") {
+                    super::overlay_windows::apply_bottom_rounded_rgn(
+                        &self.app_handle,
+                        "ai_popup",
+                        webview_id,
+                        12.0,
                     );
                 }
                 self.raise_dock_on_top();
@@ -79,8 +87,15 @@ impl TauriWebviewController {
         for (label, wv) in self.app_handle.webviews() {
             if matches!(
                 label.as_str(),
-                "main" | "ai_overlay" | "dock" | "split_bar_left" | "split_bar_right" | "fx_overlay"
-            ) {
+                "main"
+                    | "ai_overlay"
+                    | "ai_popup"
+                    | "dock"
+                    | "split_bar_left"
+                    | "split_bar_right"
+                    | "fx_overlay"
+            ) || label.starts_with("ai-popup-")
+            {
                 continue;
             }
             if !keep_ids.iter().any(|keep| keep == &label) {

@@ -36,7 +36,12 @@ impl TauriWebviewController {
         bounds: ViewportBounds,
         visible: bool,
     ) -> AppResult<bool> {
-        let bounds = offset_below_header(bounds);
+        let is_ai_popup = webview_id.starts_with("ai-popup-");
+        let bounds = if is_ai_popup {
+            bounds
+        } else {
+            offset_below_header(bounds)
+        };
         let _create_guard = self.webview_create_lock.lock().await;
         if let Some(existing) = self.child_webview(webview_id) {
             let _ = existing.set_position(LogicalPosition::new(bounds.x, bounds.y));
@@ -51,7 +56,13 @@ impl TauriWebviewController {
 
         let parsed = Url::parse(url)
             .map_err(|_| AppError::browser_invalid_url("올바르지 않은 페이지 주소입니다."))?;
-        let main_win = self.main_window()?;
+        let parent_win = if is_ai_popup {
+            self.app_handle
+                .get_window("ai_popup")
+                .ok_or_else(|| AppError::internal_toast("AI 팝업 창을 찾을 수 없습니다."))?
+        } else {
+            self.main_window()?
+        };
 
         if let Ok(mut hosts) = self.tab_hosts.write() {
             hosts.insert(
@@ -225,7 +236,7 @@ impl TauriWebviewController {
                 true
             });
 
-        let webview = main_win
+        let webview = parent_win
             .add_child(
                 builder,
                 LogicalPosition::new(bounds.x, bounds.y),
@@ -561,7 +572,7 @@ impl TauriWebviewController {
                                 })
                                 .unwrap_or(false);
 
-                            if tab_wv2.starts_with("preview-") {
+                            if tab_wv2.starts_with("preview-") || tab_wv2.starts_with("ai-popup-") {
                                 if is_oauth_popup_url(&url_str) {
                                     let _ = args.SetHandled(false);
                                 } else {
@@ -598,6 +609,14 @@ impl TauriWebviewController {
 
         if visible {
             let _ = webview.show();
+            if is_ai_popup {
+                super::overlay_windows::apply_bottom_rounded_rgn(
+                    &self.app_handle,
+                    "ai_popup",
+                    webview_id,
+                    12.0,
+                );
+            }
         } else {
             let _ = webview.hide();
         }

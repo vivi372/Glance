@@ -8,7 +8,7 @@ use crate::shared::error::{AppError, AppResult};
 
 pub const MAX_SKILL_PROMPT_CHARS: usize = 4_000;
 pub const MAX_SKILL_TARGET_URLS: usize = 5;
-const RESERVED_SLUGS: &[&str] = &["plan", "help", "reset", "clear", "settings"];
+const RESERVED_SLUGS: &[&str] = &["plan", "popup", "help", "reset", "clear", "settings"];
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]

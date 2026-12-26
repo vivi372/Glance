@@ -148,6 +148,7 @@ pub async fn ai_send_message(
     skip_interview: Option<bool>,
     plan_mode: Option<bool>,
     skill_slug: Option<String>,
+    use_popup: Option<bool>,
 ) -> AppResult<AiSendMessageResponse> {
     let trace_id = Uuid::new_v4().to_string();
     let started = Instant::now();
@@ -171,6 +172,7 @@ pub async fn ai_send_message(
             skip_interview,
             plan_mode,
             skill_slug,
+            use_popup,
         })
         .await
     {

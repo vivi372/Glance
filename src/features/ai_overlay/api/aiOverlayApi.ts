@@ -44,6 +44,7 @@ export const aiOverlayApi = {
         skipInterview: req.skipInterview,
         planMode: req.planMode,
         skillSlug: req.skillSlug,
+        usePopup: req.usePopup,
       },
       options,
     );
@@ -80,6 +81,31 @@ export const aiOverlayApi = {
     return invokeCommand<AiAcceptedResponse>(
       'ai_resolve_skill_save',
       { taskId: req.taskId, approved: req.approved },
+      options,
+    );
+  },
+
+  resolveHitl(
+    req: {
+      taskId: string;
+      actionId: string;
+      decision: 'approve' | 'reject';
+      modifiedText?: string;
+      rejectReason?: string;
+      autoApproveReversible?: boolean;
+    },
+    options?: InvokeOptions<AiAcceptedResponse>,
+  ) {
+    return invokeCommand<AiAcceptedResponse>(
+      'hitl_resolve_action',
+      {
+        taskId: req.taskId,
+        actionId: req.actionId,
+        decision: req.decision,
+        modifiedText: req.modifiedText,
+        rejectReason: req.rejectReason,
+        autoApproveReversible: req.autoApproveReversible,
+      },
       options,
     );
   },

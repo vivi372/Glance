@@ -322,6 +322,12 @@ pub trait WebviewController: Send + Sync {
     async fn set_always_on_top(&self, pinned: bool) -> AppResult<()>;
     async fn focus_main_window(&self) {}
     async fn set_overlay_window(&self, mode: OverlayMode, opacity: Option<f64>) -> AppResult<()>;
+    async fn ensure_ai_popup_window(&self) -> AppResult<()> {
+        Ok(())
+    }
+    async fn close_ai_popup_window(&self) -> AppResult<()> {
+        Ok(())
+    }
     async fn sync_dock_window(&self, _width: f64, _height: f64, _visible: bool) -> AppResult<()> {
         Ok(())
     }

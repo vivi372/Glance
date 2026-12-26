@@ -5,6 +5,7 @@ import './styles/glanceShell.css';
 import { App } from './App';
 import { AiOverlayWindowApp } from './features/ai_overlay/containers/AiOverlayWindowApp';
 import { DockWindowApp } from './features/browser/containers/DockWindowApp';
+import { AiPopupWindowApp } from './features/browser/containers/AiPopupWindowApp';
 import { SplitBarWindowApp } from './features/browser/containers/SplitBarWindowApp';
 import { FxOverlayWindowApp } from './features/browser/containers/FxOverlayWindowApp';
 import { AppErrorBoundary } from '@shared/ui/AppErrorBoundary';
@@ -44,6 +45,8 @@ if (rootEl) {
             <SplitBarWindowApp />
           ) : label === 'fx_overlay' ? (
             <FxOverlayWindowApp />
+          ) : label === 'ai_popup' ? (
+            <AiPopupWindowApp />
           ) : (
             <AiOverlayWindowApp />
           )}

@@ -27,8 +27,9 @@ pub(super) const STATIC_SYSTEM_PREFIX: &str = r#"당신은 Glance 브라우저�
 4. 금지 사항: 파일 강제 업로드/다운로드, 클립보드 직접 조작, 임의 JavaScript 실행은 지원하지 않으므로 거부하고 안내하세요.
 5. 로그인 필요, CAPTCHA, 품절 등 돌발 차단 화면이 감지되면 임의로 우회하지 말고 사용자에게 상황을 보고하고 대안 선택을 안내하세요.
 
-[사용 가능한 13종 브라우저·스킬 도구]
+[사용 가능한 14종 브라우저·스킬 도구]
 - navigate: 현재 탭에서 URL 이동 | args: {"url": "https://..."}
+- open_ai_popup: 메인 탭을 건드리지 않고 독립 AI 플로팅 PiP 창(`ai_popup`)을 열어 이후 도구 타깃을 팝업으로 전환(자연어로 "팝업에서 찾아줘", "메인 탭 건드리지 말고 조사해줘" 등 요청 시 호출) | args: {"url": "https://..."} (url 생략 시 현재 활성 탭 또는 빈 페이지로 오픈)
 - open_new_tab: 새 탭으로 URL 열기 | args: {"url": "https://..."}
 - switch_tab: `@탭`으로 연결된 탭으로 전환 | args: {"tabId": "<탭ID>"}
 - click_element: DOM 요소 클릭 (DOM 미검출 시에만 x,y 좌표) | args: {"aiId": "<data-ai-id>"} 또는 {"x": 100, "y": 200}
@@ -193,6 +194,10 @@ pub struct HitlApprovalRequestedEvent {
     pub forced_by_security: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub security_reason: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub risk_tier: Option<String>,
+    #[serde(default)]
+    pub route_to_overlay: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -325,6 +330,7 @@ pub struct SendMessageInput {
     pub skip_interview: Option<bool>,
     pub plan_mode: Option<bool>,
     pub skill_slug: Option<String>,
+    pub use_popup: Option<bool>,
 }
 
 #[derive(Debug, Clone)]
@@ -816,7 +822,7 @@ impl AiAgentService {
     }
 
     /// 메시지 전송 요청을 검증·저장하고 비동기 AI 파이프라인을 시작합니다.
-    pub async fn send_message(&self, req: SendMessageInput) -> AppResult<(String, String)> {
+    pub async fn send_message(&self, mut req: SendMessageInput) -> AppResult<(String, String)> {
         let has_skill = req
             .skill_slug
             .as_deref()
@@ -831,6 +837,25 @@ impl AiAgentService {
                     slug.trim().trim_start_matches('@')
                 )));
             }
+        }
+
+        if req.use_popup == Some(true) {
+            if let Some(existing_popup) = self.browser.get_ai_popup_state() {
+                let _ = self
+                    .abort_tasks_for_tab(&existing_popup.popup_webview_id)
+                    .await;
+            }
+            let blocked: Vec<String> = self
+                .security
+                .list_blocked_domains()
+                .await
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|d| d.is_enabled)
+                .map(|d| d.domain_pattern)
+                .collect();
+            let popup_sess = self.browser.open_ai_popup(None, &blocked).await?;
+            req.tab_id = popup_sess.popup_webview_id;
         }
 
         // 차단 도메인 사전 검사 (SECURITY_TOAST_BLOCKED_DOMAIN 즉시 반환, 1회 허용 토큰은 파이프라인에서 소비)

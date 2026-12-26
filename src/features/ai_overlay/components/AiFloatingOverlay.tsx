@@ -90,8 +90,10 @@ export function AiFloatingOverlay({
   const [planReviseOpen, setPlanReviseOpen] = useState(false);
   const [planRevisePrompt, setPlanRevisePrompt] = useState('');
   const [mentionOpenedByButton, setMentionOpenedByButton] = useState(false);
+  const [islandClosing, setIslandClosing] = useState(false);
+  const [islandAutoApprove, setIslandAutoApprove] = useState(false);
   const reportScrollRef = useRef<HTMLDivElement | null>(null);
-  const isAiBarActive = cmdAiMode || aiStage === 'result' || aiStage === 'skill_save';
+  const isAiBarActive = cmdAiMode || aiStage === 'result';
 
   useEffect(() => {
     if (!mentionMenuOpen) {
@@ -108,6 +110,52 @@ export function AiFloatingOverlay({
   const isTauriAi = Boolean(bindings?.isTauri && bindings?.aiOverlay);
   const pendingSkillSave = isTauriAi ? bindings.aiOverlay.pendingSkillSave : null;
   const onResolveSkillSave = isTauriAi ? bindings.aiOverlay.onResolveSkillSave : undefined;
+  const pendingOverlayHitl = isTauriAi ? bindings.aiOverlay.pendingOverlayHitl : null;
+  const onResolveOverlayHitl = isTauriAi ? bindings.aiOverlay.onResolveOverlayHitl : undefined;
+  const islandActive = Boolean(pendingOverlayHitl || pendingSkillSave);
+
+  useEffect(() => {
+    setIslandClosing(false);
+    setIslandAutoApprove(false);
+  }, [pendingOverlayHitl?.actionId, pendingSkillSave?.slug]);
+
+  const finishIslandWithMotion = (cb: () => void) => {
+    const reduced =
+      typeof window !== 'undefined' &&
+      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    if (reduced) {
+      cb();
+      return;
+    }
+    setIslandClosing(true);
+    window.setTimeout(() => {
+      setIslandClosing(false);
+      cb();
+    }, 190);
+  };
+
+  const getIslandRiskInfo = () => {
+    if (pendingSkillSave) {
+      return {
+        pulseClass: 'glance-risk-pulse-blue',
+        badgeClass: 'bg-[#3B82F6]/20 text-[#93C5FD]',
+        badgeText: pendingSkillSave.alreadyExists ? '기존 스킬 덮어쓰기' : '새 스킬 저장',
+      };
+    }
+    if (pendingOverlayHitl?.forcedBySecurity || pendingOverlayHitl?.riskTier === 'tier3') {
+      return {
+        pulseClass: 'glance-risk-pulse-red',
+        badgeClass: 'bg-red-500/20 text-red-300',
+        badgeText: pendingOverlayHitl.forcedBySecurity ? '보안 확인 필수' : '고위험 작업',
+      };
+    }
+    return {
+      pulseClass: 'glance-risk-pulse-amber',
+      badgeClass: 'bg-amber-500/20 text-amber-300',
+      badgeText: '조작 승인 필요',
+    };
+  };
+  const islandRisk = getIslandRiskInfo();
   const activeInterviewQuestions =
     isTauriAi && bindings.aiOverlay.interviewQuestions?.length > 0
       ? bindings.aiOverlay.interviewQuestions
@@ -286,9 +334,14 @@ export function AiFloatingOverlay({
           }}
           className="fixed z-40 pointer-events-auto"
         >
-          {/* (c) 축소형 상태 표시줄 (+ 플랜 실행 중 실시간 체크리스트 드롭다운) */}
+          {/* (c) 축소형 상태 표시줄 (+ 플랜 체크리스트 + Dynamic Island 통합 승인 카드) */}
           {aiStage === 'status' && (
-            <div className="relative rounded-2xl glance-glass-frost text-[var(--text-primary)] overflow-hidden">
+            <div
+              data-testid="ai-status-island"
+              className={`relative rounded-2xl glance-glass-frost text-[var(--text-primary)] overflow-hidden ${
+                islandActive ? islandRisk.pulseClass : ''
+              }`}
+            >
               <div className="absolute top-0 inset-x-0 h-[1.5px] overflow-hidden bg-white/10">
                 <div className="w-1/2 h-full bg-gradient-to-r from-transparent via-[#3B82F6] to-transparent glance-top-shimmer" />
               </div>
@@ -371,6 +424,147 @@ export function AiFloatingOverlay({
                         </span>
                       </div>
                     ))}
+                </div>
+              )}
+              {/* Dynamic Island 통합 승인 카드 (3-B 팝업 HITL & 스킬 저장 공통) */}
+              {islandActive && (
+                <div
+                  className="glance-island-expand"
+                  data-open={islandActive && !islandClosing ? 'true' : 'false'}
+                  data-closing={islandClosing ? 'true' : 'false'}
+                >
+                  <div className="glance-island-expand-inner">
+                    {pendingOverlayHitl && (
+                      <div
+                        data-testid="ai-overlay-hitl-card"
+                        className="px-3.5 py-3 border-t border-white/12 space-y-2.5"
+                      >
+                        <div className="flex items-center justify-between gap-2 glance-island-stagger-1">
+                          <span
+                            className={`px-2 py-0.5 rounded-full text-[10.5px] font-semibold ${islandRisk.badgeClass}`}
+                          >
+                            {islandRisk.badgeText}
+                          </span>
+                          <span className="text-[11px] font-mono opacity-75">
+                            {pendingOverlayHitl.toolName}
+                          </span>
+                        </div>
+
+                        <div className="p-2.5 rounded-xl bg-white/8 border border-white/10 space-y-1 text-[11.5px] glance-island-stagger-2">
+                          <div className="font-medium truncate">
+                            {pendingOverlayHitl.targetLabel || pendingOverlayHitl.targetTag}
+                          </div>
+                          {pendingOverlayHitl.inputValue && (
+                            <div className="text-[11px] opacity-80 truncate">
+                              입력값: {pendingOverlayHitl.inputValue}
+                            </div>
+                          )}
+                          {pendingOverlayHitl.securityReason && (
+                            <div className="text-[10.5px] text-amber-200/90">
+                              {pendingOverlayHitl.securityReason}
+                            </div>
+                          )}
+                        </div>
+
+                        <div className="flex items-center justify-between gap-2 glance-island-stagger-3">
+                          {executionMode === 'confirm' &&
+                          !pendingOverlayHitl.forcedBySecurity &&
+                          pendingOverlayHitl.riskTier === 'tier2' ? (
+                            <label className="inline-flex items-center gap-1.5 text-[11px] opacity-85 cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={islandAutoApprove}
+                                onChange={(e) => setIslandAutoApprove(e.target.checked)}
+                                className="rounded accent-[#3B82F6]"
+                              />
+                              <span>이번 작업 동안 단순 조작 자동 승인</span>
+                            </label>
+                          ) : (
+                            <span />
+                          )}
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              data-testid="ai-overlay-hitl-reject"
+                              onClick={() =>
+                                finishIslandWithMotion(() =>
+                                  onResolveOverlayHitl?.('reject', false, '사용자가 승인 거절'),
+                                )
+                              }
+                              className="h-7 px-3 rounded-full bg-white/10 hover:bg-white/20 text-[11.5px] font-medium cursor-pointer"
+                            >
+                              거절
+                            </button>
+                            <button
+                              type="button"
+                              data-testid="ai-overlay-hitl-approve"
+                              onClick={() =>
+                                finishIslandWithMotion(() =>
+                                  onResolveOverlayHitl?.('approve', islandAutoApprove),
+                                )
+                              }
+                              className="h-7 px-3.5 rounded-full bg-[#3B82F6] hover:bg-[#2563EB] text-white text-[11.5px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                            >
+                              <Check className="w-3 h-3" strokeWidth={2} />
+                              <span>승인</span>
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    )}
+
+                    {!pendingOverlayHitl && pendingSkillSave && (
+                      <div
+                        data-testid="ai-skill-save-card"
+                        className="px-3.5 py-3 border-t border-white/12 space-y-2.5"
+                      >
+                        <div className="flex items-center justify-between gap-2 glance-island-stagger-1">
+                          <div className="inline-flex items-center gap-1.5 text-[12px] font-semibold">
+                            <Sparkles className="w-3.5 h-3.5 text-[#60A5FA]" strokeWidth={1.75} />
+                            <span>{islandRisk.badgeText}</span>
+                          </div>
+                          <span className="text-[11px] font-mono text-[#93C5FD]">
+                            @{pendingSkillSave.slug}
+                          </span>
+                        </div>
+
+                        <div className="p-2.5 rounded-xl bg-white/8 border border-white/10 space-y-1.5 max-h-[200px] overflow-y-auto select-text glance-island-stagger-2">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-[12px] font-semibold">{pendingSkillSave.name}</span>
+                            {pendingSkillSave.usePlanMode && (
+                              <span className="px-1.5 py-0.5 rounded bg-[#3B82F6]/20 text-[10px] font-medium text-[#93C5FD]">
+                                @plan 기본
+                              </span>
+                            )}
+                          </div>
+                          {pendingSkillSave.description && (
+                            <div className="text-[11px] opacity-80">{pendingSkillSave.description}</div>
+                          )}
+                          <pre className="pt-1 border-t border-white/10 text-[11px] leading-relaxed whitespace-pre-wrap break-words font-sans opacity-90">
+                            {pendingSkillSave.prompt}
+                          </pre>
+                        </div>
+
+                        <div className="flex items-center justify-end gap-2 glance-island-stagger-3">
+                          <button
+                            type="button"
+                            onClick={() => finishIslandWithMotion(() => onResolveSkillSave?.(false))}
+                            className="h-7 px-3 rounded-full bg-white/10 hover:bg-white/20 text-[11.5px] font-medium cursor-pointer"
+                          >
+                            취소
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => finishIslandWithMotion(() => onResolveSkillSave?.(true))}
+                            className="h-7 px-3.5 rounded-full bg-[#3B82F6] hover:bg-[#2563EB] text-white text-[11.5px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                          >
+                            <Check className="w-3 h-3" strokeWidth={2} />
+                            <span>{pendingSkillSave.alreadyExists ? '덮어쓰기 저장' : '저장'}</span>
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
                 </div>
               )}
             </div>
@@ -937,79 +1131,6 @@ export function AiFloatingOverlay({
                   </div>
                 )}
 
-                {/* (d) AI 스킬 저장 승인 카드 */}
-                {aiStage === 'skill_save' && pendingSkillSave && (
-                  <div
-                    data-testid="ai-skill-save-card"
-                    className="px-4 py-3.5 border-t border-[var(--ring-subtle)] bg-[var(--bg-sidebar)]/60 rounded-b-[10.5px] space-y-2.5"
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="inline-flex items-center gap-1.5 text-[12px] font-semibold">
-                        <Sparkles className="w-3.5 h-3.5 text-[var(--accent-signal)]" strokeWidth={1.75} />
-                        <span>
-                          {pendingSkillSave.alreadyExists
-                            ? '기존 스킬 덮어쓰기 승인'
-                            : '새 스킬 저장 승인'}
-                        </span>
-                      </div>
-                      <span className="text-[11px] font-mono text-[var(--accent-signal)]">
-                        @{pendingSkillSave.slug}
-                      </span>
-                    </div>
-
-                    <div className="p-2.5 rounded-lg bg-[var(--bg-surface)] ring-1 ring-inset ring-[var(--ring-subtle)] space-y-1.5 max-h-[220px] overflow-y-auto select-text">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-[12.5px] font-semibold text-[var(--text-primary)]">
-                          {pendingSkillSave.name}
-                        </span>
-                        {pendingSkillSave.usePlanMode && (
-                          <span className="px-1.5 py-0.5 rounded bg-[var(--accent-signal)]/10 text-[10px] font-medium text-[var(--accent-signal)]">
-                            @plan 기본
-                          </span>
-                        )}
-                      </div>
-                      {pendingSkillSave.description && (
-                        <div className="text-[11.5px] text-[var(--text-muted)]">
-                          {pendingSkillSave.description}
-                        </div>
-                      )}
-                      {pendingSkillSave.targetUrls?.length > 0 && (
-                        <div className="flex flex-wrap gap-1 pt-0.5">
-                          {pendingSkillSave.targetUrls.map((url: string) => (
-                            <span
-                              key={url}
-                              className="px-1.5 py-0.5 rounded bg-[var(--bg-subtle)] text-[10px] text-[var(--text-muted)] truncate max-w-[240px]"
-                            >
-                              {url}
-                            </span>
-                          ))}
-                        </div>
-                      )}
-                      <pre className="pt-1.5 border-t border-[var(--ring-subtle)] text-[11.5px] leading-relaxed text-[var(--text-primary)] whitespace-pre-wrap break-words font-sans">
-                        {pendingSkillSave.prompt}
-                      </pre>
-                    </div>
-
-                    <div className="flex items-center justify-end gap-2">
-                      <button
-                        type="button"
-                        onClick={() => onResolveSkillSave?.(false)}
-                        className="h-7 px-3 rounded-full text-[11.5px] font-medium text-[var(--text-muted)] hover:bg-[var(--bg-subtle)]"
-                      >
-                        취소
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => onResolveSkillSave?.(true)}
-                        className="h-7 px-3.5 rounded-full bg-[var(--bg-dock)] text-[var(--text-on-dock)] text-[11.5px] font-medium inline-flex items-center gap-1"
-                      >
-                        <Check className="w-3 h-3" strokeWidth={2} />
-                        <span>{pendingSkillSave.alreadyExists ? '덮어쓰기 저장' : '저장'}</span>
-                      </button>
-                    </div>
-                  </div>
-                )}
-
                 {/* (a) 검색 결과 리스트 (검색 모드일 때만) */}
                 {aiStage === 'command' && !isAiBarActive && (
                   <div className="border-t border-[var(--ring-subtle)] max-h-[300px] overflow-y-auto p-1.5 space-y-0.5 rounded-b-[10.5px]">
@@ -1054,6 +1175,147 @@ export function AiFloatingOverlay({
                   </div>
                 )}
               </div>
+              {/* Dynamic Island 통합 승인 카드 (3-B 팝업 HITL & 스킬 저장 공통) */}
+              {islandActive && (
+                <div
+                  className="glance-island-expand"
+                  data-open={islandActive && !islandClosing ? 'true' : 'false'}
+                  data-closing={islandClosing ? 'true' : 'false'}
+                >
+                  <div className="glance-island-expand-inner">
+                    {pendingOverlayHitl && (
+                      <div
+                        data-testid="ai-overlay-hitl-card"
+                        className="px-3.5 py-3 border-t border-white/12 space-y-2.5"
+                      >
+                        <div className="flex items-center justify-between gap-2 glance-island-stagger-1">
+                          <span
+                            className={`px-2 py-0.5 rounded-full text-[10.5px] font-semibold ${islandRisk.badgeClass}`}
+                          >
+                            {islandRisk.badgeText}
+                          </span>
+                          <span className="text-[11px] font-mono opacity-75">
+                            {pendingOverlayHitl.toolName}
+                          </span>
+                        </div>
+
+                        <div className="p-2.5 rounded-xl bg-white/8 border border-white/10 space-y-1 text-[11.5px] glance-island-stagger-2">
+                          <div className="font-medium truncate">
+                            {pendingOverlayHitl.targetLabel || pendingOverlayHitl.targetTag}
+                          </div>
+                          {pendingOverlayHitl.inputValue && (
+                            <div className="text-[11px] opacity-80 truncate">
+                              입력값: {pendingOverlayHitl.inputValue}
+                            </div>
+                          )}
+                          {pendingOverlayHitl.securityReason && (
+                            <div className="text-[10.5px] text-amber-200/90">
+                              {pendingOverlayHitl.securityReason}
+                            </div>
+                          )}
+                        </div>
+
+                        <div className="flex items-center justify-between gap-2 glance-island-stagger-3">
+                          {executionMode === 'confirm' &&
+                          !pendingOverlayHitl.forcedBySecurity &&
+                          pendingOverlayHitl.riskTier === 'tier2' ? (
+                            <label className="inline-flex items-center gap-1.5 text-[11px] opacity-85 cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={islandAutoApprove}
+                                onChange={(e) => setIslandAutoApprove(e.target.checked)}
+                                className="rounded accent-[#3B82F6]"
+                              />
+                              <span>이번 작업 동안 단순 조작 자동 승인</span>
+                            </label>
+                          ) : (
+                            <span />
+                          )}
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              data-testid="ai-overlay-hitl-reject"
+                              onClick={() =>
+                                finishIslandWithMotion(() =>
+                                  onResolveOverlayHitl?.('reject', false, '사용자가 승인 거절'),
+                                )
+                              }
+                              className="h-7 px-3 rounded-full bg-white/10 hover:bg-white/20 text-[11.5px] font-medium cursor-pointer"
+                            >
+                              거절
+                            </button>
+                            <button
+                              type="button"
+                              data-testid="ai-overlay-hitl-approve"
+                              onClick={() =>
+                                finishIslandWithMotion(() =>
+                                  onResolveOverlayHitl?.('approve', islandAutoApprove),
+                                )
+                              }
+                              className="h-7 px-3.5 rounded-full bg-[#3B82F6] hover:bg-[#2563EB] text-white text-[11.5px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                            >
+                              <Check className="w-3 h-3" strokeWidth={2} />
+                              <span>승인</span>
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    )}
+
+                    {!pendingOverlayHitl && pendingSkillSave && (
+                      <div
+                        data-testid="ai-skill-save-card"
+                        className="px-3.5 py-3 border-t border-white/12 space-y-2.5"
+                      >
+                        <div className="flex items-center justify-between gap-2 glance-island-stagger-1">
+                          <div className="inline-flex items-center gap-1.5 text-[12px] font-semibold">
+                            <Sparkles className="w-3.5 h-3.5 text-[#60A5FA]" strokeWidth={1.75} />
+                            <span>{islandRisk.badgeText}</span>
+                          </div>
+                          <span className="text-[11px] font-mono text-[#93C5FD]">
+                            @{pendingSkillSave.slug}
+                          </span>
+                        </div>
+
+                        <div className="p-2.5 rounded-xl bg-white/8 border border-white/10 space-y-1.5 max-h-[200px] overflow-y-auto select-text glance-island-stagger-2">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-[12px] font-semibold">{pendingSkillSave.name}</span>
+                            {pendingSkillSave.usePlanMode && (
+                              <span className="px-1.5 py-0.5 rounded bg-[#3B82F6]/20 text-[10px] font-medium text-[#93C5FD]">
+                                @plan 기본
+                              </span>
+                            )}
+                          </div>
+                          {pendingSkillSave.description && (
+                            <div className="text-[11px] opacity-80">{pendingSkillSave.description}</div>
+                          )}
+                          <pre className="pt-1 border-t border-white/10 text-[11px] leading-relaxed whitespace-pre-wrap break-words font-sans opacity-90">
+                            {pendingSkillSave.prompt}
+                          </pre>
+                        </div>
+
+                        <div className="flex items-center justify-end gap-2 glance-island-stagger-3">
+                          <button
+                            type="button"
+                            onClick={() => finishIslandWithMotion(() => onResolveSkillSave?.(false))}
+                            className="h-7 px-3 rounded-full bg-white/10 hover:bg-white/20 text-[11.5px] font-medium cursor-pointer"
+                          >
+                            취소
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => finishIslandWithMotion(() => onResolveSkillSave?.(true))}
+                            className="h-7 px-3.5 rounded-full bg-[#3B82F6] hover:bg-[#2563EB] text-white text-[11.5px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                          >
+                            <Check className="w-3 h-3" strokeWidth={2} />
+                            <span>{pendingSkillSave.alreadyExists ? '덮어쓰기 저장' : '저장'}</span>
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
             </div>
           )}
         </div>

@@ -13,6 +13,7 @@ import type {
   BrowserRegionCapturedPayload,
   BrowserSelectionAskedPayload,
   BrowserWebviewCrashedPayload,
+  HitlApprovalRequestedPayload,
 } from '../../../shared/types/ipc';
 import { useAiOverlayStore } from '../store/aiOverlayStore';
 
@@ -26,6 +27,7 @@ export function useAiOverlayEvents(): void {
   const applyStatusChanged = useAiOverlayStore((s) => s.applyStatusChanged);
   const applyInterviewRequested = useAiOverlayStore((s) => s.applyInterviewRequested);
   const applySkillSaveRequested = useAiOverlayStore((s) => s.applySkillSaveRequested);
+  const applyOverlayHitlRequested = useAiOverlayStore((s) => s.applyOverlayHitlRequested);
   const setSkills = useAiOverlayStore((s) => s.setSkills);
   const applyPlanProposed = useAiOverlayStore((s) => s.applyPlanProposed);
   const applyPlanStepUpdated = useAiOverlayStore((s) => s.applyPlanStepUpdated);
@@ -67,6 +69,11 @@ export function useAiOverlayEvents(): void {
         listenEvent<AiSkillSaveRequestedPayload>('ai:skill_save_requested', (p) =>
           applySkillSaveRequested(p),
         ),
+        listenEvent<HitlApprovalRequestedPayload>('ai:hitl_approval_requested', (p) => {
+          if (p?.routeToOverlay) {
+            applyOverlayHitlRequested(p);
+          }
+        }),
         listenEvent('skills:changed', () => {
           void skillsApi
             .listSkills({ suppressAutoFeedback: true })

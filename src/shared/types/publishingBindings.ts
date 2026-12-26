@@ -56,6 +56,7 @@ export interface AiOverlayBindings {
     mentionedTabIds?: string[];
     planMode?: boolean;
     skillSlug?: string;
+    usePopup?: boolean;
   }) => Promise<void> | void;
   onSubmitInterview: (answers: Record<string, string>) => Promise<void> | void;
   onResolvePlan: (

@@ -67,15 +67,18 @@ export function AiOverlayWindowApp() {
     StreamingOverlay: 'result',
     ErrorOrAborted: 'result',
   };
-  const aiStage = aiOverlayState.pendingSkillSave
-    ? 'skill_save'
+  const hasApprovalCard = Boolean(
+    aiOverlayState.pendingSkillSave || aiOverlayState.pendingOverlayHitl,
+  );
+  const aiStage = hasApprovalCard
+    ? 'status'
     : (stageMap[aiOverlayState.overlayState] ?? 'closed');
   const hasAiReportOrProgress =
     aiStage === 'result' ||
     aiStage === 'status' ||
     aiStage === 'plan' ||
     aiStage === 'interview' ||
-    aiStage === 'skill_save' ||
+    hasApprovalCard ||
     (cmdAiMode && Boolean(resultContent || errorOrAborted));
   const resultFocused = aiStage !== 'closed' ? aiOverlayState.isOverlayFocused : true;
 
@@ -524,8 +527,31 @@ export function AiOverlayWindowApp() {
         isOverlayFocused: aiOverlayState.isOverlayFocused,
         skills: aiOverlayState.skills,
         pendingSkillSave: aiOverlayState.pendingSkillSave,
+        pendingOverlayHitl: aiOverlayState.pendingOverlayHitl,
         onSendMessage: (args) => void aiCommandBar.sendMessage(args),
         onResolveSkillSave: (approved: boolean) => void aiCommandBar.resolveSkillSave(approved),
+        onResolveOverlayHitl: (
+          decision: 'approve' | 'reject',
+          autoApproveReversible?: boolean,
+          rejectReason?: string,
+        ) => {
+          const hitl = useAiOverlayStore.getState().pendingOverlayHitl;
+          if (!hitl) return;
+          void aiOverlayApi
+            .resolveHitl(
+              {
+                taskId: hitl.taskId,
+                actionId: hitl.actionId,
+                decision,
+                autoApproveReversible,
+                rejectReason,
+              },
+              { suppressAutoFeedback: true },
+            )
+            .finally(() => {
+              useAiOverlayStore.getState().clearOverlayHitl();
+            });
+        },
         onSubmitInterview: (answers) => void aiPlanAndInterview.submitInterview(answers),
         onResolvePlan: (action, selectedStepIds, revisionPrompt) => {
           if (action === 'execute') {
@@ -677,7 +703,16 @@ export function AiOverlayWindowApp() {
       window.clearTimeout(t2);
       observer.disconnect();
     };
-  }, [aiStage, aiOverlayState.overlayState, cmdAiMode, resultContent, errorOrAborted, protectedOneTimeAllowed]);
+  }, [
+    aiStage,
+    aiOverlayState.overlayState,
+    aiOverlayState.pendingOverlayHitl,
+    aiOverlayState.pendingSkillSave,
+    cmdAiMode,
+    resultContent,
+    errorOrAborted,
+    protectedOneTimeAllowed,
+  ]);
 
   const themeVars = getThemeVars(darkMode);
   const allInterviewAnswered = Boolean(

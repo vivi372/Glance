@@ -1355,3 +1355,61 @@ async fn webkit_타임스탬프_변환_경로탈출_차단_및_임시_sqlite_방
         .find(|h| h.url == "https://merge.example.com");
     assert_eq!(merged.map(|h| h.visit_count), Some(7));
 }
+
+#[tokio::test]
+async fn ai_popup_세션_초기url_상속_재사용_승격_및_닫기_정리가_동작한다() {
+    let Some((service, repo, webview, _)) = create_test_browser().await else {
+        panic!("테스트 브라우저 초기화 실패");
+    };
+    let Ok(main_tab) = service
+        .create_tab(Some("https://news.example.com/1".to_string()), None, Some(true))
+        .await
+    else {
+        panic!("메인 탭 생성 실패");
+    };
+
+    // 1) blocked domain이면 about:blank 폴백, 허용 도메인이면 활성 탭 URL 상속
+    let Ok(sess_blank) = service
+        .open_ai_popup(None, &["news.example.com".to_string()])
+        .await
+    else {
+        panic!("차단 도메인 폴백 팝업 오픈 실패");
+    };
+    assert_eq!(sess_blank.url, "about:blank");
+    assert!(sess_blank.popup_webview_id.starts_with("ai-popup-"));
+    assert_eq!(service.close_ai_popup().await, Ok(true));
+
+    let Ok(sess) = service.open_ai_popup(None, &[]).await else {
+        panic!("상속 팝업 오픈 실패");
+    };
+    assert_eq!(sess.url, "https://news.example.com/1");
+    assert!(service.state.lock().ok().is_some_and(|g| g.effective_webview_visible()));
+
+    // 2) 재사용 시 기존 URL 유지, 명시 URL 전달 시 해당 URL로 이동
+    let Ok(reused) = service.open_ai_popup(None, &[]).await else {
+        panic!("팝업 재사용 실패");
+    };
+    assert_eq!(reused.popup_webview_id, sess.popup_webview_id);
+    assert_eq!(reused.url, "https://news.example.com/1");
+
+    let Ok(navigated) = service
+        .open_ai_popup(Some("https://shop.example.com/item"), &[])
+        .await
+    else {
+        panic!("팝업 이동 실패");
+    };
+    assert_eq!(navigated.url, "https://shop.example.com/item");
+
+    // 3) 승격 시 main 새 탭 생성 및 팝업 정리
+    let Ok(promoted) = service.promote_ai_popup().await else {
+        panic!("팝업 승격 실패");
+    };
+    assert_eq!(promoted.url, "https://shop.example.com/item");
+    assert!(service.get_ai_popup_state().is_none());
+    assert!(repo.get_tab(&main_tab.id).await.ok().flatten().is_some());
+    assert!(webview
+        .webviews
+        .lock()
+        .map(|m| !m.contains_key(&sess.popup_webview_id))
+        .unwrap_or(false));
+}

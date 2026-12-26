@@ -750,26 +750,29 @@ impl TauriWebviewController {
     }
 }
 
-/// 미니 프리뷰 자식 WebView2 HWND에 현재 모니터 DPI 물리 픽셀 기준 하단 `radius_logical`px 곡률(`SetWindowRgn`)을 적용한다.
-pub(super) fn apply_preview_bottom_rounded_rgn(
+/// 지정된 부모 창(`main` 또는 `ai_popup`)의 자식 WebView2 HWND에 현재 모니터 DPI 물리 픽셀 기준 하단 `radius_logical`px 곡률(`SetWindowRgn`)을 적용한다.
+pub(super) fn apply_bottom_rounded_rgn(
     app_handle: &tauri::AppHandle,
+    parent_label: &str,
     webview_id: &str,
     radius_logical: f64,
 ) {
     #[cfg(windows)]
     {
-        let Some(main_win) = app_handle.get_window("main") else {
+        let Some(parent_win) = app_handle.get_window(parent_label) else {
             return;
         };
         let Some(wv) = app_handle.get_webview(webview_id) else {
             return;
         };
-        let (Ok(main_hwnd), Ok(pos), Ok(size)) = (main_win.hwnd(), wv.position(), wv.size()) else {
+        let (Ok(parent_hwnd), Ok(pos), Ok(size)) =
+            (parent_win.hwnd(), wv.position(), wv.size())
+        else {
             return;
         };
-        let scale = main_win.scale_factor().unwrap_or(1.0);
+        let scale = parent_win.scale_factor().unwrap_or(1.0);
         let radius_px = (radius_logical * scale).round().max(1.0) as i32;
-        let main_raw = main_hwnd.0 as isize;
+        let main_raw = parent_hwnd.0 as isize;
         let tx = pos.x;
         let ty = pos.y;
         let tw = size.width as i32;
@@ -839,6 +842,128 @@ pub(super) fn apply_preview_bottom_rounded_rgn(
     }
     #[cfg(not(windows))]
     {
-        let _ = (app_handle, webview_id, radius_logical);
+        let _ = (app_handle, parent_label, webview_id, radius_logical);
+    }
+}
+
+impl TauriWebviewController {
+    /// 독립 플로팅 PiP 창(`ai_popup`, 460×600px)을 `main` 창 우측 하단(20px 여백)에 배치하고 소유자 바인딩 후 표시합니다.
+    pub(super) async fn ensure_ai_popup_window_impl(&self) -> AppResult<()> {
+        let Some(popup) = self.app_handle.get_webview_window("ai_popup") else {
+            return Err(AppError::internal_toast("AI 팝업 창이 등록되어 있지 않습니다."));
+        };
+        let was_visible = popup.is_visible().unwrap_or(false);
+        let _ = popup.set_resizable(false);
+        let _ = popup.set_always_on_top(false);
+
+        if !was_visible {
+            if let Ok(main_win) = self.main_window() {
+                let scale = main_win.scale_factor().unwrap_or(1.0);
+                let w_phys = (460.0 * scale).round() as i32;
+                let h_phys = (600.0 * scale).round() as i32;
+                let margin = (20.0 * scale).round() as i32;
+                let _ = popup.set_size(tauri::LogicalSize::new(460.0, 600.0));
+                if let (Ok(mp), Ok(ms)) = (main_win.outer_position(), main_win.outer_size()) {
+                    let mut x = mp.x + ms.width as i32 - w_phys - margin;
+                    let mut y = mp.y + ms.height as i32 - h_phys - margin;
+                    if let Ok(Some(mon)) = main_win.current_monitor() {
+                        let wa = mon.work_area();
+                        let min_x = wa.position.x + 8;
+                        let max_x = (wa.position.x + wa.size.width as i32 - w_phys - 8).max(min_x);
+                        let min_y = wa.position.y + 8;
+                        let max_y = (wa.position.y + wa.size.height as i32 - h_phys - 8).max(min_y);
+                        x = x.clamp(min_x, max_x);
+                        y = y.clamp(min_y, max_y);
+                    }
+                    let _ = popup.set_position(tauri::PhysicalPosition::new(x, y));
+                }
+            }
+        }
+
+        #[cfg(windows)]
+        let sync_rx = if let (Ok(main_win), Ok(pop_hwnd)) = (self.main_window(), popup.hwnd()) {
+            if let Ok(main_hwnd) = main_win.hwnd() {
+                let main_raw = main_hwnd.0 as isize;
+                let pop_raw = pop_hwnd.0 as isize;
+                let (tx, rx) = tokio::sync::oneshot::channel::<()>();
+                let _ = self.app_handle.run_on_main_thread(move || {
+                    use windows_sys::Win32::UI::WindowsAndMessaging::{
+                        GetWindow, GetWindowLongPtrW, SetWindowLongPtrW, SetWindowPos,
+                        GWLP_HWNDPARENT, GWL_STYLE, GW_OWNER, HWND_TOP, SWP_NOACTIVATE,
+                        SWP_NOMOVE, SWP_NOSIZE,
+                    };
+                    unsafe {
+                        #[link(name = "kernel32")]
+                        extern "system" {
+                            fn LoadLibraryA(lpLibFileName: *const u8) -> *mut core::ffi::c_void;
+                            fn GetProcAddress(
+                                hModule: *mut core::ffi::c_void,
+                                lpProcName: *const u8,
+                            ) -> *mut core::ffi::c_void;
+                        }
+                        type DwmSetAttrFn = unsafe extern "system" fn(
+                            *mut core::ffi::c_void,
+                            u32,
+                            *const core::ffi::c_void,
+                            u32,
+                        ) -> i32;
+                        let dwm = LoadLibraryA(b"dwmapi.dll\0".as_ptr());
+                        if !dwm.is_null() {
+                            let proc = GetProcAddress(dwm, b"DwmSetWindowAttribute\0".as_ptr());
+                            if !proc.is_null() {
+                                let set_attr: DwmSetAttrFn = core::mem::transmute(proc);
+                                let corner_round: u32 = 2; // DWMWCP_ROUND
+                                let _ = set_attr(
+                                    pop_raw as _,
+                                    33,
+                                    (&corner_round as *const u32).cast(),
+                                    4,
+                                );
+                            }
+                        }
+                        let cur_style = GetWindowLongPtrW(pop_raw as _, GWL_STYLE);
+                        let clean_style =
+                            (cur_style & !(0x00CF_0000isize)) | (0x8000_0000u32 as isize);
+                        if cur_style != clean_style {
+                            SetWindowLongPtrW(pop_raw as _, GWL_STYLE, clean_style);
+                        }
+                        if GetWindow(pop_raw as _, GW_OWNER) != main_raw as _ {
+                            SetWindowLongPtrW(pop_raw as _, GWLP_HWNDPARENT, main_raw);
+                        }
+                        SetWindowPos(
+                            pop_raw as _,
+                            HWND_TOP,
+                            0,
+                            0,
+                            0,
+                            0,
+                            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+                        );
+                    }
+                    let _ = tx.send(());
+                });
+                Some(rx)
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        #[cfg(windows)]
+        if let Some(rx) = sync_rx {
+            let _ = tokio::time::timeout(std::time::Duration::from_millis(80), rx).await;
+        }
+
+        if !was_visible {
+            let _ = popup.show();
+        }
+        Ok(())
+    }
+
+    pub(super) async fn close_ai_popup_window_impl(&self) -> AppResult<()> {
+        if let Some(popup) = self.app_handle.get_webview_window("ai_popup") {
+            let _ = popup.hide();
+        }
+        Ok(())
     }
 }
