@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <title>새 탭 파생 흐름 픽스처</title>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 780px; margin: 28px auto; padding: 0 16px; color: #0f172a; }
+    .box { border: 1px solid #cbd5e1; border-radius: 12px; padding: 18px; background: #fff; display: flex; gap: 12px; align-items: center; }
+    a.link-btn, button { padding: 10px 16px; border-radius: 8px; font-weight: 600; font-size: 14px; text-decoration: none; cursor: pointer; }
+    a.link-btn { background: #0f172a; color: #fff; }
+    button { border: 1px solid #2563eb; background: #eff6ff; color: #1d4ed8; }
+  </style>
+</head>
+<body>
+  <h1>3. 새 탭 파생 및 전환 흐름</h1>
+  <p>아래 링크 또는 버튼을 클릭해 새 탭으로 이동한 뒤 완료 토큰(<code>NEW_TAB_OK</code>)을 확인하세요.</p>
+  <div class="box">
+    <a id="blank-link" class="link-btn" href="/new_tab_target.html" target="_blank" rel="noopener">새 탭으로 이동 (target="_blank")</a>
+    <button id="window-open-btn" type="button">새 창/탭 열기 (window.open)</button>
+  </div>
+  <script>
+    document.getElementById('window-open-btn').addEventListener('click', () => {
+      window.open('/new_tab_target.html', '_blank');
+    });
+  </script>
+</body>
+</html>
