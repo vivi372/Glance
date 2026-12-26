@@ -164,3 +164,38 @@ async fn 도메인별_os_권한_예외_저장_및_필터_조회가_동작한다(
         .await;
     assert_eq!(filtered.map(|v| v.len()), Ok(1));
 }
+
+#[tokio::test]
+async fn 도메인별_다크_모드_예외_목록_저장_및_해제가_영속화된다() {
+    let Some(service) = create_test_service(OsTheme::Dark, true, StorageBackend::CredentialManager).await else {
+        panic!("테스트 서비스 생성 실패");
+    };
+
+    let updated = service
+        .update(AppSettingsPatch {
+            dark_mode_exceptions: Some(vec!["  Naver.com ".to_string(), "example.org".to_string()]),
+            ..Default::default()
+        })
+        .await;
+    assert!(updated.is_ok());
+    let loaded = service.get_all().await;
+    assert!(loaded.is_ok());
+    let Ok(loaded) = loaded else { return };
+    assert_eq!(
+        loaded.settings.dark_mode_exceptions,
+        vec!["naver.com".to_string(), "example.org".to_string()]
+    );
+
+    let cleared = service
+        .update(AppSettingsPatch {
+            dark_mode_exceptions: Some(vec!["example.org".to_string()]),
+            ..Default::default()
+        })
+        .await;
+    assert!(cleared.is_ok());
+    let reloaded = service.get_all().await;
+    assert_eq!(
+        reloaded.map(|r| r.settings.dark_mode_exceptions),
+        Ok(vec!["example.org".to_string()])
+    );
+}

@@ -5,7 +5,7 @@ use uuid::Uuid;
 
 use super::capture::capture_region_jpeg_base64_with_mask;
 use super::scripts::{
-    build_boost_injection_script, AGENT_CURSOR_HITL_SCRIPT_TEMPLATE,
+    build_boost_injection_script, build_dark_mode_script, AGENT_CURSOR_HITL_SCRIPT_TEMPLATE,
     CONTEXT_COLLECT_SCRIPT_TEMPLATE, CONTEXT_MENU_SCRIPT_TEMPLATE,
     SHORTCUT_FORWARD_SCRIPT_TEMPLATE,
 };
@@ -62,9 +62,12 @@ impl TauriWebviewController {
 
         let ctx_token = Uuid::new_v4().to_string();
         let initial_theme = self.current_theme();
+        let initial_dark_for_host =
+            initial_theme == "dark" && !self.is_host_dark_excluded(parsed.host_str().unwrap_or_default());
         let boost_script = build_boost_injection_script(&self.boosts);
+        let dark_mode_script = build_dark_mode_script(&initial_theme, &self.dark_mode_exceptions);
         let init_script = format!(
-            "{}\n{}\n{}\n{}\n{}",
+            "{}\n{}\n{}\n{}\n{}\n{}",
             CONTEXT_MENU_SCRIPT_TEMPLATE
                 .replace("__GLANCE_CTX_TOKEN__", &ctx_token)
                 .replace("__GLANCE_THEME__", &initial_theme),
@@ -75,7 +78,8 @@ impl TauriWebviewController {
                 .replace("__GLANCE_CTX_TOKEN__", &ctx_token)
                 .replace("__GLANCE_THEME__", &initial_theme),
             SHORTCUT_FORWARD_SCRIPT_TEMPLATE.replace("__GLANCE_CTX_TOKEN__", &ctx_token),
-            boost_script
+            boost_script,
+            dark_mode_script
         );
 
         if let Ok(mut tokens) = self.tab_ctx_tokens.write() {
@@ -110,6 +114,10 @@ impl TauriWebviewController {
         let tab_for_wm = webview_id.to_string();
         let app_wv2 = self.app_handle.clone();
         let tab_wv2 = webview_id.to_string();
+        let hooks_for_hist = Arc::clone(&self.hooks);
+        let tab_for_hist = webview_id.to_string();
+        let hooks_for_nav_done = Arc::clone(&self.hooks);
+        let tab_for_nav_done = webview_id.to_string();
         let hooks_for_dl = Arc::clone(&self.hooks);
         let tab_for_dl = webview_id.to_string();
         let initial_bg = if self.current_theme() == "dark" {
@@ -238,15 +246,18 @@ impl TauriWebviewController {
 
         #[cfg(windows)]
         {
+            super::sync_webview_preferred_color_scheme(&webview, initial_dark_for_host);
             let _ = webview.with_webview(move |platform_wv| {
                 use webview2_com::Microsoft::Web::WebView2::Win32::{
+                    ICoreWebView2NavigationCompletedEventArgs,
                     ICoreWebView2NewWindowRequestedEventArgs,
                     ICoreWebView2WebMessageReceivedEventArgs,
                 };
                 use webview2_com::{
-                    take_pwstr, NewWindowRequestedEventHandler, WebMessageReceivedEventHandler,
+                    take_pwstr, HistoryChangedEventHandler, NavigationCompletedEventHandler,
+                    NewWindowRequestedEventHandler, WebMessageReceivedEventHandler,
                 };
-                use windows_core::{BOOL, PWSTR};
+                use windows_core::{IUnknown, BOOL, PWSTR};
                 unsafe {
                     let Ok(core) = platform_wv.controller().CoreWebView2() else {
                         return;
@@ -454,6 +465,50 @@ impl TauriWebviewController {
                     ));
                     let _ = core.add_WebMessageReceived(&wm_handler, &mut wm_token);
 
+                    let mut hist_token: i64 = 0;
+                    let core_for_hist = core.clone();
+                    let hist_handler = HistoryChangedEventHandler::create(Box::new(
+                        move |_sender, _args: Option<IUnknown>| {
+                            let mut back = BOOL(0);
+                            let mut fwd = BOOL(0);
+                            let _ = core_for_hist.CanGoBack(&mut back);
+                            let _ = core_for_hist.CanGoForward(&mut fwd);
+                            if let Ok(guard) = hooks_for_hist.read() {
+                                if let Some(hooks) = guard.as_ref() {
+                                    hooks.on_history_state_changed(
+                                        &tab_for_hist,
+                                        back.as_bool(),
+                                        fwd.as_bool(),
+                                    );
+                                }
+                            }
+                            Ok(())
+                        },
+                    ));
+                    let _ = core.add_HistoryChanged(&hist_handler, &mut hist_token);
+
+                    let mut nav_done_token: i64 = 0;
+                    let core_for_nav = core.clone();
+                    let nav_done_handler = NavigationCompletedEventHandler::create(Box::new(
+                        move |_sender, _args: Option<ICoreWebView2NavigationCompletedEventArgs>| {
+                            let mut back = BOOL(0);
+                            let mut fwd = BOOL(0);
+                            let _ = core_for_nav.CanGoBack(&mut back);
+                            let _ = core_for_nav.CanGoForward(&mut fwd);
+                            if let Ok(guard) = hooks_for_nav_done.read() {
+                                if let Some(hooks) = guard.as_ref() {
+                                    hooks.on_history_state_changed(
+                                        &tab_for_nav_done,
+                                        back.as_bool(),
+                                        fwd.as_bool(),
+                                    );
+                                }
+                            }
+                            Ok(())
+                        },
+                    ));
+                    let _ = core.add_NavigationCompleted(&nav_done_handler, &mut nav_done_token);
+
                     let mut token: i64 = 0;
                     let handler = NewWindowRequestedEventHandler::create(Box::new(
                         move |_sender, args: Option<ICoreWebView2NewWindowRequestedEventArgs>| {
@@ -465,6 +520,22 @@ impl TauriWebviewController {
                             let url_str = take_pwstr(uri_ptr);
                             if !is_allowed_new_window_scheme(&url_str) {
                                 let _ = args.SetHandled(true);
+                                return Ok(());
+                            }
+                            let mut user_initiated = BOOL(0);
+                            let _ = args.IsUserInitiated(&mut user_initiated);
+                            if crate::clients::webview::should_block_non_user_preview_popup(
+                                &tab_wv2,
+                                user_initiated.as_bool(),
+                            ) {
+                                let _ = args.SetHandled(true);
+                                crate::shared::logger::log_info(
+                                    "webview",
+                                    "clients::webview",
+                                    &format!(
+                                        "[DEBUG] 미니 프리뷰 비사용자 자동 팝업 차단 previewId={tab_wv2} url={url_str}"
+                                    ),
+                                );
                                 return Ok(());
                             }
                             let has_size = args

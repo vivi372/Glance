@@ -90,6 +90,7 @@ export function DockWindowApp() {
   const [findBarOpen, setFindBarOpen] = useState(false);
   const [findQuery, setFindQuery] = useState('');
   const [bookmarkedUrls, setBookmarkedUrls] = useState<string[]>([]);
+  const [darkModeExceptions, setDarkModeExceptions] = useState<string[]>([]);
   const [remoteAutocomplete, setRemoteAutocomplete] = useState<{
     inlineSuggestion?: string;
     items: Array<{ kind: string; url: string; title?: string }>;
@@ -156,6 +157,26 @@ export function DockWindowApp() {
           });
         }
       });
+      const uDarkEx = await listenEvent<{ darkModeExceptions?: string[] }>(
+        'settings:dark_mode_exceptions_changed',
+        (payload) => {
+          if (!cancelled && Array.isArray(payload?.darkModeExceptions)) {
+            setDarkModeExceptions(payload.darkModeExceptions);
+          }
+        },
+      );
+      unlisteners.push(uDarkEx);
+      void invokeCommand<{ settings?: { darkModeExceptions?: string[] } }>(
+        'settings_get_all',
+        undefined,
+        { suppressAutoFeedback: true },
+      )
+        .then((res) => {
+          if (!cancelled && Array.isArray(res?.settings?.darkModeExceptions)) {
+            setDarkModeExceptions(res.settings.darkModeExceptions);
+          }
+        })
+        .catch(() => {});
       const uSnap = await listenEvent<BrowserStateSnapshotPayload>(
         'browser:state_snapshot',
         (snap) => {
@@ -184,7 +205,9 @@ export function DockWindowApp() {
             const nextSplitId = snap.splitState?.enabled ? snap.splitState.splitTabId ?? null : null;
             const nextActiveId = active?.id ?? '';
             const nextTitle = active?.title || '새 탭';
-            const nextCanGoBack = Boolean(active && snap.canGoBackByTab?.[active.id]);
+            const nextCanGoBack = Boolean(
+              active && (snap.canGoBackByTab?.[active.id] || snap.parentTabIdByTab?.[active.id]),
+            );
             const nextCanGoForward = Boolean(active && snap.canGoForwardByTab?.[active.id]);
             if (
               prev.tabCount === snap.tabs.length &&
@@ -889,6 +912,37 @@ export function DockWindowApp() {
               /^https?:\/\//i.test(activeTab.url) &&
               bookmarkedUrls.includes(activeTab.url),
           )}
+          isDarkModeExcluded={Boolean(
+            activeTab.domain &&
+              darkModeExceptions.some(
+                (ex) =>
+                  activeTab.domain.toLowerCase() === ex.toLowerCase() ||
+                  activeTab.domain.toLowerCase().endsWith(`.${ex.toLowerCase()}`),
+              ),
+          )}
+          onToggleDarkModeException={(domain: string) => {
+            const clean = domain.trim().toLowerCase();
+            if (!clean) return;
+            const exists = darkModeExceptions.some((ex) => ex.toLowerCase() === clean);
+            const next = exists
+              ? darkModeExceptions.filter((ex) => ex.toLowerCase() !== clean)
+              : [...darkModeExceptions, clean];
+            setDarkModeExceptions(next);
+            void invokeCommand(
+              'settings_update',
+              { patch: { darkModeExceptions: next } },
+              { suppressAutoFeedback: true },
+            )
+              .then(() => {
+                sendMainCommand(
+                  'toast',
+                  exists
+                    ? `${clean} 사이트에서 다크 모드를 다시 켭니다.`
+                    : `${clean} 사이트를 다크 모드 예외에 추가했습니다.`,
+                );
+              })
+              .catch(() => {});
+          }}
           navigateToUrl={handleNavigateToUrl}
           onToggleBookmark={() => {
             if (!activeTab.url || !/^https?:\/\//i.test(activeTab.url)) return;

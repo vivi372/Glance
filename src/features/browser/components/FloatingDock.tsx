@@ -19,6 +19,7 @@ import {
   Bookmark,
   Clock,
   BookOpen,
+  Moon,
 } from 'lucide-react';
 
 export function FloatingDock({
@@ -44,8 +45,10 @@ export function FloatingDock({
   handleToggleSplitMode,
   isLoadingPage,
   isBookmarked = false,
+  isDarkModeExcluded = false,
   navigateToUrl,
   onToggleBookmark,
+  onToggleDarkModeException,
   onToggleReaderMode,
   openInternalTab,
   pinned,
@@ -306,6 +309,23 @@ export function FloatingDock({
                 </span>
                 {pinned && <Check className="w-3.5 h-3.5" strokeWidth={1.5} />}
               </button>
+              {activeTab?.type === 'web' && activeTab?.domain && onToggleDarkModeException && (
+                <button
+                  type="button"
+                  data-testid="dock-toggle-dark-mode-exception"
+                  onClick={() => {
+                    setDockMoreOpen(false);
+                    onToggleDarkModeException(activeTab.domain);
+                  }}
+                  className="w-full h-8 px-2.5 rounded-lg flex items-center justify-between hover:bg-[var(--bg-subtle)]"
+                >
+                  <span className="inline-flex items-center gap-2">
+                    <Moon className="w-3.5 h-3.5 text-[var(--text-muted)]" strokeWidth={1.5} />
+                    {isDarkModeExcluded ? '이 사이트 다크 모드 켜기' : '이 사이트 다크 모드 끄기'}
+                  </span>
+                  {isDarkModeExcluded && <Check className="w-3.5 h-3.5" strokeWidth={1.5} />}
+                </button>
+              )}
               <div className="pt-1 border-t border-[var(--ring-subtle)]">
                 <button
                   onClick={() => openInternalTab('settings')}
@@ -385,21 +405,43 @@ export function FloatingDock({
             }`}
           >
             <button
+              type="button"
+              data-testid="dock-back-btn"
+              disabled={bindings?.isTauri ? !activeTab?.canGoBack : false}
               onClick={() => {
-                if (bindings?.isTauri) void bindings?.onHistoryAction?.(activeTabId, 'back');
-                else showToast('이전 기록이 없습니다.');
+                if (bindings?.isTauri) {
+                  if (!activeTab?.canGoBack) return;
+                  void bindings?.onHistoryAction?.(activeTabId, 'back');
+                } else {
+                  showToast('이전 기록이 없습니다.');
+                }
               }}
-              className="w-7 h-7 rounded-full flex items-center justify-center opacity-70 hover:opacity-100"
+              className={`w-7 h-7 rounded-full flex items-center justify-center transition-opacity ${
+                bindings?.isTauri && !activeTab?.canGoBack
+                  ? 'opacity-25 cursor-not-allowed'
+                  : 'opacity-70 hover:opacity-100 cursor-pointer'
+              }`}
               title="뒤로"
             >
               <ArrowLeft className="w-3.5 h-3.5" strokeWidth={1.5} />
             </button>
             <button
+              type="button"
+              data-testid="dock-forward-btn"
+              disabled={bindings?.isTauri ? !activeTab?.canGoForward : false}
               onClick={() => {
-                if (bindings?.isTauri) void bindings?.onHistoryAction?.(activeTabId, 'forward');
-                else showToast('다음 기록이 없습니다.');
+                if (bindings?.isTauri) {
+                  if (!activeTab?.canGoForward) return;
+                  void bindings?.onHistoryAction?.(activeTabId, 'forward');
+                } else {
+                  showToast('다음 기록이 없습니다.');
+                }
               }}
-              className="w-7 h-7 rounded-full flex items-center justify-center opacity-70 hover:opacity-100"
+              className={`w-7 h-7 rounded-full flex items-center justify-center transition-opacity ${
+                bindings?.isTauri && !activeTab?.canGoForward
+                  ? 'opacity-25 cursor-not-allowed'
+                  : 'opacity-70 hover:opacity-100 cursor-pointer'
+              }`}
               title="앞으로"
             >
               <ArrowRight className="w-3.5 h-3.5" strokeWidth={1.5} />

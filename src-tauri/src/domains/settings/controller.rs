@@ -72,6 +72,9 @@ pub async fn settings_get_all(state: State<'_, AppState>) -> AppResult<SettingsG
                 crate::clients::os::OsTheme::Light => "light",
             };
             state.webview_controller.apply_resolved_theme(theme_str);
+            state
+                .webview_controller
+                .apply_dark_mode_exceptions(&settings.dark_mode_exceptions);
             log_ipc_ok(
                 &trace_id,
                 "settings::controller",
@@ -106,6 +109,7 @@ pub async fn settings_get_all(state: State<'_, AppState>) -> AppResult<SettingsG
 
 #[tauri::command]
 pub async fn settings_update(
+    app: tauri::AppHandle,
     state: State<'_, AppState>,
     patch: AppSettingsPatch,
 ) -> AppResult<SettingsUpdateResponse> {
@@ -125,6 +129,14 @@ pub async fn settings_update(
                 crate::clients::os::OsTheme::Light => "light",
             };
             state.webview_controller.apply_resolved_theme(theme_str);
+            state
+                .webview_controller
+                .apply_dark_mode_exceptions(&settings.dark_mode_exceptions);
+            let _ = tauri::Emitter::emit(
+                &app,
+                "settings:dark_mode_exceptions_changed",
+                serde_json::json!({ "darkModeExceptions": settings.dark_mode_exceptions }),
+            );
             log_ipc_ok(
                 &trace_id,
                 "settings::controller",

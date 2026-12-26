@@ -179,7 +179,12 @@ export const useBrowserStore = create<BrowserState>((set) => ({
       miniPreview: snapshot.preview
         ? { previewId: snapshot.preview.previewId, url: snapshot.preview.url }
         : null,
-      canGoBackByTab: snapshot.canGoBackByTab,
+      canGoBackByTab: Object.fromEntries(
+        snapshot.tabs.map((t) => [
+          t.id,
+          Boolean(snapshot.canGoBackByTab[t.id] || snapshot.parentTabIdByTab?.[t.id]),
+        ]),
+      ),
       canGoForwardByTab: snapshot.canGoForwardByTab,
     })),
 

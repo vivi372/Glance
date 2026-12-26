@@ -31,6 +31,7 @@ export interface AppSettingsDto {
   dockAutoHide: boolean;
   adblockEnabled: boolean;
   adblockExceptions: string[];
+  darkModeExceptions?: string[];
   autoSwitchVision: boolean;
   visionUseSameAsDefault: boolean;
   defaultSearchEngine: string;
@@ -299,6 +300,7 @@ export interface BrowserStateSnapshotPayload {
   preview: { previewId: string; url: string } | null;
   canGoBackByTab: Record<string, boolean>;
   canGoForwardByTab: Record<string, boolean>;
+  parentTabIdByTab?: Record<string, string>;
 }
 
 export interface BrowserToggleAlwaysOnTopRequest {
