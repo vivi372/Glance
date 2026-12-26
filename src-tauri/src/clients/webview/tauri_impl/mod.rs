@@ -232,6 +232,10 @@ impl WebviewController for TauriWebviewController {
         self.history_action_impl(webview_id, action).await
     }
 
+    async fn go_back_if_possible(&self, webview_id: &str) -> AppResult<bool> {
+        self.go_back_if_possible_impl(webview_id).await
+    }
+
     async fn set_always_on_top(&self, pinned: bool) -> AppResult<()> {
         self.set_always_on_top_impl(pinned).await
     }

@@ -3,7 +3,9 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-use crate::clients::webview::{DomDiffSummary, RawDomElement, ViewportMetrics, WebviewController};
+use crate::clients::webview::{
+    DomDiffSummary, QaDiagnostics, RawDomElement, ViewportMetrics, WebviewController,
+};
 use crate::shared::error::AppResult;
 pub use crate::shared::image_codec::{crop_region_jpeg, resize_to_vision_jpeg};
 
@@ -56,6 +58,10 @@ pub struct CollectedTabContext {
     pub blocked_cross_origin_frames: usize,
     #[serde(default)]
     pub viewport_metrics: Option<ViewportMetrics>,
+    #[serde(default)]
+    pub ready_state: Option<String>,
+    #[serde(default)]
+    pub qa_diagnostics: Option<QaDiagnostics>,
 }
 
 /// 컨텍스트 수집(DOM 150개·본문 12,000자·DOM Diff), 비전 리사이즈(1280px JPEG 80%),
@@ -94,6 +100,8 @@ impl ContextService {
                 is_fallback_only: true,
                 blocked_cross_origin_frames: 0,
                 viewport_metrics: None,
+                ready_state: None,
+                qa_diagnostics: None,
             };
         }
 
@@ -132,6 +140,8 @@ impl ContextService {
                     is_fallback_only: false,
                     blocked_cross_origin_frames: raw.blocked_cross_origin_frames,
                     viewport_metrics: raw.viewport_metrics,
+                    ready_state: raw.ready_state,
+                    qa_diagnostics: raw.qa_diagnostics,
                 }
             }
             Err(_) => CollectedTabContext {
@@ -146,6 +156,8 @@ impl ContextService {
                 is_fallback_only: true,
                 blocked_cross_origin_frames: 0,
                 viewport_metrics: None,
+                ready_state: None,
+                qa_diagnostics: None,
             },
         }
     }

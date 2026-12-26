@@ -958,12 +958,23 @@ pub(super) async fn run_task_pipeline(
     let max_loop_duration = Duration::from_secs(max_loop_secs);
     let mut active_elapsed = Duration::ZERO;
     let mut current_tab_id = req.tab_id.clone();
-    let mut allowed_tabs: Vec<String> = vec![req.tab_id.clone()];
+    let mut allowed_tabs: std::collections::HashMap<String, super::TabLineage> =
+        std::collections::HashMap::new();
+    allowed_tabs.insert(
+        req.tab_id.clone(),
+        super::TabLineage {
+            parent_tab_id: None,
+            is_derived: false,
+            is_external_domain: false,
+        },
+    );
     if let Some(ref mentioned) = req.mentioned_tab_ids {
         for id in mentioned {
-            if !allowed_tabs.contains(id) {
-                allowed_tabs.push(id.clone());
-            }
+            allowed_tabs.entry(id.clone()).or_insert(super::TabLineage {
+                parent_tab_id: None,
+                is_derived: false,
+                is_external_domain: false,
+            });
         }
     }
     let can_vision_fallback = resolved_vision.is_some();
@@ -1290,7 +1301,7 @@ pub(super) async fn run_task_pipeline(
                         &task_id,
                         &req.session_id,
                         &mut current_tab_id,
-                        &allowed_tabs,
+                        &mut allowed_tabs,
                         all_settings.settings.autonomous_default,
                         can_vision_fallback,
                         tool_step_count,

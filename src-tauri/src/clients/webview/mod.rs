@@ -26,10 +26,27 @@ pub struct DomActionRequest {
     pub delta_x: Option<i32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub delta_y: Option<i32>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timeout_ms: Option<u64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub disappear: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub edge: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub direction: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub amount: Option<i32>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ScrollMetrics {
+    pub scroll_y: i32,
+    pub at_top: bool,
+    pub at_bottom: bool,
+    pub doc_height_before: i32,
+    pub doc_height_after: i32,
+    pub new_content_loaded: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
@@ -44,6 +61,8 @@ pub struct DomActionResult {
     pub x: Option<i32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub y: Option<i32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scroll_metrics: Option<ScrollMetrics>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
@@ -105,6 +124,35 @@ pub struct RawDomElement {
     pub bounds: Option<ElementBounds>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct QaConsoleError {
+    pub kind: String,
+    pub message: String,
+    #[serde(default)]
+    pub source: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct QaOverflowElement {
+    pub tag: String,
+    pub class_name: String,
+    pub overflow_px: i32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct QaDiagnostics {
+    #[serde(default)]
+    pub console_errors: Vec<QaConsoleError>,
+    pub has_horizontal_overflow: bool,
+    pub viewport_width: i32,
+    pub scroll_width: i32,
+    #[serde(default)]
+    pub overflow_elements: Vec<QaOverflowElement>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct RawDomContext {
@@ -120,6 +168,10 @@ pub struct RawDomContext {
     pub blocked_cross_origin_frames: usize,
     #[serde(default)]
     pub viewport_metrics: Option<ViewportMetrics>,
+    #[serde(default)]
+    pub ready_state: Option<String>,
+    #[serde(default)]
+    pub qa_diagnostics: Option<QaDiagnostics>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
@@ -234,6 +286,9 @@ pub trait WebviewController: Send + Sync {
     async fn destroy_webview(&self, webview_id: &str) -> AppResult<()>;
     async fn set_zoom(&self, webview_id: &str, zoom_factor: f64) -> AppResult<()>;
     async fn history_action(&self, webview_id: &str, action: HistoryAction) -> AppResult<()>;
+    async fn go_back_if_possible(&self, _webview_id: &str) -> AppResult<bool> {
+        Ok(false)
+    }
     async fn set_always_on_top(&self, pinned: bool) -> AppResult<()>;
     async fn focus_main_window(&self) {}
     async fn set_overlay_window(&self, mode: OverlayMode, opacity: Option<f64>) -> AppResult<()>;

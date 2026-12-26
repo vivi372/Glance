@@ -39,6 +39,7 @@ pub struct MockWebviewController {
     pub cursor_events: Mutex<Vec<(String, i32, i32, String)>>,
     pub hitl_popovers: Mutex<Vec<HitlPopoverRequest>>,
     pub cleared_overlay_tabs: Mutex<Vec<String>>,
+    pub mock_can_go_back: Mutex<HashMap<String, bool>>,
 }
 
 impl MockWebviewController {
@@ -150,6 +151,23 @@ impl WebviewController for MockWebviewController {
             entry.last_history_action = Some(action);
         }
         Ok(())
+    }
+
+    async fn go_back_if_possible(&self, webview_id: &str) -> AppResult<bool> {
+        let can = self
+            .mock_can_go_back
+            .lock()
+            .ok()
+            .and_then(|m| m.get(webview_id).copied())
+            .unwrap_or(false);
+        if can {
+            if let Ok(mut guard) = self.webviews.lock() {
+                if let Some(entry) = guard.get_mut(webview_id) {
+                    entry.last_history_action = Some(HistoryAction::Back);
+                }
+            }
+        }
+        Ok(can)
     }
 
     async fn set_always_on_top(&self, pinned: bool) -> AppResult<()> {
@@ -312,6 +330,7 @@ impl WebviewController for MockWebviewController {
             input_length: input_len,
             x: Some(120),
             y: Some(240),
+            ..Default::default()
         })
     }
 

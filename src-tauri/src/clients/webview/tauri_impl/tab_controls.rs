@@ -136,6 +136,36 @@ impl TauriWebviewController {
             .map_err(|_| AppError::internal_toast("탐색 동작을 실행할 수 없습니다."))
     }
 
+    /// 네이티브 WebView2 `CanGoBack()` 확인 후 가능한 경우에만 `GoBack()`을 실행합니다.
+    pub(super) async fn go_back_if_possible_impl(&self, webview_id: &str) -> AppResult<bool> {
+        let Some(webview) = self.child_webview(webview_id) else {
+            return Ok(false);
+        };
+        #[cfg(target_os = "windows")]
+        {
+            let (tx, rx) = tokio::sync::oneshot::channel();
+            let res = webview.with_webview(move |platform_wv| unsafe {
+                let mut went_back = false;
+                if let Ok(core) = platform_wv.controller().CoreWebView2() {
+                    let mut can_back = Default::default();
+                    if core.CanGoBack(&mut can_back).is_ok() && can_back.as_bool() {
+                        went_back = core.GoBack().is_ok();
+                    }
+                }
+                let _ = tx.send(went_back);
+            });
+            if res.is_err() {
+                return Ok(false);
+            }
+            return Ok(rx.await.unwrap_or(false));
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            let _ = webview.eval("window.history.back();");
+            Ok(true)
+        }
+    }
+
     pub(super) async fn set_muted_impl(&self, webview_id: &str, muted: bool) -> AppResult<()> {
         if let Some(webview) = self.child_webview(webview_id) {
             let script = format!(

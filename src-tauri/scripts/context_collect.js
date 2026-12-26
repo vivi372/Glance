@@ -12,6 +12,97 @@
   const CTX_TOKEN = '__GLANCE_CTX_TOKEN__';
   const MAX_ELEMENTS = 150;
   const MAX_TEXT_CHARS = 12000;
+  const MAX_QA_ERRORS = 20;
+
+  const qaErrorBuffer = (window.__GLANCE_QA_ERROR_BUFFER__ = window.__GLANCE_QA_ERROR_BUFFER__ || []);
+
+  function safeStringifyArg(arg) {
+    try {
+      if (typeof arg === 'string') return arg.slice(0, 200);
+      if (arg instanceof Error) return (arg.message || String(arg)).slice(0, 200);
+      if (arg === null || arg === undefined) return String(arg);
+      return JSON.stringify(arg).slice(0, 200);
+    } catch {
+      try {
+        return String(arg).slice(0, 200);
+      } catch {
+        return '[Unserializable]';
+      }
+    }
+  }
+
+  function pushQaError(kind, message, source) {
+    if (qaErrorBuffer.length >= MAX_QA_ERRORS) {
+      qaErrorBuffer.shift();
+    }
+    qaErrorBuffer.push({
+      kind: String(kind || 'error'),
+      message: String(message || '').slice(0, 200),
+      source: source ? String(source).slice(0, 160) : undefined,
+    });
+  }
+
+  if (!window.__GLANCE_QA_HOOKED__) {
+    window.__GLANCE_QA_HOOKED__ = true;
+    window.addEventListener('error', (ev) => {
+      pushQaError('error', ev?.message || 'Script error', ev?.filename || undefined);
+    });
+    window.addEventListener('unhandledrejection', (ev) => {
+      pushQaError('unhandledrejection', safeStringifyArg(ev?.reason), undefined);
+    });
+    const origConsoleError = console.error;
+    if (typeof origConsoleError === 'function') {
+      console.error = function (...args) {
+        try {
+          const msg = args.map((a) => safeStringifyArg(a)).join(' ').slice(0, 200);
+          pushQaError('console.error', msg, undefined);
+        } catch {}
+        return origConsoleError.apply(console, args);
+      };
+    }
+  }
+
+  function collectQaDiagnostics() {
+    const viewportWidth = Math.round(window.innerWidth || 0);
+    const scrollWidth = Math.round(
+      Math.max(
+        document.documentElement?.scrollWidth || 0,
+        document.body?.scrollWidth || 0,
+        viewportWidth,
+      ),
+    );
+    const hasHorizontalOverflow = scrollWidth > viewportWidth + 1;
+    const overflowElements = [];
+    if (hasHorizontalOverflow && document.body) {
+      const candidates = [];
+      const nodes = document.body.querySelectorAll('*');
+      const limit = Math.min(nodes.length, 400);
+      for (let i = 0; i < limit; i += 1) {
+        const el = nodes[i];
+        const r = el.getBoundingClientRect();
+        if (r.width <= 0 || r.height <= 0) continue;
+        const ov = Math.round(r.right - viewportWidth);
+        if (ov > 1) {
+          candidates.push({
+            tag: el.tagName.toLowerCase(),
+            className: typeof el.className === 'string' ? el.className.trim().slice(0, 80) : '',
+            overflowPx: ov,
+          });
+        }
+      }
+      candidates.sort((a, b) => b.overflowPx - a.overflowPx);
+      for (const item of candidates.slice(0, 3)) {
+        overflowElements.push(item);
+      }
+    }
+    return {
+      consoleErrors: qaErrorBuffer.slice(-MAX_QA_ERRORS),
+      hasHorizontalOverflow,
+      viewportWidth,
+      scrollWidth,
+      overflowElements,
+    };
+  }
 
   const aiElementMap = new Map();
 
@@ -399,6 +490,8 @@
         viewportCssH: window.innerHeight,
         dpr: window.devicePixelRatio || 1,
       },
+      readyState: document.readyState || 'complete',
+      qaDiagnostics: collectQaDiagnostics(),
     };
   }
 
