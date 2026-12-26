@@ -157,13 +157,26 @@ iframe[src*=\"enliple.com\"], iframe[src*=\"megadata.co.kr\"], \
 iframe[src*=\"realclick.co.kr\"], iframe[src*=\"widerplanet.com\"], \
 iframe[src*=\"targetinggates.com\"], iframe[src*=\"adop.cc\"], \
 iframe[src*=\"criteo.com\"], iframe[src*=\"taboola.com\"], \
-#taboola-below-article-thumbnails, .trc_related_container, \
-ytd-ad-slot-renderer, ytd-banner-promo-renderer, ytd-promoted-sparkles-web-renderer, \
-ytd-display-ad-renderer, ytd-in-feed-ad-layout-renderer, ytd-promoted-video-renderer, \
-#player-ads, .ytp-ad-overlay-container, .ytp-ad-message-container \
+#taboola-below-article-thumbnails, .trc_related_container \
 { display: none !important; }";
 
-/// `adblock_enabled` 및 예외 도메인(`exceptions`)을 확인해 코스메틱 CSS 반환 여부를 결정합니다.
+/// 유튜브(`youtube.com`) 전용 광고 슬롯·빈 카드/배너 래퍼(`:has()`) 숨김 및 홈 피드 행 당김 코스메틱 CSS입니다.
+pub const YOUTUBE_COSMETIC_ADBLOCK_CSS: &str = "\
+ins.adsbygoogle, [id^=\"google_ads_iframe\"], [id^=\"div-gpt-ad\"], \
+iframe[src*=\"doubleclick.net\"], iframe[src*=\"googlesyndication.com\"], \
+#masthead-ad, #player-ads, \
+ytd-ad-slot-renderer, ytd-banner-promo-renderer, ytd-companion-slot-renderer, \
+ytd-action-companion-ad-renderer, ytd-promoted-sparkles-web-renderer, \
+ytd-promoted-video-renderer, ytd-display-ad-renderer, ytd-in-feed-ad-layout-renderer, \
+ytd-engagement-panel-section-list-renderer[target-id=\"engagement-panel-ads\"], \
+ytd-rich-item-renderer:has(ytd-ad-slot-renderer, ytd-in-feed-ad-layout-renderer), \
+ytd-rich-section-renderer:has(ytd-ad-slot-renderer, ytd-statement-banner-renderer, ytd-brand-video-shelf-renderer), \
+.ytp-ad-overlay-container, .ytp-ad-message-container \
+{ display: none !important; } \
+ytd-rich-grid-renderer ytd-rich-grid-row, ytd-rich-grid-renderer ytd-rich-grid-row > #contents \
+{ display: contents !important; }";
+
+/// `adblock_enabled` 및 예외 도메인(`exceptions`)을 확인해 호스트별 코스메틱 CSS 반환 여부를 결정합니다.
 pub fn build_cosmetic_adblock_css(
     adblock_enabled: bool,
     page_host: &str,
@@ -171,6 +184,10 @@ pub fn build_cosmetic_adblock_css(
 ) -> Option<&'static str> {
     if !adblock_enabled || is_host_exempt(page_host, exceptions) {
         return None;
+    }
+    let normalized = page_host.trim().to_ascii_lowercase();
+    if domain_matches(&normalized, "youtube.com") {
+        return Some(YOUTUBE_COSMETIC_ADBLOCK_CSS);
     }
     Some(COSMETIC_ADBLOCK_CSS)
 }
