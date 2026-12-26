@@ -1016,6 +1016,7 @@ pub(super) struct TabLineage {
 pub(super) mod budget_tracker;
 pub(super) mod coordinate_mapper;
 mod pipeline;
+mod tool_helpers;
 mod tool_loop;
 pub mod translator;
 
