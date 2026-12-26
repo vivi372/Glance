@@ -19,6 +19,8 @@
 | `clients::download` | `DownloadClient`, `SystemDownloadClient`, `MockDownloadClient`, `sanitize_file_name` | OS 다운로드 폴더 경로 가드 기반 파일 저장·스트리밍 다운로드·OS 파일/폴더/외부 브라우저 실행 |
 | `domains::context::service` | `ContextReaderService`, `ContextService`, `resize_to_vision_jpeg`, `crop_region_jpeg` | 리더 모드(12,000자), DOM(150개)·DOM Diff 수집, 비전 리사이즈(1280px JPEG 80%)·크롭·인메모리 썸네일 캐시 |
 | `domains::browser::service` | `resolve_navigation_input` | `glance://*`, `http(s)`, 기본 검색엔진 URL 판별 및 비허용 스킴 차단 |
+| `domains::ai_agent::service::coordinate_mapper` | `CoordinateMapper` | 비전 캡처 이미지 픽셀 좌표를 DPI·뷰포트 CSS 논리 좌표(`pane_offset` 예약)로 단일 정규화 변환 |
+| `scripts/context_collect.js` | `traverseAccessibleRoots`, `resolveAiElement`, `deepElementFromPoint` | 동일 출처 `iframe`·Open Shadow DOM 재귀 순회, 보안 마스킹/민감 감지 공유 및 SPA 재탐색·좌표 관통 |
 
 ## Frontend (`src/shared/`)
 

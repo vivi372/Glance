@@ -79,6 +79,14 @@ pub struct ElementBounds {
     pub height: i32,
 }
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, Default, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ViewportMetrics {
+    pub viewport_css_w: f64,
+    pub viewport_css_h: f64,
+    pub dpr: f64,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct RawDomElement {
@@ -88,18 +96,30 @@ pub struct RawDomElement {
     pub input_type: Option<String>,
     pub label: Option<String>,
     #[serde(default)]
+    pub frame_path: Option<String>,
+    #[serde(default)]
+    pub landmark: Option<String>,
+    #[serde(default)]
+    pub state: Option<String>,
+    #[serde(default)]
     pub bounds: Option<ElementBounds>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct RawDomContext {
     pub url: String,
     pub title: String,
     pub body_text: String,
+    #[serde(default)]
+    pub viewport_text: Option<String>,
     pub elements: Vec<RawDomElement>,
     pub has_sensitive_input: bool,
     pub is_visual_limit: bool,
+    #[serde(default)]
+    pub blocked_cross_origin_frames: usize,
+    #[serde(default)]
+    pub viewport_metrics: Option<ViewportMetrics>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]

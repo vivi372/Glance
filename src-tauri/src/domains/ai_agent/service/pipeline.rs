@@ -1031,12 +1031,25 @@ pub(super) async fn run_task_pipeline(
                 .collect();
             format!("\n\n[확정된 실행 계획]\n{}", lines.join("\n"))
         };
+        let vision_size_hint = vision_jpeg_b64
+            .as_deref()
+            .and_then(|b64| {
+                use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
+                BASE64.decode(b64).ok()
+            })
+            .and_then(|bytes| image::load_from_memory(&bytes).ok())
+            .map(|img| {
+                let (w, h) = image::GenericImageView::dimensions(&img);
+                format!("\n[비전 캡처 해상도: {w}x{h} — 좌표 기반 클릭 시 반드시 이 이미지 픽셀 좌표({w}x{h}) 기준으로 x, y를 지정하세요]")
+            })
+            .unwrap_or_default();
         let user_prompt = format!(
-            "{}{}{}{}",
+            "{}{}{}{}{}",
             req.text.trim(),
             interview_summary,
             plan_summary,
-            context_prompt
+            context_prompt,
+            vision_size_hint
         );
 
         let mut messages: Vec<ChatPromptMessage> = prior_messages
@@ -1706,6 +1719,12 @@ fn build_sanitized_context_prompt(
                 .collect();
             out.push_str("\n상호작용 요소: ");
             out.push_str(&security.sanitize_context_text(&elem_summary.join(", ")));
+        }
+        if ctx.blocked_cross_origin_frames > 0 {
+            out.push_str(&format!(
+                "\n[참고: 외부 도메인(Cross-Origin) iframe {}개 감지됨 — DOM 미접근 영역은 비전 좌표 폴백이 필요할 수 있음]",
+                ctx.blocked_cross_origin_frames
+            ));
         }
     }
     out

@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-use crate::clients::webview::{DomDiffSummary, RawDomElement, WebviewController};
+use crate::clients::webview::{DomDiffSummary, RawDomElement, ViewportMetrics, WebviewController};
 use crate::shared::error::AppResult;
 pub use crate::shared::image_codec::{crop_region_jpeg, resize_to_vision_jpeg};
 
@@ -39,17 +39,23 @@ impl ContextReaderService {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct CollectedTabContext {
     pub tab_id: String,
     pub url: String,
     pub title: String,
     pub body_text: String,
+    #[serde(default)]
+    pub viewport_text: String,
     pub elements: Vec<RawDomElement>,
     pub has_sensitive_input: bool,
     pub is_visual_limit: bool,
     pub is_fallback_only: bool,
+    #[serde(default)]
+    pub blocked_cross_origin_frames: usize,
+    #[serde(default)]
+    pub viewport_metrics: Option<ViewportMetrics>,
 }
 
 /// 컨텍스트 수집(DOM 150개·본문 12,000자·DOM Diff), 비전 리사이즈(1280px JPEG 80%),
@@ -81,16 +87,25 @@ impl ContextService {
                 url: url.to_string(),
                 title: title.to_string(),
                 body_text: String::new(),
+                viewport_text: String::new(),
                 elements: Vec::new(),
                 has_sensitive_input: false,
                 is_visual_limit: false,
                 is_fallback_only: true,
+                blocked_cross_origin_frames: 0,
+                viewport_metrics: None,
             };
         }
 
         match self.webview.collect_dom_context(tab_id).await {
             Ok(raw) => {
                 let body_text: String = raw.body_text.chars().take(MAX_READER_CHARS).collect();
+                let viewport_text: String = raw
+                    .viewport_text
+                    .unwrap_or_else(|| body_text.clone())
+                    .chars()
+                    .take(6_000)
+                    .collect();
                 let elements: Vec<RawDomElement> =
                     raw.elements.into_iter().take(MAX_DOM_ELEMENTS).collect();
                 let effective_url = if raw.url.is_empty() {
@@ -110,10 +125,13 @@ impl ContextService {
                     url: effective_url,
                     title: effective_title,
                     body_text,
+                    viewport_text,
                     elements,
                     has_sensitive_input: raw.has_sensitive_input,
                     is_visual_limit,
                     is_fallback_only: false,
+                    blocked_cross_origin_frames: raw.blocked_cross_origin_frames,
+                    viewport_metrics: raw.viewport_metrics,
                 }
             }
             Err(_) => CollectedTabContext {
@@ -121,10 +139,13 @@ impl ContextService {
                 url: url.to_string(),
                 title: title.to_string(),
                 body_text: String::new(),
+                viewport_text: String::new(),
                 elements: Vec::new(),
                 has_sensitive_input: false,
                 is_visual_limit: false,
                 is_fallback_only: true,
+                blocked_cross_origin_frames: 0,
+                viewport_metrics: None,
             },
         }
     }

@@ -955,6 +955,7 @@ async fn 일반_10스텝상한_외부도메인_강제승인_및_비민감_type_t
                     input_type: Some("text".to_string()),
                     label: Some("검색어".to_string()),
                     bounds: None,
+                    ..Default::default()
                 }],
                 ..Default::default()
             },
@@ -1257,6 +1258,7 @@ async fn select_option_수정_도구모음_dom_diff_첨부_및_플랜_20스텝_�
                     input_type: None,
                     label: Some("배송 옵션".to_string()),
                     bounds: None,
+                    ..Default::default()
                 }],
                 ..Default::default()
             },
@@ -1677,6 +1679,7 @@ fn hitl_커서_좌표가_요소_bounds_중심과_비전_역변환을_정확히_�
             width: 320,
             height: 44,
         }),
+        ..Default::default()
     };
     let coord = super::tool_loop::resolve_hitl_cursor_coord(
         Some(&el),
@@ -1697,4 +1700,137 @@ fn hitl_커서_좌표가_요소_bounds_중심과_비전_역변환을_정확히_�
     let scaled = super::tool_loop::scale_vision_coord_to_viewport(640, 360, 1280, 720, 1920.0, 1080.0);
     assert_eq!(scaled.x, 960);
     assert_eq!(scaled.y, 540);
+}
+
+#[test]
+fn coordinate_mapper_다양한_dpi_및_클램핑과_오프셋을_정확히_계산한다() {
+    use super::coordinate_mapper::CoordinateMapper;
+    use crate::clients::webview::ViewportMetrics;
+
+    // 125% DPI (논리 뷰포트 1536x864, 캡처 1280x720)
+    let (mapper_125, fallback_125) = CoordinateMapper::from_metrics(
+        Some(ViewportMetrics {
+            viewport_css_w: 1536.0,
+            viewport_css_h: 864.0,
+            dpr: 1.25,
+        }),
+        (1280.0, 720.0),
+        1280,
+        720,
+        0.0,
+        0.0,
+    );
+    assert!(!fallback_125);
+    let c1 = mapper_125.vision_img_to_viewport_css(640, 360);
+    assert_eq!((c1.x, c1.y), (768, 432));
+
+    // 150% DPI + 2분할 예약 오프셋 결합 검증
+    let (mapper_150, _) = CoordinateMapper::from_metrics(
+        Some(ViewportMetrics {
+            viewport_css_w: 1280.0,
+            viewport_css_h: 720.0,
+            dpr: 1.5,
+        }),
+        (1000.0, 600.0),
+        1280,
+        720,
+        400.0,
+        0.0,
+    );
+    let c2 = mapper_150.vision_img_to_viewport_css(2000, -10);
+    assert_eq!((c2.x, c2.y), (1679, 0));
+
+    // viewportMetrics 누락 시 폴백 플래그 활성화
+    let (mapper_fb, fallback_used) =
+        CoordinateMapper::from_metrics(None, (1440.0, 900.0), 1280, 800, 0.0, 0.0);
+    assert!(fallback_used);
+    let c3 = mapper_fb.vision_img_to_viewport_css(640, 400);
+    assert_eq!((c3.x, c3.y), (720, 450));
+}
+
+#[tokio::test]
+async fn read_page_text_3모드와_민감정보_마스킹이_정상_동작한다() {
+    let Some(h) = setup_ai_harness(0).await else {
+        panic!("하네스 생성 실패");
+    };
+    let Ok((session, _, _)) = h.service.get_active_session().await else {
+        panic!("세션 조회 실패");
+    };
+    let Ok(tab) = h
+        .browser_repo
+        .create_tab("https://article.example.com", "기사", true)
+        .await
+    else {
+        panic!("탭 생성 실패");
+    };
+    if let Ok(mut dom_map) = h.webview.mock_dom_by_tab.lock() {
+        dom_map.insert(
+            tab.id.clone(),
+            RawDomContext {
+                url: "https://article.example.com".to_string(),
+                title: "기사".to_string(),
+                body_text: "전체 본문 sk-secret-12345678901234567890".to_string(),
+                viewport_text: Some("현재 뷰포트 텍스트 sk-secret-12345678901234567890".to_string()),
+                elements: vec![
+                    crate::clients::webview::RawDomElement {
+                        ai_id: "ai-1".to_string(),
+                        tag: "button".to_string(),
+                        role: Some("button".to_string()),
+                        label: Some("검색".to_string()),
+                        landmark: Some("header".to_string()),
+                        state: None,
+                        ..Default::default()
+                    },
+                    crate::clients::webview::RawDomElement {
+                        ai_id: "ai-2".to_string(),
+                        tag: "input".to_string(),
+                        role: Some("textbox".to_string()),
+                        label: Some("iframe 입력".to_string()),
+                        frame_path: Some("f0".to_string()),
+                        landmark: Some("iframe".to_string()),
+                        state: Some("required".to_string()),
+                        ..Default::default()
+                    },
+                ],
+                ..Default::default()
+            },
+        );
+    }
+
+    h.llm.push_next_response(vec![
+        r#"{"tool":"read_page_text","args":{"mode":"viewport"}}"#.to_string(),
+    ]);
+    h.llm.push_next_response(vec![
+        r#"{"tool":"read_page_text","args":{"mode":"interactive_map"}}"#.to_string(),
+    ]);
+    h.llm.push_next_response(vec!["요약 완료".to_string()]);
+
+    let Ok((_, _)) = h
+        .service
+        .send_message(SendMessageInput {
+            session_id: session.id.clone(),
+            tab_id: tab.id.clone(),
+            text: "페이지 구조와 본문을 읽어줘".to_string(),
+            skip_interview: Some(true),
+            ..Default::default()
+        })
+        .await
+    else {
+        panic!("메시지 전송 실패");
+    };
+    sleep(Duration::from_millis(250)).await;
+
+    let inputs = h.llm.recorded_inputs.lock().map(|g| g.clone()).unwrap_or_default();
+    let joined: String = inputs
+        .iter()
+        .flat_map(|i| i.messages.iter().map(|m| m.content.as_str()))
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(joined.contains("현재 뷰포트 텍스트"));
+    assert!(joined.contains("[MASKED]"));
+    assert!(!joined.contains("sk-secret-12345678901234567890"));
+    assert!(joined.contains("## header"));
+    assert!(joined.contains("[ai-1] button \"검색\""));
+    assert!(joined.contains("## iframe"));
+    assert!(joined.contains("[ai-2] textbox \"iframe 입력\" (required)"));
 }
