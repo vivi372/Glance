@@ -644,6 +644,8 @@ pub fn run() {
             domains::browser::controller::browser_clear_download_history,
             domains::browser::controller::browser_get_tab_thumbnails,
             domains::browser::controller::browser_sync_dock_window,
+            domains::browser::controller::browser_detect_import_sources,
+            domains::browser::controller::browser_import_data,
             domains::browser::controller::browser_sync_fx_overlay,
             domains::browser::controller::browser_set_split_bars_visible,
             domains::browser::controller::browser_start_region_capture,

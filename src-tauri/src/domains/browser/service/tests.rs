@@ -1208,3 +1208,153 @@ async fn 히스토리_없음_가드_및_미니프리뷰_비사용자_팝업_차�
         false
     ));
 }
+
+#[tokio::test]
+async fn 크로미움_북마크_폴더_평탄화_url_필터링_및_중복_건너뛰기가_동작한다() {
+    use crate::domains::browser::importer::parse_chromium_bookmarks;
+
+    let Some((service, _repo, _webview, _emitter)) = create_test_browser().await else {
+        panic!("테스트 브라우저 초기화 실패");
+    };
+    // 기존 북마크 1건 시드
+    let _ = service.toggle_bookmark("https://dup.example.com/page", "기존").await;
+
+    let raw_bookmarks = r#"{
+      "roots": {
+        "bookmark_bar": {
+          "type": "folder",
+          "children": [
+            { "type": "url", "name": "중복", "url": "https://dup.example.com/page", "date_added": "13348540800000000" },
+            {
+              "type": "folder",
+              "name": "개발",
+              "children": [
+                { "type": "url", "name": "", "url": "https://rust-lang.org", "date_added": "13348540800000000" },
+                { "type": "url", "name": "내부", "url": "chrome://settings" },
+                { "type": "url", "name": "JS", "url": "javascript:alert(1)" }
+              ]
+            }
+          ]
+        },
+        "other": {
+          "type": "folder",
+          "children": [
+            { "type": "url", "name": "기타", "url": "http://example.org/docs" }
+          ]
+        },
+        "synced": { "type": "folder", "children": [] }
+      }
+    }"#;
+
+    let parsed = parse_chromium_bookmarks(raw_bookmarks);
+    let Ok(items) = parsed else {
+        panic!("북마크 파싱 실패");
+    };
+    assert_eq!(items.len(), 3);
+    assert_eq!(items[1].title, "https://rust-lang.org");
+
+    let base = std::env::temp_dir().join(format!("glance-imp-bm-{}", uuid::Uuid::new_v4()));
+    let profile_dir = base.join("Google").join("Chrome").join("User Data").join("Default");
+    let _ = std::fs::create_dir_all(&profile_dir);
+    let _ = std::fs::write(profile_dir.join("Bookmarks"), raw_bookmarks);
+
+    let res = service
+        .import_browser_data_from_base(
+            &base,
+            crate::domains::browser::importer::BrowserImportRequest {
+                browser_id: "chrome".to_string(),
+                profile_dir: "Default".to_string(),
+                import_bookmarks: true,
+                import_history: false,
+            },
+        )
+        .await;
+    let _ = std::fs::remove_dir_all(&base);
+    let Ok(res) = res else {
+        panic!("북마크 가져오기 실패");
+    };
+    assert_eq!(res.bookmarks_imported, 2);
+    assert_eq!(res.bookmarks_skipped, 1);
+}
+
+#[tokio::test]
+async fn webkit_타임스탬프_변환_경로탈출_차단_및_임시_sqlite_방문기록_병합이_동작한다() {
+    use crate::domains::browser::importer::{
+        resolve_profile_path, webkit_micros_to_rfc3339, BrowserImportRequest,
+    };
+    use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
+
+    // 1) WebKit 타임스탬프 변환: 2024-01-01T00:00:00Z = Unix 1704067200s
+    let webkit_2024 = (1_704_067_200i64 + 11_644_473_600i64) * 1_000_000i64;
+    let iso = webkit_micros_to_rfc3339(webkit_2024);
+    assert!(iso.starts_with("2024-01-01T00:00:00"));
+    assert!(!webkit_micros_to_rfc3339(0).is_empty());
+
+    // 2) 경로 탈출 차단
+    let base = std::env::temp_dir().join(format!("glance-imp-hist-{}", uuid::Uuid::new_v4()));
+    assert!(resolve_profile_path(&base, "chrome", "../Windows").is_err());
+    assert!(resolve_profile_path(&base, "chrome", "Profile 1/../../evil").is_err());
+    assert!(resolve_profile_path(&base, "unknown", "Default").is_err());
+
+    // 3) 임시 Chromium History SQLite 픽스처 생성 및 업서트 병합 검증
+    let Some((service, repo, _webview, _emitter)) = create_test_browser().await else {
+        panic!("테스트 브라우저 초기화 실패");
+    };
+    let _ = repo.record_history_visit("https://merge.example.com", "기존 제목").await;
+
+    let profile_dir = base.join("Microsoft").join("Edge").join("User Data").join("Default");
+    let _ = std::fs::create_dir_all(&profile_dir);
+    let hist_db_path = profile_dir.join("History");
+    let opts = SqliteConnectOptions::new()
+        .filename(&hist_db_path)
+        .create_if_missing(true);
+    let Ok(pool) = SqlitePoolOptions::new().max_connections(1).connect_with(opts).await else {
+        panic!("임시 History DB 생성 실패");
+    };
+    let _ = sqlx::query(
+        "CREATE TABLE urls (id INTEGER PRIMARY KEY, url TEXT, title TEXT, visit_count INTEGER, last_visit_time INTEGER)",
+    )
+    .execute(&pool)
+    .await;
+
+    let recent_webkit = (chrono::Utc::now().timestamp() - 60 + 11_644_473_600i64) * 1_000_000i64;
+    let _ = sqlx::query(
+        "INSERT INTO urls (url, title, visit_count, last_visit_time) VALUES
+         ('https://merge.example.com', '새 제목', 7, ?),
+         ('https://new-site.example.org', '새 사이트', 3, ?),
+         ('edge://settings', '내부', 2, ?)",
+    )
+    .bind(recent_webkit)
+    .bind(recent_webkit)
+    .bind(recent_webkit)
+    .execute(&pool)
+    .await;
+    pool.close().await;
+
+    let res = service
+        .import_browser_data_from_base(
+            &base,
+            BrowserImportRequest {
+                browser_id: "edge".to_string(),
+                profile_dir: "Default".to_string(),
+                import_bookmarks: false,
+                import_history: true,
+            },
+        )
+        .await;
+    let _ = std::fs::remove_dir_all(&base);
+    let Ok(res) = res else {
+        panic!("방문 기록 가져오기 실패");
+    };
+    assert_eq!(res.history_imported, 2);
+
+    let listed = repo.list_history(None, None, 20).await;
+    let Ok(page) = listed else {
+        panic!("방문 기록 조회 실패");
+    };
+    let merged = page
+        .items
+        .iter()
+        .find(|h| h.url == "https://merge.example.com");
+    assert_eq!(merged.map(|h| h.visit_count), Some(7));
+}

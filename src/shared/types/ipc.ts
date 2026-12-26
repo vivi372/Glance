@@ -22,6 +22,29 @@ export type SitePermissionType = 'camera' | 'microphone' | 'geolocation' | 'noti
 /** OS 장치 권한 결정 */
 export type SitePermissionDecision = 'allow' | 'deny';
 
+export interface ImportSourceDto {
+  browserId: string;
+  browserName: string;
+  profileDir: string;
+  profileName: string;
+  hasBookmarks: boolean;
+  hasHistory: boolean;
+}
+
+export interface BrowserImportRequest {
+  browserId: string;
+  profileDir: string;
+  importBookmarks: boolean;
+  importHistory: boolean;
+}
+
+export interface BrowserImportResult {
+  bookmarksImported: number;
+  bookmarksSkipped: number;
+  historyImported: number;
+  historySkipped: number;
+}
+
 /** 자격 증명 저장 백엔드 */
 export type StorageBackend = 'credential_manager' | 'encrypted_file';
 

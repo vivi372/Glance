@@ -2,10 +2,13 @@ import { invokeCommand, type InvokeOptions } from './tauriClient';
 import type {
   AppSettingsDto,
   BookmarkDto,
+  BrowserImportRequest,
+  BrowserImportResult,
   BrowserSuccessResponse,
   CursorPageResponse,
   DownloadDto,
   HistoryDto,
+  ImportSourceDto,
   SplitStateDto,
   TabDto,
   TabGroupDto,
@@ -141,6 +144,25 @@ export const launcherApi = {
     return invokeCommand<PageProtectionStatusDto>(
       'security_check_page_protection',
       { tabId, url },
+      options,
+    );
+  },
+
+  detectImportSources(options?: InvokeOptions<ImportSourceDto[]>) {
+    return invokeCommand<ImportSourceDto[]>(
+      'browser_detect_import_sources',
+      undefined,
+      options,
+    );
+  },
+
+  importBrowserData(
+    input: BrowserImportRequest,
+    options?: InvokeOptions<BrowserImportResult>,
+  ) {
+    return invokeCommand<BrowserImportResult>(
+      'browser_import_data',
+      { input },
       options,
     );
   },
