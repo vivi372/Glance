@@ -767,6 +767,7 @@ impl BrowserService {
 
     pub fn update_adblock_config(&self, enabled: bool, exceptions: Vec<String>) {
         self.adblock_store.update(enabled, exceptions);
+        self.webview.sync_adblock_cosmetic();
     }
 
     pub fn get_reader_tab_id(&self) -> Option<String> {
@@ -2551,6 +2552,10 @@ impl WebviewRuntimeHooks for BrowserService {
 
     fn should_block_request(&self, request_url: &str, page_host: &str) -> bool {
         self.adblock_store.should_block(request_url, page_host)
+    }
+
+    fn get_cosmetic_adblock_css(&self, page_host: &str) -> Option<&'static str> {
+        self.adblock_store.cosmetic_css_for_host(page_host)
     }
 
     fn on_selection_asked(&self, tab_id: &str, selected_text: &str) {

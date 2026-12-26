@@ -11,6 +11,98 @@ pub(super) const AGENT_CURSOR_HITL_SCRIPT_TEMPLATE: &str =
 pub(super) const PAGE_TRANSLATE_SCRIPT_TEMPLATE: &str =
     include_str!("../../../../scripts/page_translate.js");
 
+/// 유튜브 페이지 전용 광고 메타데이터 제거 및 프리롤/미드롤 자동 스킵 스크립트.
+pub(super) const YOUTUBE_ADBLOCK_SCRIPT: &str = r#"(() => {
+  try {
+    const host = (window.location.hostname || '').toLowerCase();
+    if (host !== 'youtube.com' && !host.endsWith('.youtube.com')) return;
+  } catch (_) {
+    return;
+  }
+
+  if (typeof window.__GLANCE_ADBLOCK_ACTIVE__ === 'undefined') {
+    window.__GLANCE_ADBLOCK_ACTIVE__ = true;
+  }
+
+  const stripAdsFromObj = (obj) => {
+    if (!obj || typeof obj !== 'object') return obj;
+    try {
+      delete obj.adPlacements;
+      delete obj.playerAds;
+      delete obj.adSlots;
+      delete obj.adBreakHeartbeatParams;
+      if (obj.playerResponse && typeof obj.playerResponse === 'object') {
+        stripAdsFromObj(obj.playerResponse);
+      }
+    } catch (_) {}
+    return obj;
+  };
+
+  const origFetch = window.fetch;
+  if (typeof origFetch === 'function') {
+    window.fetch = async function (...args) {
+      const res = await origFetch.apply(this, args);
+      if (!window.__GLANCE_ADBLOCK_ACTIVE__) return res;
+      try {
+        const reqUrl = typeof args[0] === 'string' ? args[0] : args[0]?.url || '';
+        if (!/\/youtubei\/v1\/(player|next|browse|search)/.test(reqUrl)) {
+          return res;
+        }
+        const clone = res.clone();
+        const text = await clone.text();
+        if (!text || (!text.includes('adPlacements') && !text.includes('playerAds') && !text.includes('adSlots'))) {
+          return res;
+        }
+        const parsed = JSON.parse(text);
+        stripAdsFromObj(parsed);
+        const body = JSON.stringify(parsed);
+        const headers = new Headers(res.headers);
+        headers.delete('content-length');
+        return new Response(body, {
+          status: res.status,
+          statusText: res.statusText,
+          headers,
+        });
+      } catch (_) {
+        return res;
+      }
+    };
+  }
+
+  const handleAdState = () => {
+    if (!window.__GLANCE_ADBLOCK_ACTIVE__) return;
+    try {
+      if (window.ytInitialPlayerResponse) {
+        stripAdsFromObj(window.ytInitialPlayerResponse);
+      }
+      const player = document.getElementById('movie_player');
+      if (!player || !player.classList.contains('ad-showing')) return;
+      const skipBtn = document.querySelector(
+        '.ytp-skip-ad-button, .ytp-ad-skip-button, .ytp-ad-skip-button-modern, .ytp-ad-survey-interstitial-button'
+      );
+      if (skipBtn instanceof HTMLElement) {
+        skipBtn.click();
+        return;
+      }
+      const video = player.querySelector('video');
+      if (video instanceof HTMLVideoElement && Number.isFinite(video.duration) && video.duration > 0) {
+        video.muted = true;
+        video.playbackRate = 16;
+        if (video.currentTime < video.duration - 0.15) {
+          video.currentTime = video.duration - 0.1;
+        }
+      }
+    } catch (_) {}
+  };
+
+  window.setInterval(handleAdState, 250);
+  if (document.readyState === 'loading') {
+    window.addEventListener('DOMContentLoaded', handleAdState, { once: true });
+  } else {
+    handleAdState();
+  }
+})();"#;
+
 pub(super) const SHORTCUT_FORWARD_SCRIPT_TEMPLATE: &str = r#"(() => {
   if (window.__GLANCE_SHORTCUT_FORWARD_INSTALLED__) return;
   window.__GLANCE_SHORTCUT_FORWARD_INSTALLED__ = true;
@@ -186,6 +278,39 @@ pub(super) fn build_boost_injection_script(boosts: &Arc<RwLock<Vec<BoostScriptEn
   }} else {{
     window.addEventListener('DOMContentLoaded', applyBoosts, {{ once: true }});
   }}
+}})();"#
+    )
+}
+
+/// 광고 차단 코스메틱 CSS(`<style data-glance-adblock="1">`)를 문서 및 동일 출처 서브프레임에 주입/제거하는 스크립트를 생성한다.
+pub(super) fn build_adblock_cosmetic_script(css: Option<&str>) -> String {
+    let css_json = match css {
+        Some(c) => serde_json::to_string(c).unwrap_or_else(|_| "null".to_string()),
+        None => "null".to_string(),
+    };
+    format!(
+        r#"(() => {{
+  const css = {css_json};
+  window.__GLANCE_ADBLOCK_ACTIVE__ = Boolean(css);
+  const applyToDoc = (doc) => {{
+    if (!doc) return;
+    try {{
+      doc.querySelectorAll('style[data-glance-adblock="1"]').forEach((el) => el.remove());
+      if (css) {{
+        const style = doc.createElement('style');
+        style.setAttribute('data-glance-adblock', '1');
+        style.textContent = css;
+        (doc.head || doc.documentElement)?.appendChild(style);
+      }}
+      const frames = doc.querySelectorAll('iframe');
+      for (const f of frames) {{
+        try {{
+          if (f.contentDocument) applyToDoc(f.contentDocument);
+        }} catch (_) {{}}
+      }}
+    }} catch (_) {{}}
+  }};
+  applyToDoc(document);
 }})();"#
     )
 }

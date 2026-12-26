@@ -5,9 +5,9 @@ use uuid::Uuid;
 
 use super::capture::capture_region_jpeg_base64_with_mask;
 use super::scripts::{
-    build_boost_injection_script, AGENT_CURSOR_HITL_SCRIPT_TEMPLATE,
+    build_adblock_cosmetic_script, build_boost_injection_script, AGENT_CURSOR_HITL_SCRIPT_TEMPLATE,
     CONTEXT_COLLECT_SCRIPT_TEMPLATE, CONTEXT_MENU_SCRIPT_TEMPLATE,
-    PAGE_TRANSLATE_SCRIPT_TEMPLATE, SHORTCUT_FORWARD_SCRIPT_TEMPLATE,
+    PAGE_TRANSLATE_SCRIPT_TEMPLATE, SHORTCUT_FORWARD_SCRIPT_TEMPLATE, YOUTUBE_ADBLOCK_SCRIPT,
 };
 use super::tab_requests::{handle_glance_cmd_navigation, handle_web_resource_request, NavCmdContext};
 use super::{offset_below_header, TauriWebviewController};
@@ -87,7 +87,7 @@ impl TauriWebviewController {
         let initial_dark = initial_theme == "dark";
         let boost_script = build_boost_injection_script(&self.boosts);
         let init_script = format!(
-            "{}\n{}\n{}\n{}\n{}\n{}",
+            "{}\n{}\n{}\n{}\n{}\n{}\n{}",
             CONTEXT_MENU_SCRIPT_TEMPLATE
                 .replace("__GLANCE_CTX_TOKEN__", &ctx_token)
                 .replace("__GLANCE_THEME__", &initial_theme),
@@ -99,6 +99,7 @@ impl TauriWebviewController {
                 .replace("__GLANCE_THEME__", &initial_theme),
             PAGE_TRANSLATE_SCRIPT_TEMPLATE.replace("__GLANCE_CTX_TOKEN__", &ctx_token),
             SHORTCUT_FORWARD_SCRIPT_TEMPLATE.replace("__GLANCE_CTX_TOKEN__", &ctx_token),
+            YOUTUBE_ADBLOCK_SCRIPT,
             boost_script
         );
 
@@ -218,6 +219,10 @@ impl TauriWebviewController {
                     let _ = webview.eval(&theme_script);
                     if let Ok(guard) = hooks_for_load.read() {
                         if let Some(hooks) = guard.as_ref() {
+                            let page_host = payload.url().host_str().unwrap_or_default();
+                            let cosmetic_css = hooks.get_cosmetic_adblock_css(page_host);
+                            let cosmetic_script = build_adblock_cosmetic_script(cosmetic_css);
+                            let _ = webview.eval(&cosmetic_script);
                             hooks.on_capture_thumbnail_requested(&tab_for_load);
                         }
                     }
@@ -225,8 +230,14 @@ impl TauriWebviewController {
             })
             .on_web_resource_request(move |req, resp| {
                 let req_url = req.uri().to_string();
+                let is_top_level_doc = req
+                    .headers()
+                    .get("sec-fetch-dest")
+                    .and_then(|v| v.to_str().ok())
+                    .is_some_and(|v| v.eq_ignore_ascii_case("document"));
                 handle_web_resource_request(
                     &req_url,
+                    is_top_level_doc,
                     resp,
                     &nav_ctx_for_req,
                     &hosts_for_req,

@@ -33,10 +33,19 @@ impl AdblockConfigStore {
             false
         }
     }
+
+    pub fn cosmetic_css_for_host(&self, page_host: &str) -> Option<&'static str> {
+        if let Ok(guard) = self.inner.read() {
+            build_cosmetic_adblock_css(guard.0, page_host, &guard.1)
+        } else {
+            None
+        }
+    }
 }
 
-/// 내장 정적 광고 및 트래커 도메인 목록입니다.
+/// 내장 정적 광고 및 트래커 도메인 목록입니다 (글로벌 + 국내 주요 언론사/포털 List-KR 계열).
 const BLOCKED_TRACKER_DOMAINS: &[&str] = &[
+    // 글로벌 광고/트래커 및 SSP
     "doubleclick.net",
     "googlesyndication.com",
     "googleadservices.com",
@@ -53,9 +62,118 @@ const BLOCKED_TRACKER_DOMAINS: &[&str] = &[
     "scorecardresearch.com",
     "amazon-adsystem.com",
     "adnxs.com",
+    "2mdn.net",
+    "adroll.com",
+    "adsafeprotected.com",
+    "bidswitch.net",
+    "casalemedia.com",
+    "doubleverify.com",
+    "exoclick.com",
+    "indexww.com",
+    "lijit.com",
+    "mgid.com",
+    "moatads.com",
+    "popads.net",
+    "propellerads.com",
+    "revcontent.com",
+    "sharethrough.com",
+    "smartadserver.com",
+    "teads.tv",
+    "yieldmo.com",
+    "33across.com",
+    // 국내 주요 광고망 및 언론사/포털 광고 도메인
+    "dable.io",
+    "adfit.kakao.com",
+    "ad.daum.net",
+    "enliple.com",
+    "megadata.co.kr",
+    "mobion.net",
+    "realclick.co.kr",
+    "widerplanet.com",
+    "targetinggates.com",
+    "admixer.co.kr",
+    "cauly.co.kr",
+    "ednplus.com",
+    "mediacategory.com",
+    "veta.naver.com",
+    "adcr.naver.com",
+    "nv.veta.naver.com",
+    "g.veta.naver.com",
+    "siape.veta.naver.com",
+    "acecounter.com",
+    "adn.inven.co.kr",
+    "adop.cc",
+    "compass.adop.cc",
+    "d.adop.cc",
+    "ads.priel.co.kr",
+    "ad.mediamixer.co.kr",
+    "adinc.co.kr",
+    "dreamsearch.or.kr",
+    "imp.mk.co.kr",
+    "ad.chosun.com",
+    "ad.hani.co.kr",
+    "ad.khan.co.kr",
+    "ad.donga.com",
+    "ad.mt.co.kr",
+    "ad.hankyung.com",
+    "ad.sedaily.com",
+    "ad.edaily.co.kr",
+    "ad.etnews.com",
+    "ad.joongang.co.kr",
+    "ad.yna.co.kr",
+    "ad.newsis.com",
+    "ad.heraldcorp.com",
+    "ad.kmib.co.kr",
+    "ad.seoul.co.kr",
+    "ad.asiae.co.kr",
+    "ad.fnnews.com",
+    "ad.munhwa.com",
+    "ad.dt.co.kr",
 ];
 
-const BLOCKED_PATH_PREFIXES: &[&str] = &["/pagead/", "/ads/js/", "/adserver/"];
+const BLOCKED_PATH_PATTERNS: &[&str] = &[
+    "/pagead/",
+    "/ads/js/",
+    "/adserver/",
+    "/kas/static/",
+    "/adfit/",
+    "/dable/",
+    "/adsbygoogle",
+    "/gpt/pubads",
+    "/ad_banner/",
+    "/banner_ad/",
+    "/api/stats/ads",
+    "/ptracking",
+    "/get_midroll_info",
+];
+
+/// 고신뢰 광고 슬롯/위젯 숨김용 기본 코스메틱 CSS입니다.
+pub const COSMETIC_ADBLOCK_CSS: &str = "\
+ins.adsbygoogle, [id^=\"google_ads_iframe\"], [id^=\"div-gpt-ad\"], \
+iframe[src*=\"doubleclick.net\"], iframe[src*=\"googlesyndication.com\"], \
+.dable-widget, [id^=\"dablewidget_\"], iframe[src*=\"dable.io\"], \
+ins.kakao_ad_area, iframe[src*=\"adfit\"], iframe[src*=\"daumcdn.net/kas\"], \
+iframe[src*=\"enliple.com\"], iframe[src*=\"megadata.co.kr\"], \
+iframe[src*=\"realclick.co.kr\"], iframe[src*=\"widerplanet.com\"], \
+iframe[src*=\"targetinggates.com\"], iframe[src*=\"adop.cc\"], \
+iframe[src*=\"criteo.com\"], iframe[src*=\"taboola.com\"], \
+#taboola-below-article-thumbnails, .trc_related_container, \
+ytd-ad-slot-renderer, ytd-banner-promo-renderer, ytd-promoted-sparkles-web-renderer, \
+ytd-display-ad-renderer, ytd-in-feed-ad-layout-renderer, ytd-promoted-video-renderer, \
+#player-ads, .ytp-ad-overlay-container, .ytp-ad-message-container \
+{ display: none !important; }";
+
+/// `adblock_enabled` 및 예외 도메인(`exceptions`)을 확인해 코스메틱 CSS 반환 여부를 결정합니다.
+pub fn build_cosmetic_adblock_css(
+    adblock_enabled: bool,
+    page_host: &str,
+    exceptions: &[String],
+) -> Option<&'static str> {
+    if !adblock_enabled || is_host_exempt(page_host, exceptions) {
+        return None;
+    }
+    Some(COSMETIC_ADBLOCK_CSS)
+}
 
 /// `WebResourceRequested` 단계에서 요청 URL을 정적 광고·트래커 필터링 규칙으로 판별합니다.
 pub fn should_block_request(
@@ -87,9 +205,9 @@ pub fn should_block_request(
     }
 
     let path = parsed.path().to_ascii_lowercase();
-    BLOCKED_PATH_PREFIXES
+    BLOCKED_PATH_PATTERNS
         .iter()
-        .any(|prefix| path.starts_with(prefix))
+        .any(|pattern| path.contains(pattern))
 }
 
 fn is_host_exempt(page_host: &str, exceptions: &[String]) -> bool {

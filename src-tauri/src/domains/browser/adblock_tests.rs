@@ -1,4 +1,4 @@
-use super::should_block_request;
+use super::{build_cosmetic_adblock_css, should_block_request};
 
 #[test]
 fn 광고_트래커_도메인을_차단하고_예외_도메인은_허용한다() {
@@ -48,6 +48,70 @@ fn 광고_트래커_도메인을_차단하고_예외_도메인은_허용한다()
     assert!(should_block_request(
         "https://doubleclick.net/ads/js/banner.js",
         "www.naver.com",
+        true,
+        &exceptions
+    ));
+}
+
+#[test]
+fn 국내_기사_광고망_도메인_및_경로_차단과_코스메틱_css_분기를_검증한다() {
+    let exceptions = vec!["allowed-news.co.kr".to_string()];
+
+    // 국내 광고망 도메인 차단
+    for url in [
+        "https://api.dable.io/widgets/render",
+        "https://adfit.kakao.com/sdk/ba.min.js",
+        "https://cdn.enliple.com/script/mobon.js",
+        "https://ad.chosun.com/banner/top.js",
+        "https://nv.veta.naver.com/fxshow?su=SU1000",
+    ] {
+        assert!(
+            should_block_request(url, "www.chosun.com", true, &exceptions),
+            "국내 광고망 URL이 차단되어야 합니다: {url}"
+        );
+    }
+
+    // /kas/static/ 등 광고 경로 차단 및 정상 기사 본문 비차단
+    assert!(should_block_request(
+        "https://t1.daumcdn.net/kas/static/ba.min.js",
+        "www.hani.co.kr",
+        true,
+        &exceptions
+    ));
+    assert!(!should_block_request(
+        "https://www.chosun.com/national/article-12345.html",
+        "www.chosun.com",
+        true,
+        &exceptions
+    ));
+
+    // 예외 도메인 등록 시 네트워크 차단 해제 + 코스메틱 CSS 미주입
+    assert!(!should_block_request(
+        "https://api.dable.io/widgets/render",
+        "allowed-news.co.kr",
+        true,
+        &exceptions
+    ));
+    assert!(build_cosmetic_adblock_css(true, "www.chosun.com", &exceptions).is_some());
+    assert!(build_cosmetic_adblock_css(true, "allowed-news.co.kr", &exceptions).is_none());
+    assert!(build_cosmetic_adblock_css(false, "www.chosun.com", &exceptions).is_none());
+
+    // 유튜브 광고 통계/추적 경로 차단 및 정상 시청 URL 비차단
+    assert!(should_block_request(
+        "https://www.youtube.com/api/stats/ads?adformat=1",
+        "www.youtube.com",
+        true,
+        &exceptions
+    ));
+    assert!(should_block_request(
+        "https://www.youtube.com/ptracking?video_id=abc",
+        "www.youtube.com",
+        true,
+        &exceptions
+    ));
+    assert!(!should_block_request(
+        "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+        "www.youtube.com",
         true,
         &exceptions
     ));

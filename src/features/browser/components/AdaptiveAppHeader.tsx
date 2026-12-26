@@ -1,5 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { getCurrentWindow } from '@tauri-apps/api/window';
+import { invokeCommand } from '../../../shared/api/tauriClient';
 import { isTauriRuntime } from '../../../shared/utils/runtime';
 import { resolveAdaptiveHeaderColors } from '../../../shared/utils/colorContrast';
 
@@ -30,6 +31,7 @@ export function AdaptiveAppHeader({
 }: AdaptiveAppHeaderProps) {
   const [windowFocused, setWindowFocused] = useState(true);
   const [isMaximized, setIsMaximized] = useState(false);
+  const closingRef = useRef(false);
 
   const handleInstantButtonPointer = (
     e: React.PointerEvent<HTMLButtonElement>,
@@ -38,7 +40,7 @@ export function AdaptiveAppHeader({
     if (e.button !== 0) return;
     e.stopPropagation();
     const btn = e.currentTarget;
-    btn.dataset.pointerTriggered = '1';
+    delete btn.dataset.pointerTriggered;
     try {
       btn.setPointerCapture(e.pointerId);
     } catch {
@@ -54,11 +56,12 @@ export function AdaptiveAppHeader({
         up.clientY >= rect.top &&
         up.clientY <= rect.bottom;
       if (inside) {
+        btn.dataset.pointerTriggered = '1';
         action();
+        window.setTimeout(() => {
+          delete btn.dataset.pointerTriggered;
+        }, 250);
       }
-      window.setTimeout(() => {
-        delete btn.dataset.pointerTriggered;
-      }, 250);
     };
     const onCancel = () => {
       btn.removeEventListener('pointerup', onUp);
@@ -113,8 +116,13 @@ export function AdaptiveAppHeader({
   };
 
   const handleClose = () => {
-    if (!isTauriRuntime()) return;
-    void getCurrentWindow().close().catch(() => {});
+    if (!isTauriRuntime() || closingRef.current) return;
+    closingRef.current = true;
+    void invokeCommand('app_request_exit', undefined, { suppressAutoFeedback: true }).catch(() => {
+      void getCurrentWindow().close().catch(() => {
+        closingRef.current = false;
+      });
+    });
   };
 
   const controlOpacity = windowFocused ? 1 : 0.36;
@@ -243,6 +251,7 @@ export function AdaptiveAppHeader({
           data-testid="adaptive-header-close-btn"
           aria-label="닫기"
           title="닫기"
+          onMouseDown={(e) => e.stopPropagation()}
           onPointerDown={(e) => handleInstantButtonPointer(e, handleClose)}
           onClick={(e) => {
             if (e.currentTarget.dataset.pointerTriggered === '1') return;

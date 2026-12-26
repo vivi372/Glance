@@ -326,6 +326,27 @@ impl WebviewController for TauriWebviewController {
         self.sync_boost_scripts_impl(boosts).await
     }
 
+    fn sync_adblock_cosmetic(&self) {
+        let Ok(guard) = self.hooks.read() else {
+            return;
+        };
+        let Some(hooks) = guard.as_ref() else {
+            return;
+        };
+        let hosts = self
+            .tab_hosts
+            .read()
+            .map(|m| m.clone())
+            .unwrap_or_default();
+        for (tab_id, host) in hosts {
+            if let Some(wv) = self.child_webview(&tab_id) {
+                let css = hooks.get_cosmetic_adblock_css(&host);
+                let script = scripts::build_adblock_cosmetic_script(css);
+                let _ = wv.eval(&script);
+            }
+        }
+    }
+
     async fn get_page_html(&self, webview_id: &str) -> AppResult<String> {
         if let Some(wv) = self.child_webview(webview_id) {
             let req_id = uuid::Uuid::new_v4().to_string();
