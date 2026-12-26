@@ -414,6 +414,7 @@ pub struct HitlResolutionInput {
 
 pub(super) struct TaskControlRegistry {
     pub(super) cancel_senders: Mutex<HashMap<String, watch::Sender<bool>>>,
+    pub(super) translate_cancel_senders: Mutex<HashMap<String, watch::Sender<bool>>>,
     pub(super) interview_waiters: Mutex<HashMap<String, oneshot::Sender<HashMap<String, String>>>>,
     pub(super) plan_waiters: Mutex<HashMap<String, oneshot::Sender<PlanResolution>>>,
     pub(super) hitl_waiters: Mutex<HashMap<String, (String, oneshot::Sender<HitlResolutionInput>)>>,
@@ -426,6 +427,7 @@ impl Default for TaskControlRegistry {
     fn default() -> Self {
         Self {
             cancel_senders: Mutex::new(HashMap::new()),
+            translate_cancel_senders: Mutex::new(HashMap::new()),
             interview_waiters: Mutex::new(HashMap::new()),
             plan_waiters: Mutex::new(HashMap::new()),
             hitl_waiters: Mutex::new(HashMap::new()),
@@ -530,6 +532,49 @@ impl AiAgentService {
             let _ = self.abort_task(&task_id).await;
         }
         self.repo.create_session("새 대화").await
+    }
+
+    pub async fn check_tab_translatable(&self, tab_id: &str) -> AppResult<String> {
+        let url = translator::ensure_tab_translatable(&self.browser, &self.security, tab_id).await?;
+        let all_settings = self.settings.get_all().await?;
+        let provider_type = all_settings.default_provider.provider_type;
+        let has_key = self
+            .settings
+            .get_slot_secret(
+                crate::domains::settings::service::ProviderRole::Default,
+                provider_type,
+            )
+            .await?
+            .is_some_and(|k| !k.trim().is_empty());
+        if !has_key {
+            return Err(AppError::ai_validation_failed(
+                "페이지 번역을 사용하려면 설정 > AI 모델에서 API 키를 먼저 등록해 주세요.",
+            ));
+        }
+        Ok(url)
+    }
+
+    pub async fn translate_page_batch(
+        &self,
+        req: translator::TranslateBatchRequest,
+    ) -> AppResult<translator::TranslateBatchResponse> {
+        translator::execute_translate_batch(
+            &self.browser,
+            &self.security,
+            &self.settings,
+            &self.llm,
+            &self.controls,
+            req,
+        )
+        .await
+    }
+
+    pub fn cancel_translation_for_tab(&self, tab_id: &str) {
+        if let Ok(mut map) = self.controls.translate_cancel_senders.lock() {
+            if let Some(tx) = map.remove(tab_id) {
+                let _ = tx.send(true);
+            }
+        }
     }
 
     pub async fn set_autonomous_mode(&self, enabled: bool) -> AppResult<bool> {
@@ -947,6 +992,7 @@ pub(super) mod budget_tracker;
 pub(super) mod coordinate_mapper;
 mod pipeline;
 mod tool_loop;
+pub mod translator;
 
 use pipeline::{find_tab_meta, run_task_pipeline, PipelineDeps};
 

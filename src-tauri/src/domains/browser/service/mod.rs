@@ -360,7 +360,7 @@ struct BrowserRuntimeState {
     modal_overlay_open: bool,
     split_bars_suppressed: bool,
     preview: Option<PreviewSession>,
-    translated_originals: HashMap<String, String>,
+    translated_tabs: std::collections::HashSet<String>,
 }
 
 impl BrowserRuntimeState {
@@ -388,10 +388,13 @@ impl Default for BrowserRuntimeState {
             modal_overlay_open: false,
             split_bars_suppressed: false,
             preview: None,
-            translated_originals: HashMap::new(),
+            translated_tabs: std::collections::HashSet::new(),
         }
     }
 }
+
+pub type TranslateBatchCallback = Arc<dyn Fn(&str, &str, serde_json::Value) + Send + Sync>;
+pub type TranslateCancelCallback = Arc<dyn Fn(&str) + Send + Sync>;
 
 pub type HitlResolveCallback =
     Arc<dyn Fn(&str, &str, &str, Option<String>, Option<String>) + Send + Sync>;
@@ -421,6 +424,8 @@ pub struct BrowserService {
     hitl_resolve_cb: std::sync::RwLock<Option<HitlResolveCallback>>,
     hitl_abort_cb: std::sync::RwLock<Option<HitlAbortCallback>>,
     crash_hook: std::sync::RwLock<Option<WebviewCrashCallback>>,
+    translate_batch_cb: std::sync::RwLock<Option<TranslateBatchCallback>>,
+    translate_cancel_cb: std::sync::RwLock<Option<TranslateCancelCallback>>,
 }
 
 impl BrowserService {
@@ -483,7 +488,33 @@ impl BrowserService {
             hitl_resolve_cb: std::sync::RwLock::new(None),
             hitl_abort_cb: std::sync::RwLock::new(None),
             crash_hook: std::sync::RwLock::new(None),
+            translate_batch_cb: std::sync::RwLock::new(None),
+            translate_cancel_cb: std::sync::RwLock::new(None),
         }
+    }
+
+    pub fn set_translate_callbacks(
+        &self,
+        batch_cb: TranslateBatchCallback,
+        cancel_cb: TranslateCancelCallback,
+    ) {
+        if let Ok(mut guard) = self.translate_batch_cb.write() {
+            *guard = Some(batch_cb);
+        }
+        if let Ok(mut guard) = self.translate_cancel_cb.write() {
+            *guard = Some(cancel_cb);
+        }
+    }
+
+    pub fn is_tab_translated(&self, tab_id: &str) -> bool {
+        self.state
+            .lock()
+            .map(|g| g.translated_tabs.contains(tab_id))
+            .unwrap_or(false)
+    }
+
+    pub async fn get_tab_by_id(&self, tab_id: &str) -> AppResult<Option<TabDto>> {
+        self.repo.get_tab(tab_id).await
     }
 
     /// `PathGuard`로 검증된 썸네일 디스크 캐시 디렉토리(`app_data_dir/thumbnails`)를 연결한다.
@@ -866,7 +897,7 @@ impl BrowserService {
                 .state
                 .lock()
                 .map_err(|_| AppError::internal_toast("브라우저 상태를 갱신할 수 없습니다."))?;
-            guard.translated_originals.remove(tab_id);
+            guard.translated_tabs.remove(tab_id);
             if guard.reader_tab_id.as_deref() == Some(tab_id) {
                 guard.reader_tab_id = None;
             }
@@ -935,53 +966,56 @@ impl BrowserService {
             ));
         }
 
-        let (next_url, is_translated) = {
+        let is_translated = {
             let mut guard = self
                 .state
                 .lock()
                 .map_err(|_| AppError::internal_toast("번역 상태를 갱신할 수 없습니다."))?;
-
-            if let Some(original) = guard.translated_originals.remove(tab_id) {
-                (original, false)
-            } else if current_url.host_str() == Some("translate.google.com") {
-                let extracted = current_url
-                    .query_pairs()
-                    .find(|(k, _)| k == "u")
-                    .map(|(_, v)| v.into_owned())
-                    .ok_or_else(|| {
-                        AppError::browser_invalid_url("원문 주소를 복구할 수 없습니다.")
-                    })?;
-                (extracted, false)
+            if guard.translated_tabs.contains(tab_id) {
+                guard.translated_tabs.remove(tab_id);
+                false
             } else {
-                guard
-                    .translated_originals
-                    .insert(tab_id.to_string(), tab.url.clone());
-                let mut proxy = Url::parse("https://translate.google.com/translate")
-                    .map_err(|_| AppError::internal_toast("번역 주소를 생성할 수 없습니다."))?;
-                proxy
-                    .query_pairs_mut()
-                    .append_pair("sl", "auto")
-                    .append_pair("tl", "ko")
-                    .append_pair("u", &tab.url);
-                (proxy.to_string(), true)
+                guard.translated_tabs.insert(tab_id.to_string());
+                true
             }
         };
 
-        self.repo.update_tab_url(tab_id, &next_url).await?;
-        let _ = self.webview.navigate_webview(tab_id, &next_url).await;
+        if !is_translated {
+            if let Ok(guard) = self.translate_cancel_cb.read() {
+                if let Some(cb) = guard.as_ref() {
+                    cb(tab_id);
+                }
+            }
+            let _ = self
+                .webview
+                .eval_webview_script(tab_id, "window.__GLANCE_TRANSLATE_API__?.disable?.();")
+                .await;
+        } else {
+            let _ = self
+                .webview
+                .eval_webview_script(tab_id, "window.__GLANCE_TRANSLATE_API__?.enable?.();")
+                .await;
+        }
+
+        let (can_go_back, can_go_forward) = self
+            .nav_history
+            .lock()
+            .ok()
+            .and_then(|g| g.get(tab_id).map(|h| (h.can_go_back(), h.can_go_forward())))
+            .unwrap_or((false, false));
 
         self.emitter.emit_navigation_updated(NavigationUpdatedEvent {
             tab_id: tab_id.to_string(),
-            url: next_url.clone(),
+            url: tab.url.clone(),
             title: tab.title,
-            is_loading: true,
-            can_go_back: false,
-            can_go_forward: false,
+            is_loading: false,
+            can_go_back,
+            can_go_forward,
             is_translated: Some(is_translated),
             error_message: None,
         });
 
-        Ok((next_url, is_translated))
+        Ok((tab.url, is_translated))
     }
 
     pub async fn set_split_view(
@@ -1889,6 +1923,19 @@ impl WebviewRuntimeHooks for BrowserService {
         self.start_url_download_detached(tab_id, url);
     }
 
+    fn on_translate_batch_requested(
+        &self,
+        tab_id: &str,
+        request_id: &str,
+        items_json: serde_json::Value,
+    ) {
+        if let Ok(guard) = self.translate_batch_cb.read() {
+            if let Some(cb) = guard.as_ref() {
+                cb(tab_id, request_id, items_json);
+            }
+        }
+    }
+
     fn on_user_gesture(&self, tab_id: &str) {
         if let Ok(mut hist) = self.nav_history.lock() {
             hist.entry(tab_id.to_string())
@@ -1898,6 +1945,18 @@ impl WebviewRuntimeHooks for BrowserService {
     }
 
     fn on_navigation_started(&self, tab_id: &str, url: &str) {
+        let was_translated = self
+            .state
+            .lock()
+            .map(|mut g| g.translated_tabs.remove(tab_id))
+            .unwrap_or(false);
+        if was_translated {
+            if let Ok(guard) = self.translate_cancel_cb.read() {
+                if let Some(cb) = guard.as_ref() {
+                    cb(tab_id);
+                }
+            }
+        }
         let (can_go_back, can_go_forward) = self
             .nav_history
             .lock()
@@ -1918,7 +1977,7 @@ impl WebviewRuntimeHooks for BrowserService {
             is_loading: true,
             can_go_back,
             can_go_forward,
-            is_translated: None,
+            is_translated: if was_translated { Some(false) } else { None },
             error_message: None,
         });
     }
@@ -2092,6 +2151,11 @@ impl WebviewRuntimeHooks for BrowserService {
                 }
             });
         }
+        let was_translated = self
+            .state
+            .lock()
+            .ok()
+            .is_some_and(|mut g| g.translated_tabs.remove(tab_id));
         self.emitter.emit_navigation_updated(NavigationUpdatedEvent {
             tab_id: tab_id.to_string(),
             url: url.to_string(),
@@ -2099,7 +2163,7 @@ impl WebviewRuntimeHooks for BrowserService {
             is_loading: false,
             can_go_back,
             can_go_forward,
-            is_translated: None,
+            is_translated: if was_translated { Some(false) } else { None },
             error_message: None,
         });
     }

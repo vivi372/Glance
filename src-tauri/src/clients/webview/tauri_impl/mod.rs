@@ -526,6 +526,13 @@ impl WebviewController for TauriWebviewController {
         }
         Ok(())
     }
+
+    async fn eval_webview_script(&self, webview_id: &str, script: &str) -> AppResult<()> {
+        if let Some(wv) = self.child_webview(webview_id) {
+            let _ = wv.eval(script);
+        }
+        Ok(())
+    }
 }
 
 pub(super) fn sync_webview_preferred_color_scheme(wv: &tauri::Webview, use_dark: bool) {

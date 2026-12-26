@@ -2432,3 +2432,76 @@ async fn phase4_skill_slug_execution_composes_prompt_and_opens_target_urls() {
     let updated = h.skills.get_by_slug("daily-brief");
     assert_eq!(updated.map(|s| s.use_count), Some(1));
 }
+
+#[tokio::test]
+async fn ai_페이지_번역_경량모델_매핑_json_파싱_폴백_및_보안_차단이_동작한다() {
+    use super::translator::{
+        parse_translate_batch_json, resolve_lightweight_translate_model, TranslateBatchRequest,
+        TranslateItemInput,
+    };
+    use crate::clients::llm::ProviderType;
+
+    // 1) 프로바이더별 경량 모델 매핑
+    assert_eq!(
+        resolve_lightweight_translate_model(ProviderType::Google),
+        "gemini-3.1-flash-lite"
+    );
+    assert_eq!(
+        resolve_lightweight_translate_model(ProviderType::Anthropic),
+        "claude-haiku-5-5"
+    );
+    assert_eq!(
+        resolve_lightweight_translate_model(ProviderType::Exaone),
+        crate::clients::llm::EXAONE_FIXED_MODEL
+    );
+
+    // 2) JSON 파싱 및 누락/손상 항목 원문 유지 폴백
+    let items = vec![
+        TranslateItemInput {
+            id: "0".to_string(),
+            text: "Hello".to_string(),
+        },
+        TranslateItemInput {
+            id: "1".to_string(),
+            text: "World".to_string(),
+        },
+    ];
+    let parsed = parse_translate_batch_json("```json\n{\"0\":\"안녕하세요\"}\n```", &items);
+    assert_eq!(parsed[0].translated, "안녕하세요");
+    assert_eq!(parsed[1].translated, "World");
+
+    // 3) glance:// 내부 페이지 및 blocked_domains 차단
+    let Some(h) = setup_ai_harness(0).await else {
+        panic!("하네스 초기화 실패");
+    };
+    let Ok(internal_tab) = h.browser_repo.create_tab("glance://settings", "설정", true).await else {
+        panic!("내부 탭 생성 실패");
+    };
+    let internal_err = h
+        .service
+        .translate_page_batch(TranslateBatchRequest {
+            tab_id: internal_tab.id,
+            request_id: "req-int".to_string(),
+            items: items.clone(),
+        })
+        .await;
+    assert!(internal_err.is_err());
+
+    let _ = h.security.upsert_blocked_domain("blocked-tr.example", true).await;
+    let Ok(blocked_tab) = h
+        .browser_repo
+        .create_tab("https://blocked-tr.example/article", "차단", true)
+        .await
+    else {
+        panic!("차단 탭 생성 실패");
+    };
+    let blocked_err = h
+        .service
+        .translate_page_batch(TranslateBatchRequest {
+            tab_id: blocked_tab.id,
+            request_id: "req-blk".to_string(),
+            items,
+        })
+        .await;
+    assert!(blocked_err.is_err());
+}

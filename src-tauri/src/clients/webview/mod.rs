@@ -286,6 +286,13 @@ pub trait WebviewRuntimeHooks: Send + Sync {
     fn on_capture_thumbnail_requested(&self, _tab_id: &str) {}
     fn on_download_requested(&self, _tab_id: &str, _url: &str) {}
     fn on_history_state_changed(&self, _tab_id: &str, _can_go_back: bool, _can_go_forward: bool) {}
+    fn on_translate_batch_requested(
+        &self,
+        _tab_id: &str,
+        _request_id: &str,
+        _items_json: serde_json::Value,
+    ) {
+    }
 }
 
 pub fn should_block_non_user_preview_popup(webview_id: &str, is_user_initiated: bool) -> bool {
@@ -395,6 +402,9 @@ pub trait WebviewController: Send + Sync {
         Ok(())
     }
     async fn clear_captured_region_highlight(&self, _webview_id: &str) -> AppResult<()> {
+        Ok(())
+    }
+    async fn eval_webview_script(&self, _webview_id: &str, _script: &str) -> AppResult<()> {
         Ok(())
     }
 }

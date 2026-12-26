@@ -269,6 +269,19 @@ pub async fn browser_toggle_translate(
     let trace_id = Uuid::new_v4().to_string();
     let started = Instant::now();
     let params = format!("tabId={tab_id}");
+    if !state.browser.is_tab_translated(&tab_id) {
+        if let Err(err) = state.ai_agent.check_tab_translatable(&tab_id).await {
+            log_ipc_err(
+                &trace_id,
+                "browser::controller",
+                "browser_toggle_translate",
+                &params,
+                &err,
+                started.elapsed().as_millis(),
+            );
+            return Err(err);
+        }
+    }
     match state.browser.toggle_translate(&tab_id).await {
         Ok((resolved_url, is_translated)) => {
             log_ipc_ok(&trace_id, "browser::controller", "browser_toggle_translate", &params, &format!("isTranslated={is_translated}"), started.elapsed().as_millis());

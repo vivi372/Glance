@@ -884,7 +884,6 @@ export function DockWindowApp() {
           handleRefresh={() => sendMainCommand('refresh')}
           handleReopenClosedTab={() => sendMainCommand('reopenClosedTab')}
           handleToggleSplitMode={() => sendMainCommand('toggleSplit')}
-          handleToggleTranslate={() => sendMainCommand('toggleTranslate')}
           isLoadingPage={dockState.isLoadingPage}
           isBookmarked={Boolean(
             activeTab.url &&

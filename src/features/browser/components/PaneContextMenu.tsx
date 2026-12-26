@@ -5,6 +5,7 @@ import {
   Plus,
   Settings,
   Columns,
+  Languages,
   X,
 } from 'lucide-react';
 
@@ -44,6 +45,7 @@ export function PaneContextMenu({
   onNewTab,
   onCloseTab,
   onToggleSplitMode,
+  onToggleTranslate,
   onOpenSettings,
 }: PaneContextMenuProps) {
   if (!contextMenu || contextMenu.pane !== pane) return null;
@@ -52,6 +54,9 @@ export function PaneContextMenu({
     tab.url?.startsWith('glance://settings') || tab.type === 'settings',
   );
   const isNewTabPage = Boolean(tab.url === 'about:blank' || tab.type === 'newtab');
+  const isInternalPage = Boolean(
+    isNewTabPage || tab.url?.startsWith('glance://') || tab.type === 'settings' || tab.type === 'downloads',
+  );
 
   const handleOpenNewTabClick = () => {
     onDismiss();
@@ -61,6 +66,11 @@ export function PaneContextMenu({
   const handleToggleSplitClick = () => {
     onDismiss();
     onToggleSplitMode();
+  };
+
+  const handleToggleTranslateClick = () => {
+    onDismiss();
+    onToggleTranslate(tab.id);
   };
 
   const handleCloseTabClick = () => {
@@ -122,6 +132,16 @@ export function PaneContextMenu({
       >
         <Plus className="w-3.5 h-3.5 text-[var(--text-muted)]" strokeWidth={1.5} />
         <span>새 탭에서 열기</span>
+      </button>
+      <button
+        type="button"
+        data-testid="context-menu-toggle-translate"
+        disabled={isInternalPage}
+        onClick={handleToggleTranslateClick}
+        className="w-full h-7 px-2.5 rounded-lg flex items-center gap-2.5 hover:bg-[var(--bg-subtle)] disabled:opacity-35 disabled:pointer-events-none"
+      >
+        <Languages className="w-3.5 h-3.5 text-[var(--text-muted)]" strokeWidth={1.5} />
+        <span>{tab.translated ? '원문 보기' : '페이지 번역'}</span>
       </button>
       {/* 화면 분할(2-Pane) 임시 비활성화 */}
       {false && (

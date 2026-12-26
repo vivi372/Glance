@@ -201,6 +201,21 @@ export async function dispatchContextMenuAction(
       await browserApi.createTab({ url: 'glance://settings', activate: true });
       return;
     }
+    case 'translate': {
+      const targetTabId = payload.tabId || store.activeTabId;
+      if (!targetTabId) return;
+      const res = await browserApi.toggleTranslate(targetTabId);
+      useBrowserStore.getState().applyNavigationUpdated({
+        tabId: targetTabId,
+        url: res.resolvedUrl,
+        title: '',
+        isLoading: false,
+        canGoBack: Boolean(store.canGoBackByTab[targetTabId]),
+        canGoForward: Boolean(store.canGoForwardByTab[targetTabId]),
+        isTranslated: res.isTranslated,
+      });
+      return;
+    }
     case 'copy_link': {
       const urlToCopy = payload.linkUrl ?? store.tabs.find((t) => t.id === payload.tabId)?.url;
       if (urlToCopy && typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {

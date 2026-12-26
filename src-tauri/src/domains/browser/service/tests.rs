@@ -114,7 +114,7 @@ async fn 미니_프리뷰_생성_닫기_승격_및_가시성_제어가_동작한
 }
 
 #[tokio::test]
-async fn 구글_번역_프록시_왕복_및_타임아웃_콜백이_동작한다() {
+async fn 인페이지_번역_토글_왕복_및_타임아웃_콜백이_동작한다() {
     let Some((service, repo, webview, emitter)) = create_test_browser().await else {
         panic!("브라우저 테스트 서비스 생성 실패");
     };
@@ -125,10 +125,7 @@ async fn 구글_번역_프록시_왕복_및_타임아웃_콜백이_동작한다(
     assert!(service.activate_tab(&tab.id).await.is_ok());
 
     let translated = service.toggle_translate(&tab.id).await;
-    assert!(translated.is_ok());
-    let Ok((proxy_url, is_tr)) = translated else { return };
-    assert!(is_tr);
-    assert!(proxy_url.starts_with("https://translate.google.com/translate"));
+    assert_eq!(translated, Ok(("https://example.org/docs".to_string(), true)));
 
     let restored = service.toggle_translate(&tab.id).await;
     assert_eq!(restored, Ok(("https://example.org/docs".to_string(), false)));

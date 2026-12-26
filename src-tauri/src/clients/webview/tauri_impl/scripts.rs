@@ -8,6 +8,8 @@ pub(super) const CONTEXT_COLLECT_SCRIPT_TEMPLATE: &str =
     include_str!("../../../../scripts/context_collect.js");
 pub(super) const AGENT_CURSOR_HITL_SCRIPT_TEMPLATE: &str =
     include_str!("../../../../scripts/agent_cursor_hitl.js");
+pub(super) const PAGE_TRANSLATE_SCRIPT_TEMPLATE: &str =
+    include_str!("../../../../scripts/page_translate.js");
 
 pub(super) const SHORTCUT_FORWARD_SCRIPT_TEMPLATE: &str = r#"(() => {
   if (window.__GLANCE_SHORTCUT_FORWARD_INSTALLED__) return;

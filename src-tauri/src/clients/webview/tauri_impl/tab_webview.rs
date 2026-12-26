@@ -7,7 +7,7 @@ use super::capture::capture_region_jpeg_base64_with_mask;
 use super::scripts::{
     build_boost_injection_script, AGENT_CURSOR_HITL_SCRIPT_TEMPLATE,
     CONTEXT_COLLECT_SCRIPT_TEMPLATE, CONTEXT_MENU_SCRIPT_TEMPLATE,
-    SHORTCUT_FORWARD_SCRIPT_TEMPLATE,
+    PAGE_TRANSLATE_SCRIPT_TEMPLATE, SHORTCUT_FORWARD_SCRIPT_TEMPLATE,
 };
 use super::tab_requests::{handle_glance_cmd_navigation, handle_web_resource_request, NavCmdContext};
 use super::{offset_below_header, TauriWebviewController};
@@ -65,7 +65,7 @@ impl TauriWebviewController {
         let initial_dark = initial_theme == "dark";
         let boost_script = build_boost_injection_script(&self.boosts);
         let init_script = format!(
-            "{}\n{}\n{}\n{}\n{}",
+            "{}\n{}\n{}\n{}\n{}\n{}",
             CONTEXT_MENU_SCRIPT_TEMPLATE
                 .replace("__GLANCE_CTX_TOKEN__", &ctx_token)
                 .replace("__GLANCE_THEME__", &initial_theme),
@@ -75,6 +75,7 @@ impl TauriWebviewController {
             AGENT_CURSOR_HITL_SCRIPT_TEMPLATE
                 .replace("__GLANCE_CTX_TOKEN__", &ctx_token)
                 .replace("__GLANCE_THEME__", &initial_theme),
+            PAGE_TRANSLATE_SCRIPT_TEMPLATE.replace("__GLANCE_CTX_TOKEN__", &ctx_token),
             SHORTCUT_FORWARD_SCRIPT_TEMPLATE.replace("__GLANCE_CTX_TOKEN__", &ctx_token),
             boost_script
         );
@@ -377,6 +378,25 @@ impl TauriWebviewController {
                                                             hooks.on_selection_asked(
                                                                 &tab_for_wm,
                                                                 text,
+                                                            );
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                            Some("glance-translate-batch") => {
+                                                if let Some(req_id) =
+                                                    v.get("requestId").and_then(|r| r.as_str())
+                                                {
+                                                    let items_val = v
+                                                        .get("items")
+                                                        .cloned()
+                                                        .unwrap_or(serde_json::Value::Array(vec![]));
+                                                    if let Ok(guard) = hooks_for_wm.read() {
+                                                        if let Some(hooks) = guard.as_ref() {
+                                                            hooks.on_translate_batch_requested(
+                                                                &tab_for_wm,
+                                                                req_id,
+                                                                items_val,
                                                             );
                                                         }
                                                     }

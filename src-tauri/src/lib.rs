@@ -352,6 +352,56 @@ pub fn run() {
                 }),
             );
 
+            let ai_for_tr_batch = Arc::clone(&ai_agent_service);
+            let wv_for_tr_batch = Arc::clone(&webview_controller);
+            let ai_for_tr_cancel = Arc::clone(&ai_agent_service);
+            browser_service.set_translate_callbacks(
+                Arc::new(move |tab_id, request_id, items_json| {
+                    let svc = Arc::clone(&ai_for_tr_batch);
+                    let wv = Arc::clone(&wv_for_tr_batch);
+                    let tid = tab_id.to_string();
+                    let rid = request_id.to_string();
+                    tauri::async_runtime::spawn(async move {
+                        let items = serde_json::from_value::<
+                            Vec<domains::ai_agent::service::translator::TranslateItemInput>,
+                        >(items_json)
+                        .unwrap_or_default();
+                        let res = svc
+                            .translate_page_batch(
+                                domains::ai_agent::service::translator::TranslateBatchRequest {
+                                    tab_id: tid.clone(),
+                                    request_id: rid.clone(),
+                                    items,
+                                },
+                            )
+                            .await;
+                        let payload = match res {
+                            Ok(ok) => serde_json::json!({
+                                "requestId": rid,
+                                "items": ok.items,
+                            }),
+                            Err(err) => serde_json::json!({
+                                "requestId": rid,
+                                "error": err.message,
+                                "items": [],
+                            }),
+                        };
+                        let payload_str =
+                            serde_json::to_string(&payload).unwrap_or_else(|_| "{}".to_string());
+                        let js = format!(
+                            "window.__GLANCE_TRANSLATE_API__?.onBatchResult?.({payload_str});"
+                        );
+                        let _ = crate::clients::webview::WebviewController::eval_webview_script(
+                            &*wv, &tid, &js,
+                        )
+                        .await;
+                    });
+                }),
+                Arc::new(move |tab_id| {
+                    ai_for_tr_cancel.cancel_translation_for_tab(tab_id);
+                }),
+            );
+
             let ai_for_crash = Arc::clone(&ai_agent_service);
             browser_service.set_crash_hook(Arc::new(move |crashed_tab_id| {
                 let svc = Arc::clone(&ai_for_crash);
@@ -661,6 +711,7 @@ pub fn run() {
             domains::ai_agent::controller::ai_set_autonomous_mode,
             domains::ai_agent::controller::hitl_resolve_action,
             domains::ai_agent::controller::ai_resolve_skill_save,
+            domains::ai_agent::controller::ai_translate_page_batch,
             domains::skills::controller::list_skills,
             domains::skills::controller::upsert_skill,
             domains::skills::controller::delete_skill,
