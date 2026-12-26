@@ -849,7 +849,7 @@ pub(super) fn apply_bottom_rounded_rgn(
 impl TauriWebviewController {
     /// 독립 플로팅 PiP 창(`ai_popup`, 460×600px)을 `main` 창 우측 하단(20px 여백)에 배치하고 소유자 바인딩 후 표시합니다.
     pub(super) async fn ensure_ai_popup_window_impl(&self) -> AppResult<()> {
-        let Some(popup) = self.app_handle.get_webview_window("ai_popup") else {
+        let Some(popup) = self.app_handle.get_window("ai_popup") else {
             return Err(AppError::internal_toast("AI 팝업 창이 등록되어 있지 않습니다."));
         };
         let was_visible = popup.is_visible().unwrap_or(false);
@@ -961,7 +961,7 @@ impl TauriWebviewController {
     }
 
     pub(super) async fn close_ai_popup_window_impl(&self) -> AppResult<()> {
-        if let Some(popup) = self.app_handle.get_webview_window("ai_popup") {
+        if let Some(popup) = self.app_handle.get_window("ai_popup") {
             let _ = popup.hide();
         }
         Ok(())

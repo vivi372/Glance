@@ -97,7 +97,7 @@ export function AiPopupWindowApp() {
       data-operating={isOperating ? 'true' : 'false'}
       data-webview-id={popupWebviewId ?? ''}
       style={themeVars}
-      className={`w-[460px] h-[600px] flex flex-col bg-[var(--bg-frame)] text-[var(--text-primary)] select-none overflow-hidden rounded-[14px] ${
+      className={`w-screen h-screen flex flex-col bg-[var(--bg-frame)] text-[var(--text-primary)] select-none overflow-hidden rounded-[14px] ${
         isOperating
           ? 'glance-ai-popup-glow'
           : 'ring-1 ring-inset ring-[var(--ring-subtle)]'

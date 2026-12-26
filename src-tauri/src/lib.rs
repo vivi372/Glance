@@ -735,7 +735,6 @@ pub fn run() {
                         tauri::WindowEvent::CloseRequested { .. } => {
                             for child_label in [
                                 "ai_overlay",
-                                "ai_popup",
                                 "dock",
                                 "split_bar_left",
                                 "split_bar_right",
@@ -746,6 +745,9 @@ pub fn run() {
                                 {
                                     let _ = child.close();
                                 }
+                            }
+                            if let Some(popup) = window.app_handle().get_window("ai_popup") {
+                                let _ = popup.close();
                             }
                             crate::shared::logger::flush_logger();
                             window.app_handle().exit(0);
@@ -878,7 +880,7 @@ pub fn run() {
                                         tauri::async_runtime::spawn(async move {
                                             let _ = browser.refresh_split_bars_position().await;
                                         });
-                                        if let Some(popup) = window.app_handle().get_webview_window("ai_popup") {
+                                        if let Some(popup) = window.app_handle().get_window("ai_popup") {
                                             let is_min = window.is_minimized().unwrap_or(false);
                                             if is_min {
                                                 let _ = popup.hide();

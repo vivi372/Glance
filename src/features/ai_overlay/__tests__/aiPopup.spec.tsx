@@ -62,7 +62,7 @@ describe('Phase 3/3 @popup AI PiP 기능 단위 테스트', () => {
     expect(state.pendingOverlayHitl?.routeToOverlay).toBe(true);
   });
 
-  it('AiPopupWindowApp이 460x600 프레임과 승격/닫기 버튼을 렌더링한다', async () => {
+  it('AiPopupWindowApp이 전체 프레임(w-screen h-screen)과 승격/닫기 버튼을 렌더링한다', async () => {
     container = document.createElement('div');
     document.body.appendChild(container);
     root = createRoot(container);
@@ -73,8 +73,8 @@ describe('Phase 3/3 @popup AI PiP 기능 단위 테스트', () => {
 
     const win = container.querySelector('[data-testid="ai-popup-window"]');
     expect(win).toBeTruthy();
-    expect(win?.className).toContain('w-[460px]');
-    expect(win?.className).toContain('h-[600px]');
+    expect(win?.className).toContain('w-screen');
+    expect(win?.className).toContain('h-screen');
     expect(container.querySelector('[data-testid="ai-popup-promote-btn"]')).toBeTruthy();
     expect(container.querySelector('[data-testid="ai-popup-close-btn"]')).toBeTruthy();
   });

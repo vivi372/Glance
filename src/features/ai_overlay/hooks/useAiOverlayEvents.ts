@@ -69,7 +69,7 @@ export function useAiOverlayEvents(): void {
         listenEvent<AiSkillSaveRequestedPayload>('ai:skill_save_requested', (p) =>
           applySkillSaveRequested(p),
         ),
-        listenEvent<HitlApprovalRequestedPayload>('ai:hitl_approval_requested', (p) => {
+        listenEvent<HitlApprovalRequestedPayload>('hitl:approval_requested', (p) => {
           if (p?.routeToOverlay) {
             applyOverlayHitlRequested(p);
           }
