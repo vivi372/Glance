@@ -200,9 +200,11 @@ impl TauriWebviewController {
   send();
   if (!window.__GLANCE_TITLE_OBS__) {{
     window.__GLANCE_TITLE_OBS__ = true;
-    var target = document.querySelector('title') || document.head || document.documentElement;
+    var titleEl = document.querySelector('title');
+    var target = titleEl || document.head;
     if (target && typeof MutationObserver !== 'undefined') {{
-      new MutationObserver(function(){{ send(); }}).observe(target, {{ childList: true, subtree: true, characterData: true }});
+      var opts = titleEl ? {{ childList: true, characterData: true, subtree: true }} : {{ childList: true }};
+      new MutationObserver(function(){{ send(); }}).observe(target, opts);
     }}
   }}
 }})();"#,

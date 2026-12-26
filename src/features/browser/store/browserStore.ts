@@ -114,6 +114,27 @@ const DEFAULT_SPLIT_STATE: SplitStateDto = {
   splitRatio: 0.5,
 };
 
+/** 닫힌 탭 ID의 고아 키를 제거한다. 제거할 키가 없으면 기존 참조를 그대로 반환해 불필요한 리렌더링을 막는다. */
+function pruneTabRecord<T>(record: Record<string, T>, validIds: Set<string>): Record<string, T> {
+  const keys = Object.keys(record);
+  if (keys.length === 0) return record;
+  let removed = false;
+  for (const key of keys) {
+    if (!validIds.has(key)) {
+      removed = true;
+      break;
+    }
+  }
+  if (!removed) return record;
+  const next: Record<string, T> = {};
+  for (const key of keys) {
+    if (validIds.has(key)) {
+      next[key] = record[key];
+    }
+  }
+  return next;
+}
+
 export const useBrowserStore = create<BrowserState>((set) => ({
   tabs: [],
   groups: [],
@@ -166,32 +187,57 @@ export const useBrowserStore = create<BrowserState>((set) => ({
     }),
 
   applyStateSnapshot: (snapshot) =>
-    set((state) => ({
-      tabs: snapshot.tabs,
-      groups: snapshot.groups,
-      activeTabId:
-        snapshot.activeTabId ??
-        (snapshot.tabs.find((t) => t.isActive) ?? snapshot.tabs[0])?.id ??
-        null,
-      splitState: snapshot.splitState,
-      readerTabId: snapshot.readerTabId,
-      readerContent: snapshot.readerTabId ? state.readerContent : null,
-      miniPreview: snapshot.preview
-        ? { previewId: snapshot.preview.previewId, url: snapshot.preview.url }
-        : null,
-      canGoBackByTab: Object.fromEntries(
-        snapshot.tabs.map((t) => [
-          t.id,
-          Boolean(snapshot.canGoBackByTab[t.id] || snapshot.parentTabIdByTab?.[t.id]),
-        ]),
-      ),
-      canGoForwardByTab: snapshot.canGoForwardByTab,
-    })),
+    set((state) => {
+      const validIds = new Set(snapshot.tabs.map((t) => t.id));
+      return {
+        tabs: snapshot.tabs,
+        groups: snapshot.groups,
+        activeTabId:
+          snapshot.activeTabId ??
+          (snapshot.tabs.find((t) => t.isActive) ?? snapshot.tabs[0])?.id ??
+          null,
+        splitState: snapshot.splitState,
+        readerTabId: snapshot.readerTabId,
+        readerContent: snapshot.readerTabId ? state.readerContent : null,
+        miniPreview: snapshot.preview
+          ? { previewId: snapshot.preview.previewId, url: snapshot.preview.url }
+          : null,
+        canGoBackByTab: Object.fromEntries(
+          snapshot.tabs.map((t) => [
+            t.id,
+            Boolean(snapshot.canGoBackByTab[t.id] || snapshot.parentTabIdByTab?.[t.id]),
+          ]),
+        ),
+        canGoForwardByTab: pruneTabRecord(snapshot.canGoForwardByTab, validIds),
+        loadingByTab: pruneTabRecord(state.loadingByTab, validIds),
+        thumbnailStatusByTab: pruneTabRecord(state.thumbnailStatusByTab, validIds),
+        thumbnailDataByTab: pruneTabRecord(state.thumbnailDataByTab, validIds),
+        translatedByTab: pruneTabRecord(state.translatedByTab, validIds),
+        audibleByTab: pruneTabRecord(state.audibleByTab, validIds),
+        errorByTab: pruneTabRecord(state.errorByTab, validIds),
+        zoomByTab: pruneTabRecord(state.zoomByTab, validIds),
+        themeColorByTab: pruneTabRecord(state.themeColorByTab, validIds),
+      };
+    }),
 
   setTabs: (updater) =>
-    set((state) => ({
-      tabs: typeof updater === 'function' ? updater(state.tabs) : updater,
-    })),
+    set((state) => {
+      const nextTabs = typeof updater === 'function' ? updater(state.tabs) : updater;
+      const validIds = new Set(nextTabs.map((t) => t.id));
+      return {
+        tabs: nextTabs,
+        loadingByTab: pruneTabRecord(state.loadingByTab, validIds),
+        thumbnailStatusByTab: pruneTabRecord(state.thumbnailStatusByTab, validIds),
+        thumbnailDataByTab: pruneTabRecord(state.thumbnailDataByTab, validIds),
+        canGoBackByTab: pruneTabRecord(state.canGoBackByTab, validIds),
+        canGoForwardByTab: pruneTabRecord(state.canGoForwardByTab, validIds),
+        translatedByTab: pruneTabRecord(state.translatedByTab, validIds),
+        audibleByTab: pruneTabRecord(state.audibleByTab, validIds),
+        errorByTab: pruneTabRecord(state.errorByTab, validIds),
+        zoomByTab: pruneTabRecord(state.zoomByTab, validIds),
+        themeColorByTab: pruneTabRecord(state.themeColorByTab, validIds),
+      };
+    }),
 
   setGroups: (updater) =>
     set((state) => ({

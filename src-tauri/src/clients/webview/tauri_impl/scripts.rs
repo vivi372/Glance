@@ -69,14 +69,35 @@ pub(super) const YOUTUBE_ADBLOCK_SCRIPT: &str = r#"(() => {
     };
   }
 
+  let adSkipTimer = null;
+  let playerClassObserver = null;
+  let mountObserver = null;
+
+  const stopAdSkipTimer = () => {
+    if (adSkipTimer !== null) {
+      window.clearInterval(adSkipTimer);
+      adSkipTimer = null;
+    }
+  };
+
   const handleAdState = () => {
-    if (!window.__GLANCE_ADBLOCK_ACTIVE__) return;
+    if (!window.__GLANCE_ADBLOCK_ACTIVE__) {
+      stopAdSkipTimer();
+      return;
+    }
     try {
       if (window.ytInitialPlayerResponse) {
         stripAdsFromObj(window.ytInitialPlayerResponse);
       }
       const player = document.getElementById('movie_player');
-      if (!player || !player.classList.contains('ad-showing')) return;
+      if (!player || !player.classList.contains('ad-showing')) {
+        stopAdSkipTimer();
+        return;
+      }
+      // ad-showing 활성 중에만 지연 등장하는 스킵 버튼 감시용 보조 타이머 가동
+      if (adSkipTimer === null) {
+        adSkipTimer = window.setInterval(handleAdState, 250);
+      }
       const skipBtn = document.querySelector(
         '.ytp-skip-ad-button, .ytp-ad-skip-button, .ytp-ad-skip-button-modern, .ytp-ad-survey-interstitial-button'
       );
@@ -95,11 +116,48 @@ pub(super) const YOUTUBE_ADBLOCK_SCRIPT: &str = r#"(() => {
     } catch (_) {}
   };
 
-  window.setInterval(handleAdState, 250);
+  const attachPlayerObserver = () => {
+    if (playerClassObserver) {
+      playerClassObserver.disconnect();
+      playerClassObserver = null;
+    }
+    const player = document.getElementById('movie_player');
+    if (player) {
+      if (mountObserver) {
+        mountObserver.disconnect();
+        mountObserver = null;
+      }
+      playerClassObserver = new MutationObserver(handleAdState);
+      playerClassObserver.observe(player, { attributes: true, attributeFilter: ['class'] });
+      handleAdState();
+      return true;
+    }
+    return false;
+  };
+
+  const ensurePlayerObserver = () => {
+    if (attachPlayerObserver()) return;
+    if (!mountObserver && document.body) {
+      mountObserver = new MutationObserver(() => {
+        attachPlayerObserver();
+      });
+      mountObserver.observe(document.body, { childList: true, subtree: true });
+    }
+  };
+
+  window.addEventListener('yt-navigate-finish', () => {
+    stopAdSkipTimer();
+    ensurePlayerObserver();
+  });
+  window.addEventListener('pagehide', () => {
+    stopAdSkipTimer();
+    if (playerClassObserver) playerClassObserver.disconnect();
+    if (mountObserver) mountObserver.disconnect();
+  });
   if (document.readyState === 'loading') {
-    window.addEventListener('DOMContentLoaded', handleAdState, { once: true });
+    document.addEventListener('DOMContentLoaded', ensurePlayerObserver, { once: true });
   } else {
-    handleAdState();
+    ensurePlayerObserver();
   }
 })();"#;
 
@@ -186,9 +244,17 @@ pub(super) const SHORTCUT_FORWARD_SCRIPT_TEMPLATE: &str = r#"(() => {
   };
   window.addEventListener("pointerdown", handlePointerDown, true);
   window.addEventListener("keydown", handleKeyDown, true);
+  const attachedIframes = typeof WeakSet !== "undefined" ? new WeakSet() : null;
   const attachIframeShortcuts = (frame) => {
-    if (!frame || frame.__GLANCE_SHORTCUT_ATTACHED__) return;
-    frame.__GLANCE_SHORTCUT_ATTACHED__ = true;
+    if (!frame) return;
+    if (attachedIframes) {
+      if (attachedIframes.has(frame)) return;
+      attachedIframes.add(frame);
+    } else if (frame.__GLANCE_SHORTCUT_ATTACHED__) {
+      return;
+    } else {
+      frame.__GLANCE_SHORTCUT_ATTACHED__ = true;
+    }
     const bind = () => {
       try {
         const fw = frame.contentWindow;
@@ -204,13 +270,31 @@ pub(super) const SHORTCUT_FORWARD_SCRIPT_TEMPLATE: &str = r#"(() => {
   const scanIframes = () => {
     try { document.querySelectorAll("iframe").forEach(attachIframeShortcuts); } catch {}
   };
+  let scanTimer = null;
+  const scheduleScanIframes = () => {
+    if (scanTimer !== null) return;
+    scanTimer = window.setTimeout(() => {
+      scanTimer = null;
+      scanIframes();
+    }, 150);
+  };
   if (document.readyState === "loading") {
     document.addEventListener("DOMContentLoaded", scanIframes, { once: true });
   } else {
     scanIframes();
   }
   try {
-    new MutationObserver(scanIframes).observe(document, { childList: true, subtree: true });
+    new MutationObserver((mutations) => {
+      for (const m of mutations) {
+        for (const n of m.addedNodes) {
+          if (n.nodeType !== 1) continue;
+          if (n.nodeName === "IFRAME" || (typeof n.querySelector === "function" && n.querySelector("iframe"))) {
+            scheduleScanIframes();
+            return;
+          }
+        }
+      }
+    }).observe(document, { childList: true, subtree: true });
   } catch {}
   let lastMouseNavAt = 0;
   const forwardMouseNav = (e) => {

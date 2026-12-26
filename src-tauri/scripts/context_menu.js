@@ -661,7 +661,15 @@
     } else {
       reportThemeColor();
     }
-    const headObserver = new MutationObserver(() => reportThemeColor());
+    let themeDebounceTimer = null;
+    const scheduleReportThemeColor = () => {
+      if (themeDebounceTimer !== null) clearTimeout(themeDebounceTimer);
+      themeDebounceTimer = setTimeout(() => {
+        themeDebounceTimer = null;
+        reportThemeColor();
+      }, 120);
+    };
+    const headObserver = new MutationObserver(scheduleReportThemeColor);
     if (document.head) {
       headObserver.observe(document.head, {
         childList: true,

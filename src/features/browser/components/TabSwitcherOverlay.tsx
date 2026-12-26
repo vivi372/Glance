@@ -126,6 +126,18 @@ const TabSwitcherOverlay = ({
   const pointerStartRef = useRef<any>(null);
   const backdropDownRef = useRef<any>(null);
   const wheelLockRef = useRef(false);
+  const dragRafRef = useRef<number | null>(null);
+  const pendingDragOffsetRef = useRef<{ x: number; y: number } | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (dragRafRef.current !== null) {
+        cancelAnimationFrame(dragRafRef.current);
+        dragRafRef.current = null;
+      }
+      pendingDragOffsetRef.current = null;
+    };
+  }, []);
 
   useEffect(() => {
     if (focusedIndex >= deckItems.length) {
@@ -306,12 +318,34 @@ const TabSwitcherOverlay = ({
     pointerStartRef.current = {
       x: e.clientX,
       y: e.clientY,
+      dx: 0,
       dy: 0,
       item,
       index,
       moved: false,
       axisLock: null as 'x' | 'y' | null,
     };
+  };
+
+  const scheduleDragOffsetUpdate = (nextX: number, nextY: number) => {
+    pendingDragOffsetRef.current = { x: nextX, y: nextY };
+    if (dragRafRef.current !== null) return;
+    dragRafRef.current = requestAnimationFrame(() => {
+      dragRafRef.current = null;
+      const pending = pendingDragOffsetRef.current;
+      pendingDragOffsetRef.current = null;
+      if (!pending) return;
+      setDragOffsetX(pending.x);
+      setDragOffsetY(pending.y);
+    });
+  };
+
+  const cancelPendingDragFrame = () => {
+    if (dragRafRef.current !== null) {
+      cancelAnimationFrame(dragRafRef.current);
+      dragRafRef.current = null;
+    }
+    pendingDragOffsetRef.current = null;
   };
 
   const handleMouseMove = (e: any) => {
@@ -324,22 +358,20 @@ const TabSwitcherOverlay = ({
       start.moved = true;
     }
     if (start.axisLock === 'y') {
+      start.dx = 0;
       start.dy = dy;
-      setDragOffsetX(0);
-      if (dy < -6 && start.item.kind === 'tab' && !start.item.tab.pinned) {
-        setDragOffsetY(dy);
-      } else {
-        setDragOffsetY(0);
-      }
+      const clampedY = dy < -6 && start.item.kind === 'tab' && !start.item.tab.pinned ? dy : 0;
+      scheduleDragOffsetUpdate(0, clampedY);
     } else if (start.axisLock === 'x') {
+      start.dx = dx;
       start.dy = 0;
-      setDragOffsetY(0);
-      setDragOffsetX(dx);
+      scheduleDragOffsetUpdate(dx, 0);
     }
   };
 
   const finalizeDeckDrag = () => {
     const start = pointerStartRef.current;
+    cancelPendingDragFrame();
     if (!start) return;
 
     if (
@@ -357,8 +389,8 @@ const TabSwitcherOverlay = ({
 
     if (start.moved) {
       if (start.axisLock === 'x') {
-        if (dragOffsetX < -60) moveHorizontal(1);
-        else if (dragOffsetX > 60) moveHorizontal(-1);
+        if (start.dx < -60) moveHorizontal(1);
+        else if (start.dx > 60) moveHorizontal(-1);
       }
     } else {
       if (start.item.kind === 'stack') {

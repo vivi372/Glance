@@ -356,4 +356,88 @@ describe('browser feature: browserApi, browserStore & runtime fallback', () => {
       expect.objectContaining({ url: 'https://www.naver.com/', openerTabId: 'tab-top' }),
     );
   });
+
+  it('setTabs 및 applyStateSnapshot 호출 시 닫힌 탭의 *ByTab 고아 키가 정리된다', () => {
+    const store = useBrowserStore.getState();
+    store.setTabs([
+      {
+        id: 'tab-keep',
+        url: 'https://keep.example',
+        title: 'Keep',
+        orderIndex: 0,
+        isActive: true,
+        isSleeping: false,
+        isPinned: false,
+        isMuted: false,
+        lastActiveAt: '2026-12-27T00:00:00Z',
+        createdAt: '2026-12-27T00:00:00Z',
+        updatedAt: '2026-12-27T00:00:00Z',
+      },
+      {
+        id: 'tab-closed',
+        url: 'https://closed.example',
+        title: 'Closed',
+        orderIndex: 1,
+        isActive: false,
+        isSleeping: false,
+        isPinned: false,
+        isMuted: false,
+        lastActiveAt: '2026-12-27T00:00:00Z',
+        createdAt: '2026-12-27T00:00:00Z',
+        updatedAt: '2026-12-27T00:00:00Z',
+      },
+    ]);
+    useBrowserStore.setState({
+      thumbnailDataByTab: { 'tab-keep': 'data:keep', 'tab-closed': 'data:closed' },
+      thumbnailStatusByTab: { 'tab-keep': 'ready', 'tab-closed': 'ready' },
+      translatedByTab: { 'tab-keep': true, 'tab-closed': true },
+      loadingByTab: { 'tab-keep': false, 'tab-closed': true },
+      canGoBackByTab: { 'tab-keep': true, 'tab-closed': true },
+      canGoForwardByTab: { 'tab-keep': false, 'tab-closed': true },
+      audibleByTab: { 'tab-keep': false, 'tab-closed': true },
+      errorByTab: { 'tab-keep': undefined, 'tab-closed': 'err' },
+      zoomByTab: { 'tab-keep': 100, 'tab-closed': 125 },
+      themeColorByTab: { 'tab-keep': '#111111', 'tab-closed': '#222222' },
+    });
+
+    // 1) setTabs로 tab-closed 제거 시 모든 *ByTab 맵에서 tab-closed 고아 키가 정리됨
+    useBrowserStore.getState().setTabs((prev) => prev.filter((t) => t.id === 'tab-keep'));
+    let state = useBrowserStore.getState();
+    expect(state.thumbnailDataByTab).toEqual({ 'tab-keep': 'data:keep' });
+    expect(state.translatedByTab).toEqual({ 'tab-keep': true });
+    expect(state.zoomByTab).toEqual({ 'tab-keep': 100 });
+    expect(state.themeColorByTab).toEqual({ 'tab-keep': '#111111' });
+    expect('tab-closed' in state.canGoBackByTab).toBe(false);
+    expect('tab-closed' in state.audibleByTab).toBe(false);
+
+    // 2) applyStateSnapshot으로 tab-keep도 교체 시 이전 고아 키가 정리됨
+    useBrowserStore.getState().applyStateSnapshot({
+      tabs: [
+        {
+          id: 'tab-new',
+          url: 'https://new.example',
+          title: 'New',
+          orderIndex: 0,
+          isActive: true,
+          isSleeping: false,
+          isPinned: false,
+          isMuted: false,
+          lastActiveAt: '2026-12-27T00:01:00Z',
+          createdAt: '2026-12-27T00:01:00Z',
+          updatedAt: '2026-12-27T00:01:00Z',
+        },
+      ],
+      groups: [],
+      activeTabId: 'tab-new',
+      splitState: { enabled: false, focusedPane: 'left', splitRatio: 0.5 },
+      readerTabId: null,
+      preview: null,
+      canGoBackByTab: { 'tab-new': false },
+      canGoForwardByTab: { 'tab-new': false, 'tab-keep': true },
+    });
+    state = useBrowserStore.getState();
+    expect(state.thumbnailDataByTab).toEqual({});
+    expect(state.translatedByTab).toEqual({});
+    expect(state.canGoForwardByTab).toEqual({ 'tab-new': false });
+  });
 });

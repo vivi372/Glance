@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { emit, emitTo } from '@tauri-apps/api/event';
 import { getCurrentWindow, LogicalSize } from '@tauri-apps/api/window';
+import { useShallow } from 'zustand/react/shallow';
 import { listenEvent } from '../../../shared/api/tauriClient';
 import { launcherApi } from '../../../shared/api/launcherApi';
 import { getThemeVars } from '../../../shared/constants/designTokens';
@@ -30,7 +31,36 @@ import { useAiOverlayLifecycle } from './AiOverlayContainer';
 export function AiOverlayWindowApp() {
   useAiOverlayLifecycle();
 
-  const aiOverlayState = useAiOverlayStore();
+  const aiOverlayState = useAiOverlayStore(
+    useShallow((s) => ({
+      activeTaskId: s.activeTaskId,
+      isConfigured: s.isConfigured,
+      isAutonomous: s.isAutonomous,
+      executionMode: s.executionMode,
+      overlayState: s.overlayState,
+      protectionReason: s.protectionReason,
+      switchedModel: s.switchedModel,
+      quoteText: s.quoteText,
+      regionCropBase64: s.regionCropBase64,
+      interviewReason: s.interviewReason,
+      interviewQuestions: s.interviewQuestions,
+      planSteps: s.planSteps,
+      planStepStatuses: s.planStepStatuses,
+      toolSteps: s.toolSteps,
+      streamText: s.streamText,
+      stoppedStepId: s.stoppedStepId,
+      inlineError: s.inlineError,
+      isOverlayFocused: s.isOverlayFocused,
+      skills: s.skills,
+      pendingSkillSave: s.pendingSkillSave,
+      pendingOverlayHitl: s.pendingOverlayHitl,
+      setOverlayState: s.setOverlayState,
+      setOverlayFocused: s.setOverlayFocused,
+      hydrateSession: s.hydrateSession,
+      setRegionCropBase64: s.setRegionCropBase64,
+    })),
+  );
+  const lastAppliedSizeRef = useRef<{ w: number; h: number } | null>(null);
   const aiCommandBar = useAiCommandBar();
   const aiPlanAndInterview = useAiPlanAndInterview();
 
@@ -663,44 +693,63 @@ export function AiOverlayWindowApp() {
   useEffect(() => {
     const el = aiContainerRef.current;
     if (!el || typeof ResizeObserver === 'undefined' || aiStage === 'closed') {
+      // 창이 숨겨질 때 직전 크기 캐시를 초기화해 재오픈 시 크기 동기화가 누락되지 않도록 보장한다.
+      lastAppliedSizeRef.current = null;
       return;
     }
     let disposed = false;
     let sizeSeq = 0;
-    const syncSize = () => {
+    let pendingRafId: number | null = null;
+    const applyMeasuredSize = () => {
       if (disposed) return;
       const rect = el.getBoundingClientRect();
       if (rect.width <= 0 || rect.height <= 0) return;
       const targetW = Math.ceil(rect.width + 112);
       const maxScreenH = Math.max(window.screen?.availHeight ?? 900, 720);
       const targetH = Math.min(Math.ceil(rect.height + 112), maxScreenH);
+      const prev = lastAppliedSizeRef.current;
+      if (prev && prev.w === targetW && prev.h === targetH) return;
+      lastAppliedSizeRef.current = { w: targetW, h: targetH };
       const seq = ++sizeSeq;
       void getCurrentWindow()
         .setSize(new LogicalSize(targetW, targetH))
         .then(() => {
           if (!disposed && seq === sizeSeq) {
             const latestRect = el.getBoundingClientRect();
-            const latestH = Math.ceil(latestRect.height + 112);
-            if (latestH > targetH) {
+            const latestW = Math.ceil(latestRect.width + 112);
+            const latestH = Math.min(Math.ceil(latestRect.height + 112), maxScreenH);
+            if (latestH > targetH || latestW !== targetW) {
+              lastAppliedSizeRef.current = { w: latestW, h: latestH };
               void getCurrentWindow()
-                .setSize(new LogicalSize(Math.ceil(latestRect.width + 112), latestH))
+                .setSize(new LogicalSize(latestW, latestH))
                 .catch(() => {});
             }
           }
         })
         .catch(() => {});
     };
-    syncSize();
-    const raf = requestAnimationFrame(syncSize);
-    const t1 = window.setTimeout(syncSize, 80);
-    const t2 = window.setTimeout(syncSize, 200);
-    const observer = new ResizeObserver(syncSize);
+    const scheduleSyncSize = () => {
+      if (disposed || pendingRafId !== null) return;
+      pendingRafId = requestAnimationFrame(() => {
+        pendingRafId = null;
+        applyMeasuredSize();
+      });
+    };
+    applyMeasuredSize();
+    const t1 = window.setTimeout(scheduleSyncSize, 80);
+    const t2 = window.setTimeout(scheduleSyncSize, 220);
+    const t3 = window.setTimeout(scheduleSyncSize, 340);
+    const observer = new ResizeObserver(scheduleSyncSize);
     observer.observe(el);
     return () => {
       disposed = true;
-      cancelAnimationFrame(raf);
+      if (pendingRafId !== null) {
+        cancelAnimationFrame(pendingRafId);
+        pendingRafId = null;
+      }
       window.clearTimeout(t1);
       window.clearTimeout(t2);
+      window.clearTimeout(t3);
       observer.disconnect();
     };
   }, [

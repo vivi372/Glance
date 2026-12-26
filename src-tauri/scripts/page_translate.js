@@ -183,20 +183,42 @@
         if (!enabled || isMutating) return;
         for (const mut of mutations) {
           for (const added of mut.addedNodes) {
-            if (added.nodeType === 3) {
-              const parent = added.parentElement;
-              if (parent && !isExcludedElement(parent)) {
-                const text = added.nodeValue || '';
-                if (!shouldSkipText(text)) registerAndQueueNode(added);
-              }
-            } else if (added.nodeType === 1) {
-              const nodes = collectTextNodes(added);
-              for (const n of nodes) registerAndQueueNode(n);
+            if (added.nodeType === 3 || added.nodeType === 1) {
+              pendingMutationNodes.add(added);
             }
           }
         }
+        if (pendingMutationNodes.size > 0 && mutationDebounceTimer === null) {
+          mutationDebounceTimer = setTimeout(flushPendingMutations, 80);
+        }
       });
       mutationObs.observe(document.body, { childList: true, subtree: true });
+    }
+  }
+
+  let pendingMutationNodes = new Set();
+  let mutationDebounceTimer = null;
+
+  function flushPendingMutations() {
+    mutationDebounceTimer = null;
+    if (!enabled || pendingMutationNodes.size === 0) {
+      pendingMutationNodes.clear();
+      return;
+    }
+    const batch = Array.from(pendingMutationNodes);
+    pendingMutationNodes.clear();
+    for (const added of batch) {
+      if (!added || !added.isConnected) continue;
+      if (added.nodeType === 3) {
+        const parent = added.parentElement;
+        if (parent && !isExcludedElement(parent)) {
+          const text = added.nodeValue || '';
+          if (!shouldSkipText(text)) registerAndQueueNode(added);
+        }
+      } else if (added.nodeType === 1) {
+        const nodes = collectTextNodes(added);
+        for (const n of nodes) registerAndQueueNode(n);
+      }
     }
   }
 
@@ -247,6 +269,11 @@
       intersectionObs.disconnect();
       intersectionObs = null;
     }
+    if (mutationDebounceTimer !== null) {
+      clearTimeout(mutationDebounceTimer);
+      mutationDebounceTimer = null;
+    }
+    pendingMutationNodes.clear();
     if (mutationObs) {
       mutationObs.disconnect();
       mutationObs = null;
