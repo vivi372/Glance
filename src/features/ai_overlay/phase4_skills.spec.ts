@@ -104,4 +104,48 @@ describe('Phase 4 ai_overlay 스킬 멘션 및 칩 파싱', () => {
     expect(parsed.text).toBe('');
     document.body.removeChild(editor);
   });
+
+  it('aiStage가 closed로 전환되거나 clearRichEditor/closeMentionMenu 호출 시 멘션 드롭다운이 즉시 닫힌다', async () => {
+    let stage = 'command';
+    let hookResult!: ReturnType<typeof useAiRichEditor>;
+    function Harness({ currentStage }: { currentStage: string }) {
+      hookResult = useAiRichEditor({
+        aiStage: currentStage,
+        cmdAiMode: true,
+        tabs: [{ id: 't1', title: 'Example', domain: 'example.com' }],
+        skills: MOCK_SKILLS,
+        setCmdAiMode: vi.fn(),
+        setAiSweepKey: vi.fn(),
+        onClearCapturedClip: vi.fn(),
+      });
+      return null;
+    }
+
+    await act(async () => {
+      root.render(createElement(Harness, { currentStage: stage }));
+    });
+    await act(async () => {
+      hookResult.setMentionMenuOpen(true);
+      hookResult.setMentionFilter('news');
+    });
+    expect(hookResult.mentionMenuOpen).toBe(true);
+
+    // closeMentionMenu 호출 시 즉시 초기화
+    await act(async () => {
+      hookResult.closeMentionMenu();
+    });
+    expect(hookResult.mentionMenuOpen).toBe(false);
+    expect(hookResult.mentionFilter).toBe('');
+
+    // 다시 열린 상태에서 closed 전환 시 자동 초기화
+    await act(async () => {
+      hookResult.setMentionMenuOpen(true);
+    });
+    expect(hookResult.mentionMenuOpen).toBe(true);
+    stage = 'closed';
+    await act(async () => {
+      root.render(createElement(Harness, { currentStage: stage }));
+    });
+    expect(hookResult.mentionMenuOpen).toBe(false);
+  });
 });

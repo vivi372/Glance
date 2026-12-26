@@ -126,6 +126,7 @@ export function AiOverlayWindowApp() {
   const activeTabIdRef = useRef<string>('');
   const richEditorElRef = useRef<HTMLDivElement | null>(null);
   const syncEditorStateRef = useRef<(() => void) | undefined>(undefined);
+  const closeMentionMenuRef = useRef<(() => void) | undefined>(undefined);
 
   const cancelCaptureOnClose = useCallback(() => {
     cancelAttachedRegionCapture({
@@ -245,6 +246,7 @@ export function AiOverlayWindowApp() {
         }
         setCmdQuery('');
       } else if (payload?.mode === 'hidden') {
+        closeMentionMenuRef.current?.();
         if (!startingRegionCaptureRef.current) {
           cancelCaptureOnClose();
         }
@@ -330,6 +332,7 @@ export function AiOverlayWindowApp() {
       if (e.key === 'Escape' || isCtrlK) {
         e.preventDefault();
         e.stopPropagation();
+        closeMentionMenuRef.current?.();
         cancelCaptureOnClose();
         aiOverlayState.setOverlayFocused(true);
         aiOverlayState.setOverlayState('Idle');
@@ -371,11 +374,20 @@ export function AiOverlayWindowApp() {
   }, []);
 
   useEffect(() => {
+    const onWindowBlur = () => {
+      closeMentionMenuRef.current?.();
+    };
+    window.addEventListener('blur', onWindowBlur);
+    return () => window.removeEventListener('blur', onWindowBlur);
+  }, []);
+
+  useEffect(() => {
     if (aiStage === 'closed') return;
     let cancelled = false;
     let unlistenDismiss: (() => void) | undefined;
     void listenEvent<{ source?: string }>('ui:dismiss_ephemeral', (payload) => {
       if (cancelled || payload?.source === 'ai_overlay') return;
+      closeMentionMenuRef.current?.();
       if (hasAiReportOrProgressRef.current) {
         aiOverlayState.setOverlayFocused(false);
         return;
@@ -531,6 +543,7 @@ export function AiOverlayWindowApp() {
   });
   richEditorElRef.current = richEditor.richEditorRef.current;
   syncEditorStateRef.current = richEditor.syncEditorState;
+  closeMentionMenuRef.current = richEditor.closeMentionMenu;
 
   useAiOverlaySync({
     bindings,

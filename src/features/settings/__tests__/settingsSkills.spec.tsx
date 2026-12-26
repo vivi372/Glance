@@ -112,18 +112,42 @@ describe('Phase 4 설정 > 스킬 관리 마스터-디테일 UI', () => {
     const nameInput = container.querySelector(
       'input[placeholder="예: 네이버 뉴스 요약"]',
     ) as HTMLInputElement;
-    const slugInput = container.querySelector(
-      'input[placeholder="예: news-summary"]',
-    ) as HTMLInputElement;
     const promptTextarea = container.querySelector(
       '[data-testid="skills-prompt-textarea"]',
     ) as HTMLTextAreaElement;
 
+    // 이름 입력 시 slug 자동 파생 확인
     await act(async () => {
-      setInputValue(nameInput, '블로그 정리');
-      setInputValue(slugInput, '@Blog Summary');
+      setInputValue(nameInput, '블로그 정리!');
       setInputValue(promptTextarea, '## 요약\n- 항목 1');
     });
+    expect(container.querySelector('[data-testid="skills-derived-slug"]')?.textContent).toBe(
+      '@블로그-정리',
+    );
+
+    // [수정] 클릭 후 수동 slug 입력 시 이름 변경에도 수동 값 유지
+    const editSlugBtn = container.querySelector(
+      '[data-testid="skills-edit-slug-btn"]',
+    ) as HTMLButtonElement;
+    await act(async () => {
+      editSlugBtn.click();
+    });
+    const slugInput = container.querySelector(
+      'input[placeholder="예: news-summary"]',
+    ) as HTMLInputElement;
+    await act(async () => {
+      setInputValue(slugInput, '@Blog Summary');
+      setInputValue(nameInput, '블로그 정리');
+    });
+    const doneSlugBtn = container.querySelector(
+      '[data-testid="skills-done-slug-btn"]',
+    ) as HTMLButtonElement;
+    await act(async () => {
+      doneSlugBtn.click();
+    });
+    expect(container.querySelector('[data-testid="skills-derived-slug"]')?.textContent).toBe(
+      '@blog-summary',
+    );
 
     const previewBtn = container.querySelector(
       '[data-testid="skills-prompt-mode-preview"]',

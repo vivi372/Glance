@@ -42,7 +42,14 @@ function createEmptyDraft(): SkillDraft {
 }
 
 function normalizeSlugInput(raw: string): string {
-  return raw.trim().replace(/^@+/, '').replace(/\s+/g, '-').toLowerCase();
+  return raw
+    .trim()
+    .replace(/^@+/, '')
+    .replace(/\s+/g, '-')
+    .replace(/[^a-zA-Z0-9가-힣_-]/g, '')
+    .replace(/-+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .toLowerCase();
 }
 
 function validateSlug(
@@ -128,6 +135,8 @@ export function SettingsSkillsSection() {
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [draft, setDraft] = useState<SkillDraft>(createEmptyDraft);
+  const [slugManual, setSlugManual] = useState(false);
+  const [slugEditing, setSlugEditing] = useState(false);
   const [promptMode, setPromptMode] = useState<'edit' | 'preview'>('edit');
   const [manualUrlInput, setManualUrlInput] = useState('');
   const [tabPopoverOpen, setTabPopoverOpen] = useState(false);
@@ -188,6 +197,8 @@ export function SettingsSkillsSection() {
       targetUrls: [...skill.targetUrls],
       usePlanMode: skill.usePlanMode,
     });
+    setSlugManual(true);
+    setSlugEditing(false);
     setPromptMode('edit');
     setFeedback(null);
     setTabPopoverOpen(false);
@@ -196,6 +207,8 @@ export function SettingsSkillsSection() {
   const handleStartNew = () => {
     setSelectedId(null);
     setDraft(createEmptyDraft());
+    setSlugManual(false);
+    setSlugEditing(false);
     setPromptMode('edit');
     setFeedback(null);
     setTabPopoverOpen(false);
@@ -212,8 +225,23 @@ export function SettingsSkillsSection() {
       targetUrls: [...skill.targetUrls],
       usePlanMode: skill.usePlanMode,
     });
+    setSlugManual(true);
+    setSlugEditing(false);
     setPromptMode('edit');
     setFeedback(null);
+  };
+
+  const handleNameChange = (nextName: string) => {
+    setDraft((prev) => ({
+      ...prev,
+      name: nextName,
+      slug: slugManual ? prev.slug : normalizeSlugInput(nextName),
+    }));
+  };
+
+  const handleSlugChange = (nextSlug: string) => {
+    setSlugManual(true);
+    setDraft((prev) => ({ ...prev, slug: nextSlug }));
   };
 
   const handleDelete = async (id: string) => {
@@ -331,7 +359,7 @@ export function SettingsSkillsSection() {
       <div>
         <h2 className="text-[18px] font-semibold tracking-tight">스킬 관리</h2>
         <p className="text-[12.5px] text-[var(--text-muted)] mt-0.5">
-          자주 쓰는 `@탭` 조합과 지시 프롬프트를 `@스킬명`으로 저장하고 AI 커맨드 바에서 원클릭으로 실행합니다.
+          자주 쓰는 <code>@탭</code> 조합과 지시 프롬프트를 <code>@스킬명</code>으로 저장하고 AI 커맨드 바에서 원클릭으로 실행합니다.
         </p>
       </div>
 
@@ -449,7 +477,7 @@ export function SettingsSkillsSection() {
         </aside>
 
         {/* 우측 디테일 에디터 */}
-        <section className="flex-1 min-w-0 rounded-2xl bg-[var(--bg-surface)] ring-1 ring-inset ring-[var(--ring-subtle)] p-4 space-y-4">
+        <section className="flex-1 min-w-0 rounded-2xl bg-[var(--bg-surface)] ring-1 ring-inset ring-[var(--ring-subtle)] p-4 flex flex-col gap-4">
           <div className="flex items-center justify-between gap-2 pb-3 border-b border-[var(--ring-subtle)]">
             <div className="text-[13.5px] font-semibold">
               {draft.id ? '스킬 편집' : '새 스킬 작성'}
@@ -496,35 +524,62 @@ export function SettingsSkillsSection() {
             </div>
           )}
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div className="space-y-1">
-              <label className="text-[11.5px] font-medium text-[var(--text-muted)]">
-                스킬 이름
-              </label>
-              <RecessedInput
-                value={draft.name}
-                onChange={(e) => setDraft((prev) => ({ ...prev, name: e.target.value }))}
-                placeholder="예: 네이버 뉴스 요약"
-              />
-            </div>
-            <div className="space-y-1">
-              <label className="text-[11.5px] font-medium text-[var(--text-muted)]">
-                호출명 (@slug)
-              </label>
-              <RecessedInput
-                value={draft.slug}
-                onChange={(e) => setDraft((prev) => ({ ...prev, slug: e.target.value }))}
-                placeholder="예: news-summary"
-              />
-              {slugError && draft.slug.trim() !== '' && (
-                <div className="text-[11px] text-[var(--status-danger)]">{slugError}</div>
+          <div className="space-y-1.5">
+            <label className="text-[11.5px] font-medium text-[var(--text-muted)]">
+              스킬 이름
+            </label>
+            <RecessedInput
+              value={draft.name}
+              onChange={(e) => handleNameChange(e.target.value)}
+              placeholder="예: 네이버 뉴스 요약"
+            />
+            <div className="flex flex-wrap items-center gap-2 pt-0.5 text-[11.5px]">
+              <span className="text-[var(--text-muted)]">호출명:</span>
+              {!slugEditing ? (
+                <>
+                  <code
+                    data-testid="skills-derived-slug"
+                    className="px-1.5 py-0.5 rounded bg-[var(--bg-subtle)] font-mono text-[var(--accent-signal)]"
+                  >
+                    @{normalizedSlug || '자동생성'}
+                  </code>
+                  <button
+                    type="button"
+                    data-testid="skills-edit-slug-btn"
+                    onClick={() => setSlugEditing(true)}
+                    className="text-[11px] font-medium text-[var(--text-muted)] hover:text-[var(--text-primary)] underline cursor-pointer"
+                  >
+                    수정
+                  </button>
+                </>
+              ) : (
+                <div className="flex items-center gap-1.5 flex-1 min-w-[200px]">
+                  <div className="flex-1 min-w-0">
+                    <RecessedInput
+                      value={draft.slug}
+                      onChange={(e) => handleSlugChange(e.target.value)}
+                      placeholder="예: news-summary"
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    data-testid="skills-done-slug-btn"
+                    onClick={() => setSlugEditing(false)}
+                    className="h-8 px-2.5 rounded-lg bg-[var(--bg-subtle)] text-[11px] font-medium cursor-pointer"
+                  >
+                    완료
+                  </button>
+                </div>
+              )}
+              {slugError && normalizedSlug !== '' && (
+                <span className="text-[11px] text-[var(--status-danger)]">{slugError}</span>
               )}
             </div>
           </div>
 
           <div className="space-y-1">
             <label className="text-[11.5px] font-medium text-[var(--text-muted)]">
-              1줄 설명 (`@` 자동완성 및 칩 호버 표시)
+              1줄 설명 (@ 자동완성 및 칩 호버 표시)
             </label>
             <RecessedInput
               value={draft.description}
@@ -615,18 +670,20 @@ export function SettingsSkillsSection() {
               </div>
             )}
 
-            <div className="flex items-center gap-2">
-              <RecessedInput
-                value={manualUrlInput}
-                onChange={(e) => setManualUrlInput(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') {
-                    e.preventDefault();
-                    handleAddManualUrl();
-                  }
-                }}
-                placeholder="https://example.com 직접 입력 후 추가"
-              />
+            <div className="flex items-center gap-2 w-full">
+              <div className="flex-1 min-w-0">
+                <RecessedInput
+                  value={manualUrlInput}
+                  onChange={(e) => setManualUrlInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      handleAddManualUrl();
+                    }
+                  }}
+                  placeholder="https://example.com 직접 입력 후 추가"
+                />
+              </div>
               <button
                 type="button"
                 onClick={handleAddManualUrl}
@@ -638,7 +695,7 @@ export function SettingsSkillsSection() {
           </div>
 
           {/* 프롬프트 에디터 + 미리보기 */}
-          <div className="space-y-1.5">
+          <div className="space-y-1.5 flex-1 flex flex-col">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-1">
                 <button
@@ -685,14 +742,14 @@ export function SettingsSkillsSection() {
                 value={draft.prompt}
                 maxLength={MAX_PROMPT_LENGTH}
                 onChange={(e) => setDraft((prev) => ({ ...prev, prompt: e.target.value }))}
-                rows={8}
+                rows={14}
                 placeholder="AI가 수행할 작업 지침을 마크다운으로 작성하세요..."
-                className="w-full p-3 rounded-xl bg-[var(--bg-subtle)] text-[12.5px] leading-relaxed text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none resize-y"
+                className="w-full min-h-[340px] flex-1 p-3 rounded-xl bg-[var(--bg-subtle)] text-[12.5px] leading-relaxed text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none resize-y"
               />
             ) : (
               <div
                 data-testid="skills-prompt-preview"
-                className="min-h-[184px] max-h-[260px] overflow-y-auto p-3 rounded-xl bg-[var(--bg-subtle)] space-y-1"
+                className="min-h-[340px] flex-1 max-h-[480px] overflow-y-auto p-3 rounded-xl bg-[var(--bg-subtle)] space-y-1"
               >
                 {renderMarkdownPreviewBlocks(draft.prompt)}
               </div>

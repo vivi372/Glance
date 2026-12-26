@@ -72,14 +72,19 @@ export function useAiRichEditor({
     [tabs],
   );
 
+  const closeMentionMenu = useCallback(() => {
+    setMentionMenuOpen(false);
+    setMentionFilter('');
+    setMentionSelectedIdx(0);
+  }, []);
+
   const clearRichEditor = useCallback(() => {
     if (richEditorRef.current) {
       richEditorRef.current.innerHTML = '';
     }
     setEditorHasContent(false);
-    setMentionMenuOpen(false);
-    setMentionFilter('');
-  }, []);
+    closeMentionMenu();
+  }, [closeMentionMenu]);
 
   const activateAiMode = useCallback(
     (initialText = '') => {
@@ -176,6 +181,12 @@ export function useAiRichEditor({
   }, [mentionFilter, skills, tabs]);
 
   useEffect(() => {
+    if (aiStage === 'closed' || !cmdAiMode) {
+      closeMentionMenu();
+    }
+  }, [aiStage, cmdAiMode, closeMentionMenu]);
+
+  useEffect(() => {
     setMentionSelectedIdx(0);
   }, [mentionFilter, mentionMenuOpen]);
 
@@ -220,6 +231,7 @@ export function useAiRichEditor({
     mentionSelectedIdx,
     setMentionSelectedIdx,
     mentionItems,
+    closeMentionMenu,
     syncEditorState,
     insertInlineChip,
     parseRichEditor,

@@ -89,8 +89,15 @@ export function AiFloatingOverlay({
 }: any) {
   const [planReviseOpen, setPlanReviseOpen] = useState(false);
   const [planRevisePrompt, setPlanRevisePrompt] = useState('');
+  const [mentionOpenedByButton, setMentionOpenedByButton] = useState(false);
   const reportScrollRef = useRef<HTMLDivElement | null>(null);
   const isAiBarActive = cmdAiMode || aiStage === 'result' || aiStage === 'skill_save';
+
+  useEffect(() => {
+    if (!mentionMenuOpen) {
+      setMentionOpenedByButton(false);
+    }
+  }, [mentionMenuOpen]);
 
   useEffect(() => {
     if (reportScrollRef.current && aiStage === 'result') {
@@ -152,7 +159,11 @@ export function AiFloatingOverlay({
 
   const handleToggleMentionMenuClick = (e: any) => {
     e.stopPropagation();
-    setMentionMenuOpen((v: any) => !v);
+    setMentionMenuOpen((v: any) => {
+      const next = !v;
+      setMentionOpenedByButton(next);
+      return next;
+    });
     setMentionFilter('');
     richEditorRef.current?.focus();
   };
@@ -551,7 +562,7 @@ export function AiFloatingOverlay({
                         <div className="absolute left-3.5 top-2.5 right-3.5 pointer-events-none text-[13.5px] leading-[1.6] text-[var(--text-muted)] truncate">
                           {isProtectedActive
                             ? '일반 대화를 입력하세요 (페이지 정보 0바이트 차단)...'
-                            : '@를 입력해 plan 또는 탭을 멘션하세요... (Ctrl+Enter 줄바꿈)'}
+                            : '@를 입력해 plan, 스킬 또는 탭을 멘션하세요... (Ctrl+Enter 줄바꿈)'}
                         </div>
                       )}
 
@@ -605,13 +616,20 @@ export function AiFloatingOverlay({
                         }}
                         className="min-h-[28px] max-h-[180px] overflow-y-auto text-[13.5px] leading-[1.6] text-[var(--text-primary)] focus:outline-none select-text whitespace-pre-wrap break-words"
                       />
+                    </div>
 
-                      {/* @ 멘션 제미나이형 3그룹 드롭다운 */}
-                      {mentionMenuOpen && mentionItems.length > 0 && (
+                    {/* @ 멘션 제미나이형 3그룹 드롭다운 (창 잘림 방지를 위해 내부 normal flow 렌더링) */}
+                    {mentionMenuOpen &&
+                      mentionItems.length > 0 &&
+                      (mentionOpenedByButton ||
+                        !richEditorRef?.current ||
+                        /(?:^|\s)@[^\s]*$/.test(
+                          (richEditorRef.current.innerText || '').replace(/\u00A0/g, ' '),
+                        )) && (
                         <div
                           onMouseDown={(e) => e.preventDefault()}
                           data-testid="ai-mention-dropdown"
-                          className="absolute left-3.5 top-full mt-1 z-50 w-72 max-h-[280px] overflow-y-auto p-1.5 rounded-xl bg-[var(--bg-surface)] ring-1 ring-inset ring-[var(--ring-subtle)] shadow-2xl space-y-0.5"
+                          className="border-t border-[var(--ring-subtle)] max-h-[240px] overflow-y-auto p-1.5 space-y-0.5 bg-[var(--bg-surface)]/80"
                         >
                           {mentionItems.map((m: any, idx: any) => {
                             const showGroupHeader =
@@ -679,7 +697,6 @@ export function AiFloatingOverlay({
                           })}
                         </div>
                       )}
-                    </div>
 
                     {/* 고정 하단 액션 바 (칩 개수와 무관하게 1px도 밀리지 않음) */}
                     <div className="px-3 py-2 border-t border-[var(--ring-subtle)] bg-[var(--bg-sidebar)]/50 rounded-b-[10.5px] flex items-center justify-between gap-2">
