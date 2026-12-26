@@ -43,6 +43,7 @@ export const aiOverlayApi = {
         useVision: req.useVision,
         skipInterview: req.skipInterview,
         planMode: req.planMode,
+        skillSlug: req.skillSlug,
       },
       options,
     );
@@ -68,6 +69,17 @@ export const aiOverlayApi = {
         selectedStepIds: req.selectedStepIds,
         revisionPrompt: req.revisionPrompt,
       },
+      options,
+    );
+  },
+
+  resolveSkillSave(
+    req: { taskId: string; approved: boolean },
+    options?: InvokeOptions<AiAcceptedResponse>,
+  ) {
+    return invokeCommand<AiAcceptedResponse>(
+      'ai_resolve_skill_save',
+      { taskId: req.taskId, approved: req.approved },
       options,
     );
   },

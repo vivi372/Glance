@@ -485,6 +485,7 @@ export interface AiSendMessageRequest {
   useVision?: boolean;
   skipInterview?: boolean;
   planMode?: boolean;
+  skillSlug?: string;
 }
 
 export interface AiSendMessageResponse {
@@ -522,6 +523,41 @@ export interface AiAbortTaskRequest {
 
 export interface AiAbortTaskResponse {
   aborted: boolean;
+}
+
+export interface AiSkillSaveRequestedPayload {
+  taskId: string;
+  slug: string;
+  name: string;
+  description: string;
+  prompt: string;
+  targetUrls: string[];
+  usePlanMode: boolean;
+  alreadyExists: boolean;
+}
+
+export interface SkillDefinition {
+  id: string;
+  slug: string;
+  name: string;
+  description: string;
+  prompt: string;
+  targetUrls: string[];
+  usePlanMode: boolean;
+  updatedAt: number;
+  lastUsedAt?: number | null;
+  useCount: number;
+}
+
+export interface UpsertSkillInput {
+  id?: string;
+  slug: string;
+  name: string;
+  description: string;
+  prompt: string;
+  targetUrls: string[];
+  usePlanMode: boolean;
+  overwriteBySlug?: boolean;
 }
 
 export interface AiSetAutonomousModeRequest {

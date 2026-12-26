@@ -32,6 +32,7 @@ pub(super) struct PipelineDeps {
     pub(super) settings: Arc<SettingsService>,
     pub(super) context: Arc<ContextService>,
     pub(super) security: Arc<SecurityService>,
+    pub(super) skills: Arc<crate::domains::skills::service::SkillService>,
     pub(super) keyring: Arc<dyn KeyringClient>,
     pub(super) llm: Arc<dyn LlmClient>,
     pub(super) webview: Arc<dyn WebviewController>,
@@ -49,11 +50,87 @@ pub(super) async fn run_task_pipeline(
     deps: PipelineDeps,
     task_id: String,
     user_msg_id: String,
-    req: SendMessageInput,
+    mut req: SendMessageInput,
     mut cancel_rx: watch::Receiver<bool>,
 ) {
     let trace_id = req.trace_id.clone().unwrap_or_else(|| task_id.clone());
     log_info(&trace_id, "ai_agent::service", "AI 태스크 파이프라인을 시작합니다.");
+
+    // 0) @스킬명 실행 시 스킬 조회·프롬프트 합성·@plan 자동 활성화·target_urls 미오픈 탭 자동 오픈
+    if let Some(slug_raw) = req
+        .skill_slug
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        let Some(skill) = deps.skills.get_by_slug(slug_raw) else {
+            cleanup_task_controls(&deps.controls, &task_id);
+            emit_error_finish(
+                &deps.emitter,
+                &task_id,
+                &req.session_id,
+                "",
+                None,
+                AppError::ai_validation_failed(format!(
+                    "요청한 스킬(@{})을 찾을 수 없습니다.",
+                    slug_raw.trim_start_matches('@')
+                )),
+            );
+            return;
+        };
+        req.text = crate::domains::skills::service::SkillService::compose_skill_prompt(
+            &skill,
+            &req.text,
+        );
+        if skill.use_plan_mode {
+            req.plan_mode = Some(true);
+        }
+        deps.skills.record_usage(&skill.slug);
+
+        let mut bound_ids = req.mentioned_tab_ids.clone().unwrap_or_default();
+        let mut auto_opened_count: usize = 0;
+        let existing_tabs = deps
+            .browser
+            .get_tabs()
+            .await
+            .map(|(t, _, _)| t)
+            .unwrap_or_default();
+        for target_u in skill.target_urls.iter().take(5) {
+            if let Err(err) = deps.security.ensure_not_blocked_domain(target_u).await {
+                cleanup_task_controls(&deps.controls, &task_id);
+                emit_error_finish(&deps.emitter, &task_id, &req.session_id, "", None, err);
+                return;
+            }
+            let norm_target = target_u.trim_end_matches('/');
+            if let Some(matched) = existing_tabs
+                .iter()
+                .find(|t| t.url.trim_end_matches('/') == norm_target)
+            {
+                if !bound_ids.contains(&matched.id) {
+                    bound_ids.push(matched.id.clone());
+                }
+            } else if let Ok(opened) = deps.browser.open_new_tab_from_url(target_u).await {
+                auto_opened_count += 1;
+                if !bound_ids.contains(&opened.id) {
+                    bound_ids.push(opened.id.clone());
+                }
+            }
+        }
+        if auto_opened_count > 0 {
+            tokio::time::sleep(Duration::from_millis(500)).await;
+        }
+        if !bound_ids.is_empty() {
+            req.mentioned_tab_ids = Some(bound_ids);
+        }
+        log_info(
+            &trace_id,
+            "ai_agent::service",
+            &format!(
+                "스킬 실행 바인딩 skillSlug={} autoOpenedTabs={auto_opened_count}",
+                skill.slug
+            ),
+        );
+    }
 
     let assistant_msg = match deps
         .repo
@@ -1039,12 +1116,18 @@ pub(super) async fn run_task_pipeline(
         if let Ok(mut acc) = accumulated.lock() {
             acc.clear();
         }
-        let context_prompt = build_sanitized_context_prompt(
+        let mut context_prompt = build_sanitized_context_prompt(
             &deps.security,
             &collected_contexts,
             req.quote_text.as_deref(),
             compressed,
         );
+        if !compressed {
+            if let Some(toc) = deps.skills.format_lightweight_toc(20) {
+                context_prompt.push('\n');
+                context_prompt.push_str(&toc);
+            }
+        }
         let plan_summary = if active_plan_steps.is_empty() {
             String::new()
         } else {

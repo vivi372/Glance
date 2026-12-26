@@ -15,6 +15,7 @@ import { NAV_SECTIONS, type SettingsSectionId } from './settingsConstants';
 import { SlidingSegmentedControl } from './SettingsControls';
 import { SettingsGeneralSection } from './SettingsGeneralSection';
 import { SettingsAiSection } from './SettingsAiSection';
+import { SettingsSkillsSection } from './SettingsSkillsSection';
 import { SettingsBoostsSection } from './SettingsBoostsSection';
 import { SettingsPrivacySection } from './SettingsPrivacySection';
 import { SettingsShortcutsSection } from './SettingsShortcutsSection';
@@ -226,7 +227,7 @@ export function SettingsInternalPage({
       <main className="flex-1 overflow-y-auto px-5 md:px-8 pt-4 pb-24">
         <div
           key={`${activeSection}-${sectionKey}`}
-          className="max-w-[680px] mx-auto glance-section-enter"
+          className={`${activeSection === 'skills' ? 'max-w-[920px]' : 'max-w-[680px]'} mx-auto glance-section-enter`}
         >
           {activeSection === 'general' && (
             <SettingsGeneralSection
@@ -257,6 +258,8 @@ export function SettingsInternalPage({
               onTestConnection={handleTestConnection}
             />
           )}
+
+          {activeSection === 'skills' && <SettingsSkillsSection />}
 
           {activeSection === 'boosts' && (
             <SettingsBoostsSection

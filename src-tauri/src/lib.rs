@@ -39,6 +39,7 @@ use crate::shared::logger::{init_logger, log_error, log_info};
 pub struct AppState {
     pub settings: Arc<SettingsService>,
     pub security: Arc<SecurityService>,
+    pub skills: Arc<domains::skills::service::SkillService>,
     pub browser: Arc<BrowserService>,
     pub ai_agent: Arc<AiAgentService>,
     pub webview_controller: Arc<TauriWebviewController>,
@@ -132,6 +133,13 @@ impl AiEventEmitter for TauriAiEmitter {
 
     fn emit_interview_requested(&self, payload: AiInterviewRequestedEvent) {
         let _ = self.app_handle.emit("ai:interview_requested", payload);
+    }
+
+    fn emit_skill_save_requested(
+        &self,
+        payload: domains::ai_agent::service::AiSkillSaveRequestedEvent,
+    ) {
+        let _ = self.app_handle.emit("ai:skill_save_requested", payload);
     }
 
     fn emit_plan_proposed(&self, payload: AiPlanProposedEvent) {
@@ -294,6 +302,15 @@ pub fn run() {
                 })),
             );
 
+            let skill_service = Arc::new(domains::skills::service::SkillService::new(
+                Some(app_data_dir.join("skills.json")),
+                Arc::clone(&security_service),
+            ));
+            let app_for_skills = app.handle().clone();
+            skill_service.set_on_changed(Arc::new(move || {
+                let _ = app_for_skills.emit("skills:changed", serde_json::json!({}));
+            }));
+
             let ai_emitter = Arc::new(TauriAiEmitter {
                 app_handle: app.handle().clone(),
             });
@@ -303,6 +320,7 @@ pub fn run() {
                 Arc::clone(&settings_service),
                 context_service,
                 Arc::clone(&security_service),
+                Arc::clone(&skill_service),
                 Arc::clone(&keyring_client) as Arc<dyn crate::clients::keyring::KeyringClient>,
                 Arc::clone(&llm_client) as Arc<dyn crate::clients::llm::LlmClient>,
                 Arc::clone(&webview_controller) as Arc<dyn crate::clients::webview::WebviewController>,
@@ -410,6 +428,7 @@ pub fn run() {
             app.manage(AppState {
                 settings: settings_service,
                 security: security_service,
+                skills: skill_service,
                 browser: browser_service,
                 ai_agent: ai_agent_service,
                 webview_controller,
@@ -639,6 +658,10 @@ pub fn run() {
             domains::ai_agent::controller::ai_abort_task,
             domains::ai_agent::controller::ai_set_autonomous_mode,
             domains::ai_agent::controller::hitl_resolve_action,
+            domains::ai_agent::controller::ai_resolve_skill_save,
+            domains::skills::controller::list_skills,
+            domains::skills::controller::upsert_skill,
+            domains::skills::controller::delete_skill,
         ])
         .on_window_event({
             let last_main_pos: std::sync::Mutex<Option<tauri::PhysicalPosition<i32>>> =

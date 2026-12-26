@@ -1,5 +1,6 @@
 const CHIP_ICON_SVG: Record<string, string> = {
   plan: '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="m3 17 2 2 4-4"/><path d="m3 7 2 2 4-4"/><path d="M13 6h8"/><path d="M13 12h8"/><path d="M13 18h8"/></svg>',
+  skill: '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 5.8h6.1l-4.9 3.6 1.9 5.8-5-3.6-5 3.6 1.9-5.8-4.9-3.6h6.1z"/></svg>',
   tab: '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/></svg>',
   capture: '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2v14a2 2 0 0 0 2 2h14"/><path d="M18 22V8a2 2 0 0 0-2-2H2"/></svg>',
   quote: '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>',
@@ -11,6 +12,7 @@ export interface ParsedRichEditor {
   hasCapture: boolean;
   tabs: (string | null)[];
   mentionedTabIds: string[];
+  skillSlug?: string;
 }
 
 /**
@@ -33,6 +35,12 @@ export function insertChipElementAtSelection(
   chip.setAttribute('data-chip-label', cleanLabel);
   if (kind === 'tab' && meta) {
     chip.setAttribute('data-tab-id', meta);
+  }
+  if (kind === 'skill') {
+    chip.setAttribute('data-skill-slug', cleanLabel);
+    if (meta) {
+      chip.setAttribute('title', meta);
+    }
   }
   chip.className = `glance-inline-chip glance-chip-${kind}`;
 
@@ -107,6 +115,10 @@ export function parseRichEditorElement(
   const chips = Array.from(el.querySelectorAll('[data-inline-chip]'));
   const hasPlan = chips.some((c) => c.getAttribute('data-inline-chip') === 'plan');
   const hasCapture = chips.some((c) => c.getAttribute('data-inline-chip') === 'capture');
+  const skillChip = chips.find((c) => c.getAttribute('data-inline-chip') === 'skill');
+  const skillSlug = skillChip
+    ? (skillChip.getAttribute('data-skill-slug') || skillChip.getAttribute('data-chip-label') || undefined)
+    : undefined;
   const tabChips = chips.filter((c) => c.getAttribute('data-inline-chip') === 'tab');
   const tabLabels = tabChips.map((c) => c.getAttribute('data-chip-label'));
   const mentionedTabIds = tabChips
@@ -121,13 +133,15 @@ export function parseRichEditorElement(
   const clone = el.cloneNode(true) as HTMLDivElement;
   clone.querySelectorAll('.glance-chip-remove').forEach((b) => b.remove());
   clone.querySelectorAll('[data-inline-chip="plan"]').forEach((c) => c.remove());
+  clone.querySelectorAll('[data-inline-chip="skill"]').forEach((c) => c.remove());
   const text = (clone.innerText || '').replace(/\u00A0/g, ' ').replace(/\s+/g, ' ').trim();
 
   return {
-    text: text || (hasPlan ? '페이지 분석 및 이메일 입력' : ''),
+    text: text || (hasPlan && !skillSlug ? '페이지 분석 및 이메일 입력' : ''),
     hasPlan: hasPlan || text.includes('@plan'),
     hasCapture,
     tabs: tabLabels,
     mentionedTabIds,
+    skillSlug,
   };
 }

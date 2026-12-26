@@ -13,6 +13,7 @@ use crate::domains::browser::service::BrowserService;
 use crate::domains::context::service::ContextService;
 use crate::domains::security::service::SecurityService;
 use crate::domains::settings::service::{AppSettingsPatch, SettingsService};
+use crate::domains::skills::service::SkillService;
 use crate::shared::error::{AppError, AppResult};
 
 pub(super) const STATIC_SYSTEM_PREFIX: &str = r#"당신은 Glance 브라우저의 AI 코파일럿 어시스턴트입니다. 사용자의 현재 화면 맥락을 바탕으로 정확하고 간결하게 한국어로 응답하세요.
@@ -26,7 +27,7 @@ pub(super) const STATIC_SYSTEM_PREFIX: &str = r#"당신은 Glance 브라우저�
 4. 금지 사항: 파일 강제 업로드/다운로드, 클립보드 직접 조작, 임의 JavaScript 실행은 지원하지 않으므로 거부하고 안내하세요.
 5. 로그인 필요, CAPTCHA, 품절 등 돌발 차단 화면이 감지되면 임의로 우회하지 말고 사용자에게 상황을 보고하고 대안 선택을 안내하세요.
 
-[사용 가능한 10종 브라우저 도구]
+[사용 가능한 13종 브라우저·스킬 도구]
 - navigate: 현재 탭에서 URL 이동 | args: {"url": "https://..."}
 - open_new_tab: 새 탭으로 URL 열기 | args: {"url": "https://..."}
 - switch_tab: `@탭`으로 연결된 탭으로 전환 | args: {"tabId": "<탭ID>"}
@@ -37,7 +38,9 @@ pub(super) const STATIC_SYSTEM_PREFIX: &str = r#"당신은 Glance 브라우저�
 - scroll: 화면/요소/상하단 스크롤 (`aiId` → `edge` → `direction`/`amount` 우선순위) | args: {"aiId": "<data-ai-id>"} 또는 {"edge": "top" | "bottom"} 또는 {"direction": "down" | "up", "amount": 500}
 - read_page_text: 현재 페이지 텍스트·구조·QA 진단 재수집 | args: {"mode": "viewport" | "article" | "interactive_map" | "qa_diagnostics"} (생략 시 "viewport", `qa_diagnostics`: 콘솔 에러·가로 오버플로우 진단)
 - wait_for: 요소/텍스트 출현 또는 소멸 대기 | args: {"aiId": "<data-ai-id>", "timeoutMs": 5000, "disappear": false} (선택: "text")
-- go_back: 현재 탭에서 이전 페이지 히스토리로 뒤로 이동 | args: {} (파생 탭에서 원본 탭 복귀 시에는 `go_back` 대신 `switch_tab` 사용)"#;
+- go_back: 현재 탭에서 이전 페이지 히스토리로 뒤로 이동 | args: {} (파생 탭에서 원본 탭 복귀 시에는 `go_back` 대신 `switch_tab` 사용)
+- get_skill: 저장된 사용자 스킬 본문 또는 전체 목차 조회 | args: {"slug": "<스킬slug>"} (생략 시 전체 스킬 요약 반환). 사용자가 자연어로 스킬 실행을 요청하면 `get_skill`로 본문을 읽어 수행하고, 기존 스킬 수정을 요청하면 `get_skill`로 원문을 먼저 확인한 뒤 수정본으로 `save_skill`을 호출하세요.
+- save_skill: 재사용 가능한 작업 루틴을 사용자 스킬로 저장 요청(승인 카드 필요) | args: {"slug": "<영문/한글slug>", "name": "스킬명", "description": "1줄 설명", "prompt": "스킬 프롬프트 본문", "targetUrls": ["https://..."], "usePlanMode": false}"#;
 pub(super) const CHUNK_FLUSH_MS: u64 = 40;
 pub(super) const MAX_NORMAL_STEPS: usize = 10;
 #[allow(dead_code)]
@@ -200,9 +203,23 @@ pub struct HitlAbortedByUserEvent {
     pub trigger: String,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AiSkillSaveRequestedEvent {
+    pub task_id: String,
+    pub slug: String,
+    pub name: String,
+    pub description: String,
+    pub prompt: String,
+    pub target_urls: Vec<String>,
+    pub use_plan_mode: bool,
+    pub already_exists: bool,
+}
+
 pub trait AiEventEmitter: Send + Sync {
     fn emit_status_changed(&self, payload: AiStatusChangedEvent);
     fn emit_interview_requested(&self, payload: AiInterviewRequestedEvent);
+    fn emit_skill_save_requested(&self, _payload: AiSkillSaveRequestedEvent) {}
     fn emit_plan_proposed(&self, payload: AiPlanProposedEvent);
     fn emit_plan_step_updated(&self, payload: AiPlanStepUpdatedEvent);
     fn emit_stream_chunk(&self, payload: AiStreamChunkEvent);
@@ -225,6 +242,7 @@ pub struct MockAiEventEmitter {
     pub tool_steps: Mutex<Vec<AiToolStepEvent>>,
     pub hitl_approvals: Mutex<Vec<HitlApprovalRequestedEvent>>,
     pub hitl_aborts: Mutex<Vec<HitlAbortedByUserEvent>>,
+    pub skill_save_requests: Mutex<Vec<AiSkillSaveRequestedEvent>>,
 }
 
 impl AiEventEmitter for MockAiEventEmitter {
@@ -236,6 +254,11 @@ impl AiEventEmitter for MockAiEventEmitter {
 
     fn emit_interview_requested(&self, payload: AiInterviewRequestedEvent) {
         if let Ok(mut g) = self.interviews.lock() {
+            g.push(payload);
+        }
+    }
+    fn emit_skill_save_requested(&self, payload: AiSkillSaveRequestedEvent) {
+        if let Ok(mut g) = self.skill_save_requests.lock() {
             g.push(payload);
         }
     }
@@ -301,6 +324,7 @@ pub struct SendMessageInput {
     pub use_vision: Option<bool>,
     pub skip_interview: Option<bool>,
     pub plan_mode: Option<bool>,
+    pub skill_slug: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -393,6 +417,7 @@ pub(super) struct TaskControlRegistry {
     pub(super) interview_waiters: Mutex<HashMap<String, oneshot::Sender<HashMap<String, String>>>>,
     pub(super) plan_waiters: Mutex<HashMap<String, oneshot::Sender<PlanResolution>>>,
     pub(super) hitl_waiters: Mutex<HashMap<String, (String, oneshot::Sender<HitlResolutionInput>)>>,
+    pub(super) skill_save_waiters: Mutex<HashMap<String, oneshot::Sender<bool>>>,
     pub(super) active_tab_by_task: Mutex<HashMap<String, String>>,
     pub(super) execution_mode: Mutex<crate::domains::security::service::ExecutionMode>,
 }
@@ -404,6 +429,7 @@ impl Default for TaskControlRegistry {
             interview_waiters: Mutex::new(HashMap::new()),
             plan_waiters: Mutex::new(HashMap::new()),
             hitl_waiters: Mutex::new(HashMap::new()),
+            skill_save_waiters: Mutex::new(HashMap::new()),
             active_tab_by_task: Mutex::new(HashMap::new()),
             execution_mode: Mutex::new(crate::domains::security::service::ExecutionMode::Confirm),
         }
@@ -416,6 +442,7 @@ pub struct AiAgentService {
     settings: Arc<SettingsService>,
     context: Arc<ContextService>,
     security: Arc<SecurityService>,
+    skills: Arc<SkillService>,
     keyring: Arc<dyn KeyringClient>,
     llm: Arc<dyn LlmClient>,
     webview: Arc<dyn WebviewController>,
@@ -432,6 +459,7 @@ impl AiAgentService {
         settings: Arc<SettingsService>,
         context: Arc<ContextService>,
         security: Arc<SecurityService>,
+        skills: Arc<SkillService>,
         keyring: Arc<dyn KeyringClient>,
         llm: Arc<dyn LlmClient>,
         webview: Arc<dyn WebviewController>,
@@ -443,6 +471,7 @@ impl AiAgentService {
             settings,
             context,
             security,
+            skills,
             keyring,
             llm,
             webview,
@@ -663,6 +692,20 @@ impl AiAgentService {
         Ok(mode)
     }
 
+    pub async fn resolve_skill_save(&self, task_id: &str, approved: bool) -> AppResult<bool> {
+        let sender = self
+            .controls
+            .skill_save_waiters
+            .lock()
+            .map_err(|_| AppError::internal_toast("스킬 저장 응답을 전달할 수 없습니다."))?
+            .remove(task_id);
+        if let Some(tx) = sender {
+            Ok(tx.send(approved).is_ok())
+        } else {
+            Ok(false)
+        }
+    }
+
     pub async fn abort_task(&self, task_id: &str) -> AppResult<bool> {
         let sent = if let Ok(mut guard) = self.controls.cancel_senders.lock() {
             if let Some(tx) = guard.remove(task_id) {
@@ -690,6 +733,9 @@ impl AiAgentService {
         }
         if let Ok(mut hw) = self.controls.hitl_waiters.lock() {
             hw.remove(task_id);
+        }
+        if let Ok(mut sw) = self.controls.skill_save_waiters.lock() {
+            sw.remove(task_id);
         }
         let tab_to_clear = self
             .controls
@@ -726,8 +772,20 @@ impl AiAgentService {
 
     /// 메시지 전송 요청을 검증·저장하고 비동기 AI 파이프라인을 시작합니다.
     pub async fn send_message(&self, req: SendMessageInput) -> AppResult<(String, String)> {
-        if req.text.trim().is_empty() {
+        let has_skill = req
+            .skill_slug
+            .as_deref()
+            .is_some_and(|s| !s.trim().is_empty());
+        if req.text.trim().is_empty() && !has_skill {
             return Err(AppError::ai_validation_failed("질문 내용을 입력해 주세요."));
+        }
+        if let Some(ref slug) = req.skill_slug {
+            if !slug.trim().is_empty() && self.skills.get_by_slug(slug).is_none() {
+                return Err(AppError::ai_validation_failed(format!(
+                    "요청한 스킬(@{})을 찾을 수 없습니다.",
+                    slug.trim().trim_start_matches('@')
+                )));
+            }
         }
 
         // 차단 도메인 사전 검사 (SECURITY_TOAST_BLOCKED_DOMAIN 즉시 반환, 1회 허용 토큰은 파이프라인에서 소비)
@@ -737,9 +795,21 @@ impl AiAgentService {
                 .await?;
         }
 
+        let stored_text = if req.text.trim().is_empty() {
+            format!(
+                "@{}",
+                req.skill_slug
+                    .as_deref()
+                    .unwrap_or("")
+                    .trim()
+                    .trim_start_matches('@')
+            )
+        } else {
+            req.text.trim().to_string()
+        };
         let user_msg = self
             .repo
-            .append_message(&req.session_id, "user", req.text.trim(), None, false)
+            .append_message(&req.session_id, "user", &stored_text, None, false)
             .await?;
 
         let _ = self.webview.clear_captured_region_highlight(&req.tab_id).await;
@@ -759,6 +829,7 @@ impl AiAgentService {
             settings: Arc::clone(&self.settings),
             context: Arc::clone(&self.context),
             security: Arc::clone(&self.security),
+            skills: Arc::clone(&self.skills),
             keyring: Arc::clone(&self.keyring),
             llm: Arc::clone(&self.llm),
             webview: Arc::clone(&self.webview),
@@ -788,6 +859,9 @@ pub(super) fn cleanup_task_controls(controls: &TaskControlRegistry, task_id: &st
         g.remove(task_id);
     }
     if let Ok(mut g) = controls.hitl_waiters.lock() {
+        g.remove(task_id);
+    }
+    if let Ok(mut g) = controls.skill_save_waiters.lock() {
         g.remove(task_id);
     }
     if let Ok(mut g) = controls.active_tab_by_task.lock() {

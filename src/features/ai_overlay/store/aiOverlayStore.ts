@@ -5,12 +5,14 @@ import type {
   AiPlanStepDto,
   AiPlanStepUpdatedPayload,
   AiSendMessageRequest,
+  AiSkillSaveRequestedPayload,
   AiStatusChangedPayload,
   AiTaskFinishedPayload,
   AiToolStepPayload,
   ChatSessionDto,
   ExecutionMode,
   OverlayState,
+  SkillDefinition,
   WebviewActingState,
 } from '../../../shared/types/ipc';
 
@@ -44,6 +46,8 @@ export interface AiOverlayState {
   interviewQuestions: AiInterviewQuestionDto[];
   planSteps: AiPlanStepDto[];
   planStepStatuses: Record<string, PlanStepStatus>;
+  skills: SkillDefinition[];
+  pendingSkillSave: AiSkillSaveRequestedPayload | null;
 
   /** 상태 표시줄 & 스트리밍 결과 */
   toolSteps: AiToolStepPayload[];
@@ -117,6 +121,9 @@ export interface AiOverlayState {
   setLastSentRequest: (req: AiSendMessageRequest | null) => void;
   setActiveTaskId: (taskId: string | null) => void;
 
+  setSkills: (skills: SkillDefinition[]) => void;
+  applySkillSaveRequested: (payload: AiSkillSaveRequestedPayload) => void;
+  clearSkillSave: () => void;
   applyStatusChanged: (payload: AiStatusChangedPayload) => void;
   applyInterviewRequested: (payload: AiInterviewRequestedPayload) => void;
   applyPlanProposed: (taskId: string, steps: AiPlanStepDto[]) => void;
@@ -151,6 +158,8 @@ export const useAiOverlayStore = create<AiOverlayState>((set) => ({
   interviewQuestions: [],
   planSteps: [],
   planStepStatuses: {},
+  skills: [],
+  pendingSkillSave: null,
 
   toolSteps: [],
   streamText: '',
@@ -268,6 +277,18 @@ export const useAiOverlayStore = create<AiOverlayState>((set) => ({
   setLastSentRequest: (lastSentRequest) => set({ lastSentRequest }),
   setActiveTaskId: (activeTaskId) => set({ activeTaskId }),
 
+  setSkills: (skills) => set({ skills }),
+  applySkillSaveRequested: (payload) =>
+    set({
+      pendingSkillSave: payload,
+      overlayState: 'Interviewing',
+      aiStage: 'skill_save',
+    }),
+  clearSkillSave: () =>
+    set((s) => ({
+      pendingSkillSave: null,
+      aiStage: s.activeTaskId ? 'status' : 'command',
+    })),
   applyStatusChanged: (payload) =>
     set({
       activeTaskId: payload.taskId,

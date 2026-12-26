@@ -982,6 +982,170 @@ pub(super) async fn execute_agent_tool(
                 switched.title, switched.url, summary
             )))
         }
+        "get_skill" => {
+            let slug_opt = args
+                .get("slug")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
+            let result_text = if let Some(slug) = slug_opt {
+                if let Some(skill) = deps.skills.get_by_slug(slug) {
+                    format!(
+                        "[스킬 상세: @{}]\n- 이름: {}\n- 설명: {}\n- @plan 기본 적용: {}\n- 연결 URL: {}\n- 프롬프트 본문:\n{}",
+                        skill.slug,
+                        skill.name,
+                        skill.description,
+                        skill.use_plan_mode,
+                        if skill.target_urls.is_empty() {
+                            "(없음)".to_string()
+                        } else {
+                            skill.target_urls.join(", ")
+                        },
+                        skill.prompt
+                    )
+                } else {
+                    format!("요청한 스킬(@{})을 찾을 수 없습니다.", slug.trim_start_matches('@'))
+                }
+            } else {
+                deps.skills
+                    .format_lightweight_toc(20)
+                    .unwrap_or_else(|| "저장된 스킬이 없습니다.".to_string())
+            };
+            deps.emitter.emit_tool_step(AiToolStepEvent {
+                task_id: task_id.to_string(),
+                step,
+                max_steps,
+                tool_name: tool.to_string(),
+                status: "succeeded".to_string(),
+                detail: slug_opt.map(ToString::to_string),
+            });
+            Ok(ToolStepOutcome::Continue(result_text))
+        }
+        "save_skill" => {
+            let raw_slug = args.get("slug").and_then(|v| v.as_str()).unwrap_or("");
+            let slug = match crate::domains::skills::service::SkillService::normalize_and_validate_slug(raw_slug) {
+                Ok(s) => s,
+                Err(err) => return Ok(ToolStepOutcome::Continue(format!("스킬 slug 오류: {}", err.message))),
+            };
+            let name = args
+                .get("name")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or(&slug)
+                .to_string();
+            let description = args
+                .get("description")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            let prompt = args
+                .get("prompt")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            if prompt.is_empty() {
+                return Ok(ToolStepOutcome::Continue(
+                    "스킬 본문(prompt)이 비어 있어 저장을 요청할 수 없습니다.".to_string(),
+                ));
+            }
+            let mut target_urls: Vec<String> = args
+                .get("targetUrls")
+                .and_then(|v| v.as_array())
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(|v| v.as_str().map(|s| s.trim().to_string()))
+                        .filter(|s| !s.is_empty())
+                        .take(5)
+                        .collect()
+                })
+                .unwrap_or_default();
+            if target_urls.is_empty() {
+                if let Some(ref cur_u) = current_page_url {
+                    if cur_u.starts_with("http://") || cur_u.starts_with("https://") {
+                        target_urls.push(cur_u.clone());
+                    }
+                }
+            }
+            let use_plan_mode = args
+                .get("usePlanMode")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            let already_exists = deps.skills.get_by_slug(&slug).is_some();
+
+            // save_skill은 완전 자동(FullAutoAfk)에서도 반드시 ai_overlay 하단 승인 카드를 거침
+            budget.enter_hitl();
+            let (stx, srx) = oneshot::channel::<bool>();
+            if let Ok(mut guard) = deps.controls.skill_save_waiters.lock() {
+                guard.insert(task_id.to_string(), stx);
+            }
+            deps.emitter
+                .emit_skill_save_requested(super::AiSkillSaveRequestedEvent {
+                    task_id: task_id.to_string(),
+                    slug: slug.clone(),
+                    name: name.clone(),
+                    description: description.clone(),
+                    prompt: prompt.clone(),
+                    target_urls: target_urls.clone(),
+                    use_plan_mode,
+                    already_exists,
+                });
+            let _ = deps
+                .webview
+                .set_overlay_window(crate::clients::webview::OverlayMode::CommandBar, Some(0.85))
+                .await;
+
+            let approved_opt = tokio::select! {
+                _ = wait_cancel(cancel_rx) => None,
+                _ = tokio::time::sleep(HITL_SINGLE_WAIT_CAP) => Some(false),
+                res = srx => Some(res.unwrap_or(false)),
+            };
+            budget.exit_hitl();
+
+            let Some(approved) = approved_opt else {
+                return Ok(ToolStepOutcome::Aborted);
+            };
+            if !approved {
+                deps.emitter.emit_tool_step(AiToolStepEvent {
+                    task_id: task_id.to_string(),
+                    step,
+                    max_steps,
+                    tool_name: tool.to_string(),
+                    status: "failed".to_string(),
+                    detail: Some("사용자 취소".to_string()),
+                });
+                return Ok(ToolStepOutcome::Continue(
+                    "사용자가 스킬 저장을 취소했습니다.".to_string(),
+                ));
+            }
+            let saved = deps
+                .skills
+                .upsert_skill(crate::domains::skills::service::UpsertSkillInput {
+                    id: None,
+                    slug: slug.clone(),
+                    name,
+                    description,
+                    prompt,
+                    target_urls,
+                    use_plan_mode,
+                    overwrite_by_slug: true,
+                })
+                .await?;
+            deps.emitter.emit_tool_step(AiToolStepEvent {
+                task_id: task_id.to_string(),
+                step,
+                max_steps,
+                tool_name: tool.to_string(),
+                status: "succeeded".to_string(),
+                detail: Some(format!("@{}", saved.slug)),
+            });
+            Ok(ToolStepOutcome::Continue(format!(
+                "스킬 저장 완료: @{} ({})",
+                saved.slug, saved.name
+            )))
+        }
         "go_back" => {
             let prev_url = current_page_url.clone().unwrap_or_default();
             let went_back = deps.webview.go_back_if_possible(current_tab_id).await?;

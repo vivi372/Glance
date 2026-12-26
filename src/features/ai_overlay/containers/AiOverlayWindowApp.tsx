@@ -67,14 +67,17 @@ export function AiOverlayWindowApp() {
     StreamingOverlay: 'result',
     ErrorOrAborted: 'result',
   };
-  const aiStage = stageMap[aiOverlayState.overlayState] ?? 'closed';
+  const aiStage = aiOverlayState.pendingSkillSave
+    ? 'skill_save'
+    : (stageMap[aiOverlayState.overlayState] ?? 'closed');
   const hasAiReportOrProgress =
     aiStage === 'result' ||
     aiStage === 'status' ||
     aiStage === 'plan' ||
     aiStage === 'interview' ||
+    aiStage === 'skill_save' ||
     (cmdAiMode && Boolean(resultContent || errorOrAborted));
-  const resultFocused = hasAiReportOrProgress ? aiOverlayState.isOverlayFocused : true;
+  const resultFocused = aiStage !== 'closed' ? aiOverlayState.isOverlayFocused : true;
 
   const setAiStage = useCallback(
     (stage: string) => {
@@ -123,6 +126,7 @@ export function AiOverlayWindowApp() {
   const activeTabIdRef = useRef<string>('');
   const richEditorElRef = useRef<HTMLDivElement | null>(null);
   const syncEditorStateRef = useRef<(() => void) | undefined>(undefined);
+  const closeMentionMenuRef = useRef<(() => void) | undefined>(undefined);
 
   const cancelCaptureOnClose = useCallback(() => {
     cancelAttachedRegionCapture({
@@ -205,6 +209,8 @@ export function AiOverlayWindowApp() {
     let unlistenTab: (() => void) | undefined;
     let unlistenReader: (() => void) | undefined;
     let unlistenRegionCaptured: (() => void) | undefined;
+    let unlistenShortcutForwarded: (() => void) | undefined;
+    let unlistenCloseOverlay: (() => void) | undefined;
     let cancelled = false;
 
     void listenEvent<{ mode?: string }>('ai:overlay_mode_changed', (payload) => {
@@ -217,6 +223,7 @@ export function AiOverlayWindowApp() {
           aiStageRef.current === 'plan' ||
           aiStageRef.current === 'interview' ||
           aiStageRef.current === 'result' ||
+          (aiStageRef.current === 'command' && !resultFocusedRef.current) ||
           overlayStateRef.current === 'Protected' ||
           overlayStateRef.current === 'ErrorOrAborted' ||
           overlayStateRef.current === 'StreamingOverlay'
@@ -242,6 +249,7 @@ export function AiOverlayWindowApp() {
         }
         setCmdQuery('');
       } else if (payload?.mode === 'hidden') {
+        closeMentionMenuRef.current?.();
         if (!startingRegionCaptureRef.current) {
           cancelCaptureOnClose();
         }
@@ -301,6 +309,41 @@ export function AiOverlayWindowApp() {
       else unlistenRegionCaptured = fn;
     });
 
+    const closeOverlayFromExternal = () => {
+      if (cancelled || aiStageRef.current === 'closed' || aiStageRef.current === 'status') return;
+      closeMentionMenuRef.current?.();
+      cancelCaptureOnClose();
+      aiOverlayState.setOverlayFocused(true);
+      aiOverlayState.setOverlayState('Idle');
+      void aiOverlayApi
+        .setOverlayWindow({ mode: 'hidden', opacity: 0 }, { suppressAutoFeedback: true })
+        .catch(() => {});
+    };
+
+    void listenEvent<{ key?: string; ctrlKey?: boolean; shiftKey?: boolean; altKey?: boolean }>(
+      'browser:shortcut_forwarded',
+      (payload) => {
+        if (
+          payload?.key === 'Escape' &&
+          !payload?.ctrlKey &&
+          !payload?.shiftKey &&
+          !payload?.altKey
+        ) {
+          closeOverlayFromExternal();
+        }
+      },
+    ).then((fn) => {
+      if (cancelled) fn();
+      else unlistenShortcutForwarded = fn;
+    });
+
+    void listenEvent('ai:close_overlay', () => {
+      closeOverlayFromExternal();
+    }).then((fn) => {
+      if (cancelled) fn();
+      else unlistenCloseOverlay = fn;
+    });
+
     return () => {
       cancelled = true;
       unlistenMode?.();
@@ -309,6 +352,8 @@ export function AiOverlayWindowApp() {
       unlistenTab?.();
       unlistenReader?.();
       unlistenRegionCaptured?.();
+      unlistenShortcutForwarded?.();
+      unlistenCloseOverlay?.();
     };
   }, [refreshActiveTabs]);
 
@@ -327,6 +372,7 @@ export function AiOverlayWindowApp() {
       if (e.key === 'Escape' || isCtrlK) {
         e.preventDefault();
         e.stopPropagation();
+        closeMentionMenuRef.current?.();
         cancelCaptureOnClose();
         aiOverlayState.setOverlayFocused(true);
         aiOverlayState.setOverlayState('Idle');
@@ -368,21 +414,23 @@ export function AiOverlayWindowApp() {
   }, []);
 
   useEffect(() => {
+    const onWindowBlur = () => {
+      closeMentionMenuRef.current?.();
+    };
+    window.addEventListener('blur', onWindowBlur);
+    return () => window.removeEventListener('blur', onWindowBlur);
+  }, []);
+
+  useEffect(() => {
     if (aiStage === 'closed') return;
     let cancelled = false;
     let unlistenDismiss: (() => void) | undefined;
     void listenEvent<{ source?: string }>('ui:dismiss_ephemeral', (payload) => {
       if (cancelled || payload?.source === 'ai_overlay') return;
-      if (hasAiReportOrProgressRef.current) {
+      closeMentionMenuRef.current?.();
+      if (aiStageRef.current !== 'closed') {
         aiOverlayState.setOverlayFocused(false);
-        return;
       }
-      cancelCaptureOnClose();
-      aiOverlayState.setOverlayFocused(true);
-      aiOverlayState.setOverlayState('Idle');
-      void aiOverlayApi
-        .setOverlayWindow({ mode: 'hidden', opacity: 0 }, { suppressAutoFeedback: true })
-        .catch(() => {});
     }).then((fn) => {
       if (cancelled) fn();
       else unlistenDismiss = fn;
@@ -458,7 +506,10 @@ export function AiOverlayWindowApp() {
         stoppedStepId: aiOverlayState.stoppedStepId,
         inlineError: aiOverlayState.inlineError,
         isOverlayFocused: aiOverlayState.isOverlayFocused,
+        skills: aiOverlayState.skills,
+        pendingSkillSave: aiOverlayState.pendingSkillSave,
         onSendMessage: (args) => void aiCommandBar.sendMessage(args),
+        onResolveSkillSave: (approved: boolean) => void aiCommandBar.resolveSkillSave(approved),
         onSubmitInterview: (answers) => void aiPlanAndInterview.submitInterview(answers),
         onResolvePlan: (action, selectedStepIds, revisionPrompt) => {
           if (action === 'execute') {
@@ -510,6 +561,7 @@ export function AiOverlayWindowApp() {
     aiStage,
     cmdAiMode,
     tabs,
+    skills: aiOverlayState.skills,
     setCmdAiMode,
     setAiSweepKey,
     onClearCapturedClip: () => {
@@ -524,6 +576,7 @@ export function AiOverlayWindowApp() {
   });
   richEditorElRef.current = richEditor.richEditorRef.current;
   syncEditorStateRef.current = richEditor.syncEditorState;
+  closeMentionMenuRef.current = richEditor.closeMentionMenu;
 
   useAiOverlaySync({
     bindings,
@@ -577,7 +630,8 @@ export function AiOverlayWindowApp() {
       const rect = el.getBoundingClientRect();
       if (rect.width <= 0 || rect.height <= 0) return;
       const targetW = Math.ceil(rect.width + 112);
-      const targetH = Math.ceil(rect.height + 112);
+      const maxScreenH = Math.max(window.screen?.availHeight ?? 900, 720);
+      const targetH = Math.min(Math.ceil(rect.height + 112), maxScreenH);
       const seq = ++sizeSeq;
       void getCurrentWindow()
         .setSize(new LogicalSize(targetW, targetH))

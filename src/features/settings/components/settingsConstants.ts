@@ -11,11 +11,12 @@ import {
 } from 'lucide-react';
 import type { ProviderType, SitePermissionType } from '../../../shared/types/ipc';
 
-export type SettingsSectionId = 'general' | 'ai' | 'boosts' | 'security' | 'shortcuts';
+export type SettingsSectionId = 'general' | 'ai' | 'skills' | 'boosts' | 'security' | 'shortcuts';
 
 export const NAV_SECTIONS: Array<{ id: SettingsSectionId; label: string; icon: any }> = [
   { id: 'general', label: '일반', icon: Sliders },
   { id: 'ai', label: 'AI 모델', icon: Sparkles },
+  { id: 'skills', label: '스킬 관리', icon: Sparkles },
   { id: 'boosts', label: '방해 요소 · Boosts', icon: Layers },
   { id: 'security', label: '보안 · 권한', icon: Shield },
   { id: 'shortcuts', label: '단축키', icon: Keyboard },

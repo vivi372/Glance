@@ -47,3 +47,5 @@
 | `features/settings/components/SettingsAiSection.tsx` | `inferProviderOption` | 저장된 프로바이더 설정(`providerType`, `model`, `baseUrl`)에서 4종 BYOK 드롭다운 옵션(`k-exaone`/`openai_compat`/`ollama`/`gemini`) 추론 |
 | `shared/api/launcherApi.ts` | `launcherApi` | `ai_overlay` 런처가 타 feature를 직접 import하지 않고 공용 브라우저/설정 IPC를 호출하기 위한 어댑터 |
 | `features/ai_overlay/helpers/launcherHelpers.ts` | `buildLauncherSearchItems`, `extractHostname`, `isInternalBrowserUrl` | `Ctrl+K` 일반 모드(런처) 열린 탭·방문기록·북마크 검색 필터링 및 브라우저 액션 6종 가시성·라벨 계산 |
+| `src-tauri/src/domains/skills/service.rs` | `SkillService` (`list_skills`, `upsert_skill`, `delete_skill`, `get_by_slug`, `build_lightweight_toc`) | `app_data_dir/skills.json` 기반 스킬 SSOT CRUD, `@slug` 정규화·예약어·중복·`blocked_domains` 검증 및 경량 목차 생성 |
+| `shared/api/skillsApi.ts` | `skillsApi` (`listSkills`, `upsertSkill`, `deleteSkill`) | `ai_overlay`·`settings`가 feature 격리를 유지하며 스킬 CRUD IPC를 호출하기 위한 공용 어댑터 |

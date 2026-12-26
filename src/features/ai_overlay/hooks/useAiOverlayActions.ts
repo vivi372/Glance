@@ -17,6 +17,7 @@ interface UseAiOverlayActionsOptions {
     hasPlan: boolean;
     hasCapture: boolean;
     mentionedTabIds: string[];
+    skillSlug?: string;
   };
   clearRichEditor: () => void;
   activateAiMode: (initialText?: string) => void;
@@ -188,11 +189,12 @@ export function useAiOverlayActions({
             hasPlan: forcePlan || overridePrompt.includes('@plan'),
             hasCapture: false,
             mentionedTabIds: [] as string[],
+            skillSlug: undefined as string | undefined,
           }
         : parseRichEditor();
 
       const promptText = parsed.text.trim();
-      if (!promptText || !bindings?.aiOverlay) return;
+      if ((!promptText && !parsed.skillSlug) || !bindings?.aiOverlay) return;
 
       setResultContent(null);
       setErrorOrAborted(null);
@@ -205,6 +207,7 @@ export function useAiOverlayActions({
           regionCropBase64: bindings.aiOverlay.regionCropBase64 ?? undefined,
           mentionedTabIds: parsed.mentionedTabIds.length > 0 ? parsed.mentionedTabIds : undefined,
           planMode: parsed.hasPlan,
+          skillSlug: parsed.skillSlug,
         });
       };
 
@@ -215,6 +218,7 @@ export function useAiOverlayActions({
         regionCropBase64: bindings.aiOverlay.regionCropBase64 ?? undefined,
         mentionedTabIds: parsed.mentionedTabIds.length > 0 ? parsed.mentionedTabIds : undefined,
         planMode: parsed.hasPlan,
+        skillSlug: parsed.skillSlug,
       });
       clearRichEditor();
     },

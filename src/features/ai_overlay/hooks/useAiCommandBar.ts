@@ -21,6 +21,7 @@ export function useAiCommandBar() {
   const setOverlayState = useAiOverlayStore((s) => s.setOverlayState);
   const resetTurnBeforeSend = useAiOverlayStore((s) => s.resetTurnBeforeSend);
   const clearTaskForNewConversation = useAiOverlayStore((s) => s.clearTaskForNewConversation);
+  const clearSkillSave = useAiOverlayStore((s) => s.clearSkillSave);
 
   const refreshSession = useCallback(async () => {
     const res = await aiOverlayApi.getActiveSession();
@@ -113,6 +114,16 @@ export function useAiCommandBar() {
     [activeTaskId],
   );
 
+  const resolveSkillSave = useCallback(
+    async (approved: boolean) => {
+      if (!activeTaskId) return false;
+      const res = await aiOverlayApi.resolveSkillSave({ taskId: activeTaskId, approved });
+      clearSkillSave();
+      return res.accepted;
+    },
+    [activeTaskId, clearSkillSave],
+  );
+
   return {
     session,
     isConfigured,
@@ -127,5 +138,6 @@ export function useAiCommandBar() {
     sendMessage,
     retryLastMessage,
     abortTask,
+    resolveSkillSave,
   };
 }

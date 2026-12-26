@@ -199,6 +199,9 @@ export function useGlobalShellShortcuts(opts: UseGlobalShellShortcutsOptions): v
         }
         if (bindings?.isTauri && bindings?.aiOverlay && useAiOverlayStore.getState().overlayState !== 'Idle') {
           bindings.aiOverlay.onSetOverlayState('Idle');
+          if (isTauriRuntime()) {
+            void emitTo('ai_overlay', 'ai:close_overlay', {}).catch(() => {});
+          }
           return;
         }
         if (aiStage === 'command' || aiStage === 'interview' || aiStage === 'plan') {
