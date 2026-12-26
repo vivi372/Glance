@@ -209,6 +209,8 @@ export function AiOverlayWindowApp() {
     let unlistenTab: (() => void) | undefined;
     let unlistenReader: (() => void) | undefined;
     let unlistenRegionCaptured: (() => void) | undefined;
+    let unlistenShortcutForwarded: (() => void) | undefined;
+    let unlistenCloseOverlay: (() => void) | undefined;
     let cancelled = false;
 
     void listenEvent<{ mode?: string }>('ai:overlay_mode_changed', (payload) => {
@@ -307,6 +309,41 @@ export function AiOverlayWindowApp() {
       else unlistenRegionCaptured = fn;
     });
 
+    const closeOverlayFromExternal = () => {
+      if (cancelled || aiStageRef.current === 'closed' || aiStageRef.current === 'status') return;
+      closeMentionMenuRef.current?.();
+      cancelCaptureOnClose();
+      aiOverlayState.setOverlayFocused(true);
+      aiOverlayState.setOverlayState('Idle');
+      void aiOverlayApi
+        .setOverlayWindow({ mode: 'hidden', opacity: 0 }, { suppressAutoFeedback: true })
+        .catch(() => {});
+    };
+
+    void listenEvent<{ key?: string; ctrlKey?: boolean; shiftKey?: boolean; altKey?: boolean }>(
+      'browser:shortcut_forwarded',
+      (payload) => {
+        if (
+          payload?.key === 'Escape' &&
+          !payload?.ctrlKey &&
+          !payload?.shiftKey &&
+          !payload?.altKey
+        ) {
+          closeOverlayFromExternal();
+        }
+      },
+    ).then((fn) => {
+      if (cancelled) fn();
+      else unlistenShortcutForwarded = fn;
+    });
+
+    void listenEvent('ai:close_overlay', () => {
+      closeOverlayFromExternal();
+    }).then((fn) => {
+      if (cancelled) fn();
+      else unlistenCloseOverlay = fn;
+    });
+
     return () => {
       cancelled = true;
       unlistenMode?.();
@@ -315,6 +352,8 @@ export function AiOverlayWindowApp() {
       unlistenTab?.();
       unlistenReader?.();
       unlistenRegionCaptured?.();
+      unlistenShortcutForwarded?.();
+      unlistenCloseOverlay?.();
     };
   }, [refreshActiveTabs]);
 
