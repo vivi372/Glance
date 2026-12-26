@@ -324,25 +324,150 @@
 
   function findTargetElement(aiId) {
     if (!aiId) return null;
+    if (window.__GLANCE_COLLECT_API__?.resolveAiElement) {
+      const resolved = window.__GLANCE_COLLECT_API__.resolveAiElement(aiId);
+      if (resolved && resolved.el) return resolved.el;
+    }
     const escaped = String(aiId).replace(/"/g, '\\"');
     return document.querySelector(`[data-ai-id="${escaped}"]`);
   }
 
+  function getTopOffset(el) {
+    if (window.__GLANCE_COLLECT_API__?.computeTopViewportOffset) {
+      return window.__GLANCE_COLLECT_API__.computeTopViewportOffset(el);
+    }
+    return { offX: 0, offY: 0 };
+  }
+
   function ensureInViewport(el) {
+    const doc = el.ownerDocument || document;
+    const win = doc.defaultView || window;
     const rect = el.getBoundingClientRect();
+    const offBefore = getTopOffset(el);
+    const topLeft = offBefore.offX + rect.left;
+    const topTop = offBefore.offY + rect.top;
+    const topRight = offBefore.offX + rect.right;
+    const topBottom = offBefore.offY + rect.bottom;
     if (
       rect.top < 0 ||
       rect.left < 0 ||
-      rect.bottom > window.innerHeight ||
-      rect.right > window.innerWidth
+      rect.bottom > win.innerHeight ||
+      rect.right > win.innerWidth ||
+      topTop < 0 ||
+      topLeft < 0 ||
+      topBottom > window.innerHeight ||
+      topRight > window.innerWidth
     ) {
-      el.scrollIntoView({ block: 'center', inline: 'center' });
+      el.scrollIntoView?.({ block: 'center', inline: 'center' });
+      if (win.frameElement) {
+        win.frameElement.scrollIntoView?.({ block: 'center', inline: 'center' });
+      }
     }
     const r = el.getBoundingClientRect();
+    const offAfter = getTopOffset(el);
     return {
-      x: Math.round(r.left + r.width / 2),
-      y: Math.round(r.top + r.height / 2),
+      x: Math.round(offAfter.offX + r.left + r.width / 2),
+      y: Math.round(offAfter.offY + r.top + r.height / 2),
     };
+  }
+
+  function isRichTextTarget(el) {
+    const tag = el.tagName.toLowerCase();
+    if (tag === 'input' || tag === 'textarea') return false;
+    const role = (el.getAttribute('role') || '').toLowerCase();
+    const ceAttr = el.hasAttribute('contenteditable')
+      ? (el.getAttribute('contenteditable') || '').toLowerCase()
+      : null;
+    const ceEnabled = ceAttr !== null && ceAttr !== 'false';
+    return Boolean(el.isContentEditable || ceEnabled || role === 'textbox');
+  }
+
+  function insertTextViaRange(doc, win, target, text) {
+    const sel = win.getSelection?.();
+    if (!sel) return;
+    target.dispatchEvent(
+      new InputEvent('beforeinput', {
+        inputType: 'insertText',
+        data: text,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+    const range = sel.rangeCount > 0 ? sel.getRangeAt(0) : doc.createRange();
+    if (sel.rangeCount === 0) {
+      range.selectNodeContents(target);
+      range.collapse(false);
+    }
+    range.deleteContents();
+    const textNode = doc.createTextNode(text);
+    range.insertNode(textNode);
+    range.setStartAfter(textNode);
+    range.collapse(true);
+    sel.removeAllRanges();
+    sel.addRange(range);
+  }
+
+  function insertLineBreakViaRange(doc, win, target) {
+    const sel = win.getSelection?.();
+    if (!sel) return;
+    const range = sel.rangeCount > 0 ? sel.getRangeAt(0) : doc.createRange();
+    if (sel.rangeCount === 0) {
+      range.selectNodeContents(target);
+      range.collapse(false);
+    }
+    range.deleteContents();
+    const br = doc.createElement('br');
+    range.insertNode(br);
+    range.setStartAfter(br);
+    range.collapse(true);
+    sel.removeAllRanges();
+    sel.addRange(range);
+  }
+
+  function insertIntoRichEditor(target, rawText, replace) {
+    const doc = target.ownerDocument || document;
+    const win = doc.defaultView || window;
+    const sel = win.getSelection?.();
+    target.focus();
+    if (sel) {
+      const range = doc.createRange();
+      range.selectNodeContents(target);
+      if (!replace) {
+        range.collapse(false);
+      }
+      sel.removeAllRanges();
+      sel.addRange(range);
+    }
+    if (replace) {
+      const deleted = typeof doc.execCommand === 'function' && doc.execCommand('delete', false, null);
+      if (!deleted && sel && sel.rangeCount > 0) {
+        sel.getRangeAt(0).deleteContents();
+      }
+    }
+    const lines = String(rawText || '').split('\n');
+    for (let i = 0; i < lines.length; i += 1) {
+      if (i > 0) {
+        const brOk =
+          typeof doc.execCommand === 'function' &&
+          (doc.execCommand('insertLineBreak', false, null) ||
+            doc.execCommand('insertParagraph', false, null));
+        if (!brOk) {
+          insertLineBreakViaRange(doc, win, target);
+        }
+      }
+      const line = lines[i];
+      if (line.length > 0) {
+        const beforeText = target.textContent || '';
+        const cmdOk = typeof doc.execCommand === 'function' && doc.execCommand('insertText', false, line);
+        const afterText = target.textContent || '';
+        if (!cmdOk || afterText === beforeText) {
+          insertTextViaRange(doc, win, target, line);
+        }
+      }
+    }
+    target.dispatchEvent(new Event('input', { bubbles: true }));
+    target.dispatchEvent(new Event('change', { bubbles: true }));
+    return (target.innerText || target.textContent || '').length;
   }
 
   function isSensitiveDomField(el) {
@@ -380,7 +505,9 @@
         if (target) {
           coord = ensureInViewport(target);
         } else if (action.x != null && action.y != null) {
-          target = document.elementFromPoint(action.x, action.y);
+          target = window.__GLANCE_COLLECT_API__?.deepElementFromPoint
+            ? window.__GLANCE_COLLECT_API__.deepElementFromPoint(action.x, action.y)
+            : document.elementFromPoint(action.x, action.y);
         }
         if (target) {
           showCursor(coord.x, coord.y, 'click', action.aiId || '');
@@ -398,15 +525,21 @@
         } else {
           const coord = ensureInViewport(target);
           showCursor(coord.x, coord.y, 'type', action.aiId || '');
-          target.focus();
-          const replace = action.replace !== false;
-          const nextVal = replace
-            ? String(action.text || '')
-            : `${target.value || ''}${String(action.text || '')}`;
-          target.value = nextVal;
-          target.dispatchEvent(new Event('input', { bubbles: true }));
-          target.dispatchEvent(new Event('change', { bubbles: true }));
-          result = { ok: true, inputLength: nextVal.length, x: coord.x, y: coord.y };
+          if (isRichTextTarget(target)) {
+            const replace = action.replace === true;
+            const inputLength = insertIntoRichEditor(target, action.text, replace);
+            result = { ok: true, inputLength, x: coord.x, y: coord.y };
+          } else {
+            target.focus();
+            const replace = action.replace !== false;
+            const nextVal = replace
+              ? String(action.text || '')
+              : `${target.value || ''}${String(action.text || '')}`;
+            target.value = nextVal;
+            target.dispatchEvent(new Event('input', { bubbles: true }));
+            target.dispatchEvent(new Event('change', { bubbles: true }));
+            result = { ok: true, inputLength: nextVal.length, x: coord.x, y: coord.y };
+          }
         }
       } else if (tool === 'press_key') {
         const target = findTargetElement(action.aiId) || document.activeElement || document.body;

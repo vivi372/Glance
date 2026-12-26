@@ -13,18 +13,30 @@
   const MAX_ELEMENTS = 150;
   const MAX_TEXT_CHARS = 12000;
 
-  function isVisible(el) {
+  const aiElementMap = new Map();
+
+  function getDocView(root) {
+    const doc = root.ownerDocument || root;
+    return doc.defaultView || window;
+  }
+
+  function isVisible(el, offsetX, offsetY, clipRect) {
     const rect = el.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) return false;
+    const left = offsetX + rect.left;
+    const top = offsetY + rect.top;
+    const right = offsetX + rect.right;
+    const bottom = offsetY + rect.bottom;
     if (
-      rect.bottom < 0 ||
-      rect.right < 0 ||
-      rect.top > window.innerHeight ||
-      rect.left > window.innerWidth
+      bottom < clipRect.top ||
+      right < clipRect.left ||
+      top > clipRect.bottom ||
+      left > clipRect.right
     ) {
       return false;
     }
-    const style = window.getComputedStyle(el);
+    const view = getDocView(el);
+    const style = view.getComputedStyle(el);
     return style.visibility !== 'hidden' && style.display !== 'none' && style.opacity !== '0';
   }
 
@@ -43,47 +55,319 @@
     );
   }
 
-  function collectDomAndText() {
-    const interactive = Array.from(
-      document.querySelectorAll('a[href],button,input,textarea,select,[role="button"],[role="link"]'),
-    );
-    const elements = [];
-    let hasSensitiveInput = false;
+  function intersectClipRect(parentClip, nextRect) {
+    return {
+      left: Math.max(parentClip.left, nextRect.left),
+      top: Math.max(parentClip.top, nextRect.top),
+      right: Math.min(parentClip.right, nextRect.right),
+      bottom: Math.min(parentClip.bottom, nextRect.bottom),
+    };
+  }
 
-    for (const el of interactive) {
-      if (elements.length >= MAX_ELEMENTS) break;
-      if (!isVisible(el)) continue;
+  function traverseAccessibleRoots(visitor) {
+    const state = { blockedCrossOriginFrames: 0 };
+    const topClip = {
+      left: 0,
+      top: 0,
+      right: window.innerWidth,
+      bottom: window.innerHeight,
+    };
 
-      const tag = el.tagName.toLowerCase();
-      if (isSensitiveField(el)) {
-        hasSensitiveInput = true;
+    function walk(root, framePath, shadowPath, offsetX, offsetY, clipRect) {
+      const fullPath = shadowPath ? `${framePath}>${shadowPath}` : framePath;
+      visitor({ root, framePath, shadowPath, fullPath, offsetX, offsetY, clipRect });
+
+      let nodes;
+      try {
+        nodes = root.querySelectorAll('*');
+      } catch {
+        return;
       }
-      const aiId = el.getAttribute('data-ai-id') || `ai-${elements.length + 1}`;
-      el.setAttribute('data-ai-id', aiId);
 
-      // 2단계 보안: <input>/<textarea>의 value는 절대 수집하지 않고 placeholder/label만 수집
-      const label =
-        el.getAttribute('aria-label') ||
-        el.getAttribute('placeholder') ||
-        (tag === 'input' || tag === 'textarea' ? '' : (el.textContent || '').trim().slice(0, 80));
-
-      const rect = el.getBoundingClientRect();
-      elements.push({
-        aiId,
-        tag,
-        role: el.getAttribute('role') || undefined,
-        inputType: el.getAttribute('type') || undefined,
-        label: label || undefined,
-        bounds: {
-          x: Math.round(rect.left),
-          y: Math.round(rect.top),
-          width: Math.round(rect.width),
-          height: Math.round(rect.height),
-        },
-      });
+      let frameIdx = 0;
+      let shadowIdx = 0;
+      for (const el of nodes) {
+        if (el.shadowRoot) {
+          const nextShadow = shadowPath ? `${shadowPath}>s${shadowIdx}` : `s${shadowIdx}`;
+          shadowIdx += 1;
+          walk(el.shadowRoot, framePath, nextShadow, offsetX, offsetY, clipRect);
+        }
+        if (el.tagName === 'IFRAME') {
+          const curFrameIdx = frameIdx;
+          frameIdx += 1;
+          let childDoc = null;
+          try {
+            childDoc = el.contentDocument;
+            if (!childDoc && el.contentWindow) {
+              void el.contentWindow.location.href;
+            }
+          } catch {
+            state.blockedCrossOriginFrames += 1;
+            continue;
+          }
+          if (!childDoc) {
+            const src = (el.getAttribute('src') || '').trim();
+            if (src && !src.startsWith('javascript:') && src !== 'about:blank') {
+              state.blockedCrossOriginFrames += 1;
+            }
+            continue;
+          }
+          const r = el.getBoundingClientRect();
+          const childOffX = offsetX + r.left + (el.clientLeft || 0);
+          const childOffY = offsetY + r.top + (el.clientTop || 0);
+          const frameClip = intersectClipRect(clipRect, {
+            left: childOffX,
+            top: childOffY,
+            right: offsetX + r.right - (el.clientRight || 0),
+            bottom: offsetY + r.bottom - (el.clientBottom || 0),
+          });
+          if (frameClip.right <= frameClip.left || frameClip.bottom <= frameClip.top) {
+            continue;
+          }
+          const nextFrame = framePath === 'main' ? `f${curFrameIdx}` : `${framePath}>f${curFrameIdx}`;
+          walk(childDoc, nextFrame, '', childOffX, childOffY, frameClip);
+        }
+      }
     }
 
-    const bodyText = (document.body?.innerText || '').trim().slice(0, MAX_TEXT_CHARS);
+    walk(document, 'main', '', 0, 0, topClip);
+    return state;
+  }
+
+  function resolveRootByPath(framePath, shadowPath) {
+    let curRoot = document;
+    if (framePath && framePath !== 'main') {
+      const frameTokens = framePath.split('>').filter((t) => t.startsWith('f'));
+      for (const tok of frameTokens) {
+        const idx = Number(tok.slice(1));
+        if (!Number.isFinite(idx)) return null;
+        const iframes = curRoot.querySelectorAll('iframe');
+        const frameEl = iframes[idx];
+        if (!frameEl) return null;
+        try {
+          curRoot = frameEl.contentDocument;
+        } catch {
+          return null;
+        }
+        if (!curRoot) return null;
+      }
+    }
+    if (shadowPath) {
+      const shadowTokens = shadowPath.split('>').filter((t) => t.startsWith('s'));
+      for (const tok of shadowTokens) {
+        const idx = Number(tok.slice(1));
+        if (!Number.isFinite(idx)) return null;
+        const hosts = Array.from(curRoot.querySelectorAll('*')).filter((el) => Boolean(el.shadowRoot));
+        const host = hosts[idx];
+        if (!host || !host.shadowRoot) return null;
+        curRoot = host.shadowRoot;
+      }
+    }
+    return curRoot;
+  }
+
+  function resolveAiElement(aiId) {
+    if (!aiId) return null;
+    const key = String(aiId);
+    const entry = aiElementMap.get(key);
+    if (entry && entry.elementRef && entry.elementRef.isConnected) {
+      return { el: entry.elementRef, framePath: entry.framePath, shadowPath: entry.shadowPath };
+    }
+    const escaped = key.replace(/"/g, '\\"');
+    if (entry) {
+      const pathRoot = resolveRootByPath(entry.framePath, entry.shadowPath);
+      if (pathRoot) {
+        const reFound = pathRoot.querySelector(`[data-ai-id="${escaped}"]`);
+        if (reFound) {
+          entry.elementRef = reFound;
+          return { el: reFound, framePath: entry.framePath, shadowPath: entry.shadowPath };
+        }
+      }
+    }
+    let fallback = null;
+    traverseAccessibleRoots(({ root, framePath, shadowPath }) => {
+      if (fallback) return;
+      const found = root.querySelector(`[data-ai-id="${escaped}"]`);
+      if (found) {
+        aiElementMap.set(key, { id: key, framePath, shadowPath, elementRef: found });
+        fallback = { el: found, framePath, shadowPath };
+      }
+    });
+    return fallback;
+  }
+
+  function computeTopViewportOffset(el) {
+    let offX = 0;
+    let offY = 0;
+    let curDoc = el.ownerDocument || document;
+    while (curDoc && curDoc !== document) {
+      const win = curDoc.defaultView;
+      const frameEl = win && win.frameElement;
+      if (!frameEl) break;
+      const r = frameEl.getBoundingClientRect();
+      offX += r.left + (frameEl.clientLeft || 0);
+      offY += r.top + (frameEl.clientTop || 0);
+      curDoc = frameEl.ownerDocument;
+    }
+    return { offX, offY };
+  }
+
+  function deepElementFromPoint(x, y) {
+    let curDoc = document;
+    let curX = x;
+    let curY = y;
+    let el = curDoc.elementFromPoint(curX, curY);
+    for (let depth = 0; depth < 16 && el; depth++) {
+      if (el.shadowRoot && typeof el.shadowRoot.elementFromPoint === 'function') {
+        const shadowEl = el.shadowRoot.elementFromPoint(curX, curY);
+        if (shadowEl && shadowEl !== el) {
+          el = shadowEl;
+          continue;
+        }
+      }
+      if (el.tagName === 'IFRAME') {
+        try {
+          const childDoc = el.contentDocument;
+          if (childDoc) {
+            const r = el.getBoundingClientRect();
+            curX = curX - r.left - (el.clientLeft || 0);
+            curY = curY - r.top - (el.clientTop || 0);
+            const inner = childDoc.elementFromPoint(curX, curY);
+            if (inner) {
+              curDoc = childDoc;
+              el = inner;
+              continue;
+            }
+          }
+        } catch {
+          break;
+        }
+      }
+      break;
+    }
+    return el;
+  }
+
+  function inferLandmark(el, framePath) {
+    const lm = el.closest?.('header,nav,main,form,dialog,[role="dialog"]');
+    if (lm) {
+      const r = (lm.getAttribute('role') || '').toLowerCase();
+      return r === 'dialog' ? 'dialog' : lm.tagName.toLowerCase();
+    }
+    return framePath !== 'main' ? 'iframe' : 'other';
+  }
+
+  function inferElementState(el) {
+    const states = [];
+    if (el.disabled || el.getAttribute('aria-disabled') === 'true') states.push('disabled');
+    if (el.checked || el.getAttribute('aria-checked') === 'true') states.push('checked');
+    if (el.readOnly) states.push('readonly');
+    if (el.required) states.push('required');
+    return states.length > 0 ? states.join(',') : undefined;
+  }
+
+  function collectVisibleViewportText() {
+    const chunks = [];
+    let totalLen = 0;
+    traverseAccessibleRoots(({ root, offsetX, offsetY, clipRect }) => {
+      if (totalLen >= 6000) return;
+      const doc = root.ownerDocument || root;
+      const base = root === document ? document.body : root.body || root;
+      if (!base || !doc.createTreeWalker) return;
+      const walker = doc.createTreeWalker(base, NodeFilter.SHOW_TEXT);
+      let node;
+      while ((node = walker.nextNode())) {
+        if (totalLen >= 6000) break;
+        const txt = (node.nodeValue || '').trim();
+        if (!txt) continue;
+        const parent = node.parentElement;
+        if (!parent) continue;
+        const tag = parent.tagName;
+        if (tag === 'SCRIPT' || tag === 'STYLE' || tag === 'NOSCRIPT') continue;
+        if (!isVisible(parent, offsetX, offsetY, clipRect)) continue;
+        chunks.push(txt);
+        totalLen += txt.length + 1;
+      }
+    });
+    return chunks.join(' ').replace(/\s+/g, ' ').trim().slice(0, 6000);
+  }
+
+  function collectDomAndText() {
+    aiElementMap.clear();
+    const elements = [];
+    let hasSensitiveInput = false;
+    const bodyChunks = [];
+    let bodyLen = 0;
+
+    const interactiveSelector =
+      'a[href],button,input,textarea,select,[role="button"],[role="link"],[role="textbox"],[contenteditable="true"],[contenteditable=""]';
+
+    const state = traverseAccessibleRoots(({ root, framePath, shadowPath, fullPath, offsetX, offsetY, clipRect }) => {
+      let allInputs = [];
+      try {
+        allInputs = Array.from(root.querySelectorAll('input,textarea'));
+      } catch {}
+      for (const inp of allInputs) {
+        if (isSensitiveField(inp)) {
+          hasSensitiveInput = true;
+          break;
+        }
+      }
+
+      if (bodyLen < MAX_TEXT_CHARS && !shadowPath) {
+        const docText = ((root === document ? document.body?.innerText : root.body?.innerText) || '').trim();
+        if (docText) {
+          bodyChunks.push(docText.slice(0, MAX_TEXT_CHARS - bodyLen));
+          bodyLen += docText.length;
+        }
+      }
+
+      if (elements.length >= MAX_ELEMENTS) return;
+      let interactive = [];
+      try {
+        interactive = Array.from(root.querySelectorAll(interactiveSelector));
+      } catch {}
+
+      for (const el of interactive) {
+        if (elements.length >= MAX_ELEMENTS) break;
+        if (!isVisible(el, offsetX, offsetY, clipRect)) continue;
+
+        const tag = el.tagName.toLowerCase();
+        if (isSensitiveField(el)) {
+          hasSensitiveInput = true;
+        }
+        const aiId = `ai-${elements.length + 1}`;
+        el.setAttribute('data-ai-id', aiId);
+        aiElementMap.set(aiId, { id: aiId, framePath, shadowPath, elementRef: el });
+
+        // 2단계 보안: <input>/<textarea>의 value는 절대 수집하지 않고 placeholder/label만 수집
+        const label =
+          el.getAttribute('aria-label') ||
+          el.getAttribute('placeholder') ||
+          (tag === 'input' || tag === 'textarea' ? '' : (el.textContent || '').trim().slice(0, 80));
+
+        const rect = el.getBoundingClientRect();
+        elements.push({
+          aiId,
+          tag,
+          role: el.getAttribute('role') || undefined,
+          inputType: el.getAttribute('type') || undefined,
+          label: label || undefined,
+          framePath: fullPath,
+          landmark: inferLandmark(el, framePath),
+          state: inferElementState(el),
+          bounds: {
+            x: Math.round(offsetX + rect.left),
+            y: Math.round(offsetY + rect.top),
+            width: Math.round(rect.width),
+            height: Math.round(rect.height),
+          },
+        });
+      }
+    });
+
+    const bodyText = bodyChunks.join('\n').trim().slice(0, MAX_TEXT_CHARS);
+    const viewportText = collectVisibleViewportText();
     const hasCanvasOrSvg = Array.from(document.querySelectorAll('canvas,svg')).some((el) => {
       const r = el.getBoundingClientRect();
       return r.width >= 48 && r.height >= 48;
@@ -105,32 +389,44 @@
       url: window.location.href,
       title: document.title || '',
       bodyText,
+      viewportText,
       elements,
       hasSensitiveInput,
       isVisualLimit: bodyText.length < 200 && (hasVisualMedia || isPdf),
+      blockedCrossOriginFrames: state.blockedCrossOriginFrames,
+      viewportMetrics: {
+        viewportCssW: window.innerWidth,
+        viewportCssH: window.innerHeight,
+        dpr: window.devicePixelRatio || 1,
+      },
     };
   }
 
   function showCaptureMask(durationMs) {
-    const targets = Array.from(document.querySelectorAll('input,textarea')).filter((el) =>
-      isSensitiveField(el),
-    );
     const overlays = [];
-    for (const el of targets) {
-      const rect = el.getBoundingClientRect();
-      if (rect.width <= 0 || rect.height <= 0) continue;
-      const mask = document.createElement('div');
-      mask.style.position = 'fixed';
-      mask.style.left = `${rect.left}px`;
-      mask.style.top = `${rect.top}px`;
-      mask.style.width = `${rect.width}px`;
-      mask.style.height = `${rect.height}px`;
-      mask.style.background = '#000000';
-      mask.style.zIndex = '2147483647';
-      mask.style.pointerEvents = 'none';
-      document.documentElement.appendChild(mask);
-      overlays.push(mask);
-    }
+    traverseAccessibleRoots(({ root, offsetX, offsetY }) => {
+      let targets = [];
+      try {
+        targets = Array.from(root.querySelectorAll('input,textarea')).filter((el) =>
+          isSensitiveField(el),
+        );
+      } catch {}
+      for (const el of targets) {
+        const rect = el.getBoundingClientRect();
+        if (rect.width <= 0 || rect.height <= 0) continue;
+        const mask = document.createElement('div');
+        mask.style.position = 'fixed';
+        mask.style.left = `${offsetX + rect.left}px`;
+        mask.style.top = `${offsetY + rect.top}px`;
+        mask.style.width = `${rect.width}px`;
+        mask.style.height = `${rect.height}px`;
+        mask.style.background = '#000000';
+        mask.style.zIndex = '2147483647';
+        mask.style.pointerEvents = 'none';
+        document.documentElement.appendChild(mask);
+        overlays.push(mask);
+      }
+    });
     setTimeout(() => {
       for (const m of overlays) m.remove();
     }, durationMs || 50);
@@ -461,5 +757,8 @@
     clearCapturedRegionHighlight,
     sendDomToHost,
     sendHtmlToHost,
+    resolveAiElement,
+    deepElementFromPoint,
+    computeTopViewportOffset,
   };
 })();

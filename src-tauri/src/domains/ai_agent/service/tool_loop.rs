@@ -2,6 +2,7 @@ use std::time::Duration;
 use tokio::sync::{oneshot, watch};
 use uuid::Uuid;
 
+use super::coordinate_mapper::CoordinateMapper;
 use super::pipeline::{find_tab_meta, wait_cancel, PipelineDeps};
 use super::{
     emit_status, AiCursorMovedEvent, AiToolStepEvent, HitlApprovalRequestedEvent,
@@ -43,7 +44,8 @@ pub(super) fn resolve_hitl_cursor_coord(
     HitlCursorCoord { x: 240, y: 180 }
 }
 
-/// 비전 폴백으로 리사이즈된 캡처 이미지(긴 변 `1280px`) 기준 좌표를 실제 뷰포트 CSS 논리 좌표로 역변환한다.
+/// 비전 폴백 좌표를 `CoordinateMapper`를 통해 최상위 뷰포트 CSS 논리 좌표로 변환합니다.
+#[cfg(test)]
 pub(super) fn scale_vision_coord_to_viewport(
     vx: i32,
     vy: i32,
@@ -52,13 +54,62 @@ pub(super) fn scale_vision_coord_to_viewport(
     viewport_w: f64,
     viewport_h: f64,
 ) -> HitlCursorCoord {
-    if capture_w > 0 && capture_h > 0 && viewport_w > 0.0 && viewport_h > 0.0 {
-        return HitlCursorCoord {
-            x: ((vx as f64) * viewport_w / (capture_w as f64)).round() as i32,
-            y: ((vy as f64) * viewport_h / (capture_h as f64)).round() as i32,
-        };
+    let (mapper, _) =
+        CoordinateMapper::from_metrics(None, (viewport_w, viewport_h), capture_w, capture_h, 0.0, 0.0);
+    mapper.vision_img_to_viewport_css(vx, vy)
+}
+
+fn strip_html_tags_to_text(html: &str) -> String {
+    let mut out = String::with_capacity(html.len());
+    let mut in_tag = false;
+    for ch in html.chars() {
+        match ch {
+            '<' => {
+                in_tag = true;
+                if !out.ends_with('\n') && !out.ends_with(' ') && !out.is_empty() {
+                    out.push('\n');
+                }
+            }
+            '>' => in_tag = false,
+            _ if !in_tag => out.push(ch),
+            _ => {}
+        }
     }
-    HitlCursorCoord { x: vx, y: vy }
+    out.replace("&amp;", "&")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .replace("&nbsp;", " ")
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn format_interactive_map(elements: &[RawDomElement]) -> String {
+    use std::collections::BTreeMap;
+    let mut groups: BTreeMap<&str, Vec<String>> = BTreeMap::new();
+    for el in elements.iter().take(120) {
+        let lm = el.landmark.as_deref().unwrap_or("other");
+        let role = el.role.as_deref().unwrap_or(&el.tag);
+        let label = el.label.as_deref().unwrap_or("").trim();
+        let state = el
+            .state
+            .as_deref()
+            .filter(|s| !s.is_empty())
+            .map(|s| format!(" ({s})"))
+            .unwrap_or_default();
+        let entry = format!("[{}] {} \"{}\"{}", el.ai_id, role, label, state);
+        groups.entry(lm).or_default().push(entry);
+    }
+    let mut lines = Vec::new();
+    for (lm, items) in groups {
+        lines.push(format!("## {lm}"));
+        lines.extend(items);
+    }
+    lines.join("\n")
 }
 
 pub(super) fn parse_tool_call_from_text(text: &str) -> Option<ParsedToolCall> {
@@ -512,6 +563,12 @@ pub(super) async fn execute_agent_tool(
             )))
         }
         "read_page_text" => {
+            let read_started = std::time::Instant::now();
+            let mode = match args.get("mode").and_then(|v| v.as_str()).unwrap_or("viewport") {
+                "article" => "article",
+                "interactive_map" => "interactive_map",
+                _ => "viewport",
+            };
             let tab_meta = find_tab_meta(&deps.browser, current_tab_id).await?;
             let (url, title, sleeping) = tab_meta
                 .map(|t| (t.url, t.title, t.is_sleeping))
@@ -557,14 +614,55 @@ pub(super) async fn execute_agent_tool(
             if let Some(blocker) = detect_unexpected_blocker_text(&ctx.body_text) {
                 return Ok(ToolStepOutcome::UnexpectedBlocker(blocker));
             }
-            let sanitized = deps.security.sanitize_context_text(&ctx.body_text);
+            let raw_output = match mode {
+                "article" => {
+                    let html = deps
+                        .webview
+                        .get_page_html(current_tab_id)
+                        .await
+                        .unwrap_or_default();
+                    if !html.trim().is_empty() {
+                        let dto = crate::domains::context::service::ContextReaderService::new()
+                            .extract_reader_content(&html, &url);
+                        let plain = strip_html_tags_to_text(&dto.content_html);
+                        format!("[article] {}\n{}", dto.title, plain)
+                    } else {
+                        ctx.body_text.clone()
+                    }
+                }
+                "interactive_map" => format_interactive_map(&ctx.elements),
+                _ => {
+                    if ctx.viewport_text.is_empty() {
+                        ctx.body_text.clone()
+                    } else {
+                        ctx.viewport_text.clone()
+                    }
+                }
+            };
+            let max_chars = if mode == "article" { 8_000 } else { 6_000 };
+            let raw_len = raw_output.chars().count();
+            let capped: String = if mode == "interactive_map" {
+                raw_output
+            } else {
+                raw_output.chars().take(max_chars).collect()
+            };
+            let sanitized = deps.security.sanitize_context_text(&capped);
+            let final_len = sanitized.chars().count();
+            crate::shared::logger::log_info(
+                task_id,
+                "ai_agent::tool_loop",
+                &format!(
+                    "read_page_text 완료 mode={mode} rawLen={raw_len} finalLen={final_len} durationMs={}",
+                    read_started.elapsed().as_millis()
+                ),
+            );
             deps.emitter.emit_tool_step(AiToolStepEvent {
                 task_id: task_id.to_string(),
                 step,
                 max_steps,
                 tool_name: tool.to_string(),
                 status: "succeeded".to_string(),
-                detail: None,
+                detail: Some(mode.to_string()),
             });
             Ok(ToolStepOutcome::Continue(sanitized))
         }
@@ -617,7 +715,7 @@ pub(super) async fn execute_agent_tool(
                 x: args.get("x").and_then(|v| v.as_i64()).map(|v| v as i32),
                 y: args.get("y").and_then(|v| v.as_i64()).map(|v| v as i32),
                 text: effective_text.clone(),
-                replace: Some(args.get("replace").and_then(|v| v.as_bool()).unwrap_or(true)),
+                replace: args.get("replace").and_then(|v| v.as_bool()),
                 key: args.get("key").and_then(|v| v.as_str()).map(ToString::to_string),
                 value: effective_value.clone(),
                 ..Default::default()
@@ -667,15 +765,50 @@ pub(super) async fn execute_agent_tool(
                     .await
                     .unwrap_or_default();
                 let vp = deps.browser.current_viewport_bounds();
+                let (cap_w, cap_h) = image::load_from_memory(&vision_jpeg)
+                    .map(|img| image::GenericImageView::dimensions(&img))
+                    .unwrap_or((0, 0));
+                let (mapper, used_fallback) = CoordinateMapper::from_metrics(
+                    dom_snapshot.as_ref().and_then(|d| d.viewport_metrics),
+                    (vp.width, vp.height),
+                    cap_w,
+                    cap_h,
+                    0.0,
+                    0.0,
+                );
+                if used_fallback {
+                    crate::shared::logger::log_warn(
+                        task_id,
+                        "ai_agent::tool_loop",
+                        &format!(
+                            "viewportMetrics 누락으로 fallback_vp({:.0}x{:.0}) 사용",
+                            mapper.viewport_css_w, mapper.viewport_css_h
+                        ),
+                    );
+                }
                 let coord = if let (Some(vx), Some(vy)) = (base_req.x, base_req.y) {
-                    let (cap_w, cap_h) = image::load_from_memory(&vision_jpeg)
-                        .map(|img| image::GenericImageView::dimensions(&img))
-                        .unwrap_or((0, 0));
-                    scale_vision_coord_to_viewport(vx, vy, cap_w, cap_h, vp.width, vp.height)
-                } else if vp.width > 0.0 && vp.height > 0.0 {
+                    let mapped = mapper.vision_img_to_viewport_css(vx, vy);
+                    crate::shared::logger::log_info(
+                        task_id,
+                        "ai_agent::tool_loop",
+                        &format!(
+                            "CoordinateMapper 변환 dpr={:.2} captureImg={}x{} viewportCss={:.0}x{:.0} raw=({},{}) mapped=({},{})",
+                            mapper.dpr,
+                            mapper.capture_img_w,
+                            mapper.capture_img_h,
+                            mapper.viewport_css_w,
+                            mapper.viewport_css_h,
+                            vx,
+                            vy,
+                            mapped.x,
+                            mapped.y
+                        ),
+                    );
+                    mapped
+                } else if mapper.viewport_css_w > 0.0 && mapper.viewport_css_h > 0.0 {
                     HitlCursorCoord {
-                        x: (vp.width / 2.0).round() as i32,
-                        y: (vp.height / 2.0).round() as i32,
+                        x: (mapper.viewport_css_w / 2.0).round() as i32,
+                        y: (mapper.viewport_css_h / 2.0).round() as i32,
                     }
                 } else {
                     HitlCursorCoord { x: 320, y: 240 }
@@ -764,6 +897,15 @@ pub(super) async fn execute_agent_tool(
             }
 
             if !last_res.ok {
+                let has_cross_origin = dom_snapshot
+                    .as_ref()
+                    .map(|d| d.blocked_cross_origin_frames > 0)
+                    .unwrap_or(false);
+                if has_cross_origin {
+                    return Ok(ToolStepOutcome::UnexpectedBlocker(
+                        "외부 도메인(Cross-Origin) iframe 내부 요소는 보안상 직접 제어할 수 없습니다. 해당 영역을 직접 조작하거나 다른 작업을 선택해 주세요.".to_string(),
+                    ));
+                }
                 deps.emitter.emit_tool_step(AiToolStepEvent {
                     task_id: task_id.to_string(),
                     step,

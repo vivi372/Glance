@@ -113,6 +113,7 @@ async fn 절전탭_폴백_비전리사이즈_크롭_및_인메모리_썸네일_�
                 elements: Vec::new(),
                 has_sensitive_input: false,
                 is_visual_limit: false,
+                ..Default::default()
             },
         );
     }
@@ -158,6 +159,7 @@ async fn 절전탭_폴백_비전리사이즈_크롭_및_인메모리_썸네일_�
             input_type: None,
             label: Some("버튼".to_string()),
             bounds: None,
+            ..Default::default()
         })
         .collect();
     if let Ok(mut map) = webview.mock_dom_by_tab.lock() {
@@ -170,6 +172,7 @@ async fn 절전탭_폴백_비전리사이즈_크롭_및_인메모리_썸네일_�
                 elements: many_elements,
                 has_sensitive_input: false,
                 is_visual_limit: false,
+                ..Default::default()
             },
         );
     }
