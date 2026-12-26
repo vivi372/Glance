@@ -77,7 +77,7 @@ export function AiOverlayWindowApp() {
     aiStage === 'interview' ||
     aiStage === 'skill_save' ||
     (cmdAiMode && Boolean(resultContent || errorOrAborted));
-  const resultFocused = hasAiReportOrProgress ? aiOverlayState.isOverlayFocused : true;
+  const resultFocused = aiStage !== 'closed' ? aiOverlayState.isOverlayFocused : true;
 
   const setAiStage = useCallback(
     (stage: string) => {
@@ -221,6 +221,7 @@ export function AiOverlayWindowApp() {
           aiStageRef.current === 'plan' ||
           aiStageRef.current === 'interview' ||
           aiStageRef.current === 'result' ||
+          (aiStageRef.current === 'command' && !resultFocusedRef.current) ||
           overlayStateRef.current === 'Protected' ||
           overlayStateRef.current === 'ErrorOrAborted' ||
           overlayStateRef.current === 'StreamingOverlay'
@@ -388,16 +389,9 @@ export function AiOverlayWindowApp() {
     void listenEvent<{ source?: string }>('ui:dismiss_ephemeral', (payload) => {
       if (cancelled || payload?.source === 'ai_overlay') return;
       closeMentionMenuRef.current?.();
-      if (hasAiReportOrProgressRef.current) {
+      if (aiStageRef.current !== 'closed') {
         aiOverlayState.setOverlayFocused(false);
-        return;
       }
-      cancelCaptureOnClose();
-      aiOverlayState.setOverlayFocused(true);
-      aiOverlayState.setOverlayState('Idle');
-      void aiOverlayApi
-        .setOverlayWindow({ mode: 'hidden', opacity: 0 }, { suppressAutoFeedback: true })
-        .catch(() => {});
     }).then((fn) => {
       if (cancelled) fn();
       else unlistenDismiss = fn;
