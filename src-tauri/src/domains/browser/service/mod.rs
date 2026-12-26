@@ -1767,12 +1767,12 @@ impl BrowserService {
             );
         }
 
-        // 좌·우·하단 3px 글로우 테두리 여백을 남겨 4면 글로우가 WebView2에 가려지지 않도록 배치
+        // 4면 3px 일체형 글로우 프레임 안쪽(3, 39, 454, 558)에 자식 WebView2 배치
         let popup_bounds = ViewportBounds {
             x: 3.0,
-            y: 36.0,
+            y: 39.0,
             width: 454.0,
-            height: 561.0,
+            height: 558.0,
         };
         self.webview
             .ensure_tab_webview(&popup_webview_id, &initial_url, popup_bounds, true)

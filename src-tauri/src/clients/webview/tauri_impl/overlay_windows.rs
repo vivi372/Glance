@@ -853,7 +853,7 @@ impl TauriWebviewController {
             return Err(AppError::internal_toast("AI 팝업 창이 등록되어 있지 않습니다."));
         };
         let was_visible = popup.is_visible().unwrap_or(false);
-        let _ = popup.set_background_color(Some(tauri::window::Color(0, 0, 0, 0)));
+        let _ = popup.set_background_color(Some(tauri::window::Color(20, 20, 19, 255)));
         let _ = popup.set_resizable(false);
         let _ = popup.set_always_on_top(false);
 
@@ -886,8 +886,13 @@ impl TauriWebviewController {
             if let Ok(main_hwnd) = main_win.hwnd() {
                 let main_raw = main_hwnd.0 as isize;
                 let pop_raw = pop_hwnd.0 as isize;
+                let pop_scale = popup.scale_factor().unwrap_or(1.0);
+                let pop_w_px = (460.0 * pop_scale).round() as i32;
+                let pop_h_px = (600.0 * pop_scale).round() as i32;
+                let pop_r_px = (8.0 * pop_scale).round().max(1.0) as i32;
                 let (tx, rx) = tokio::sync::oneshot::channel::<()>();
                 let _ = self.app_handle.run_on_main_thread(move || {
+                    use windows_sys::Win32::Graphics::Gdi::{CreateRoundRectRgn, SetWindowRgn};
                     use windows_sys::Win32::UI::WindowsAndMessaging::{
                         GetWindow, GetWindowLongPtrW, SetWindowLongPtrW, SetWindowPos,
                         GWLP_HWNDPARENT, GWL_STYLE, GW_OWNER, HWND_TOP, SWP_NOACTIVATE,
@@ -947,6 +952,17 @@ impl TauriWebviewController {
                             0,
                             SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | 0x0020,
                         );
+                        let hrgn = CreateRoundRectRgn(
+                            0,
+                            0,
+                            pop_w_px + 1,
+                            pop_h_px + 1,
+                            pop_r_px * 2,
+                            pop_r_px * 2,
+                        );
+                        if !hrgn.is_null() {
+                            SetWindowRgn(pop_raw as _, hrgn, 1);
+                        }
                     }
                     let _ = tx.send(());
                 });

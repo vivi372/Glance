@@ -1680,9 +1680,14 @@ pub(super) async fn execute_agent_tool(
                 let (cap_w, cap_h) = image::load_from_memory(&vision_jpeg)
                     .map(|img| image::GenericImageView::dimensions(&img))
                     .unwrap_or((0, 0));
+                let fallback_dims = if current_tab_id.starts_with("ai-popup-") {
+                    (454.0 / 0.75, 558.0 / 0.75)
+                } else {
+                    (vp.width, vp.height)
+                };
                 let (mapper, used_fallback) = CoordinateMapper::from_metrics(
                     dom_snapshot.as_ref().and_then(|d| d.viewport_metrics),
-                    (vp.width, vp.height),
+                    fallback_dims,
                     cap_w,
                     cap_h,
                     0.0,

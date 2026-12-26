@@ -46,8 +46,19 @@ impl TauriWebviewController {
         if let Some(existing) = self.child_webview(webview_id) {
             let _ = existing.set_position(LogicalPosition::new(bounds.x, bounds.y));
             let _ = existing.set_size(LogicalSize::new(bounds.width, bounds.height));
+            if is_ai_popup {
+                let _ = existing.set_zoom(0.75);
+            }
             if visible {
                 let _ = existing.show();
+                if is_ai_popup {
+                    super::overlay_windows::apply_bottom_rounded_rgn(
+                        &self.app_handle,
+                        "ai_popup",
+                        webview_id,
+                        5.0,
+                    );
+                }
             } else {
                 let _ = existing.hide();
             }
@@ -607,6 +618,9 @@ impl TauriWebviewController {
             });
         }
 
+        if is_ai_popup {
+            let _ = webview.set_zoom(0.75);
+        }
         if visible {
             let _ = webview.show();
             if is_ai_popup {
@@ -614,7 +628,7 @@ impl TauriWebviewController {
                     &self.app_handle,
                     "ai_popup",
                     webview_id,
-                    12.0,
+                    5.0,
                 );
             }
         } else {

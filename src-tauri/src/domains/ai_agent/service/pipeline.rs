@@ -277,8 +277,8 @@ pub(super) async fn run_task_pipeline(
                 is_fallback_only: false,
                 blocked_cross_origin_frames: 0,
                 viewport_metrics: Some(crate::clients::webview::ViewportMetrics {
-                    viewport_css_w: 454.0,
-                    viewport_css_h: 561.0,
+                    viewport_css_w: 454.0 / 0.75,
+                    viewport_css_h: 558.0 / 0.75,
                     dpr: 1.0,
                 }),
                 ready_state: Some("complete".to_string()),

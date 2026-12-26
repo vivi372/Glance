@@ -69,7 +69,7 @@ impl TauriWebviewController {
                         &self.app_handle,
                         "ai_popup",
                         webview_id,
-                        12.0,
+                        5.0,
                     );
                 }
                 self.raise_dock_on_top();
