@@ -116,3 +116,48 @@ fn 국내_기사_광고망_도메인_및_경로_차단과_코스메틱_css_분�
         &exceptions
     ));
 }
+
+#[test]
+fn zero_alloc_domain_matching_rejects_partial_suffix_false_positives() {
+    let exceptions = vec!["allowed.example.com".to_string()];
+
+    // 정확 일치 및 점(.) 경계 서브도메인만 차단
+    assert!(should_block_request(
+        "https://doubleclick.net/pixel.gif",
+        "news.example.com",
+        true,
+        &exceptions
+    ));
+    assert!(should_block_request(
+        "https://ad.doubleclick.net/pixel.gif",
+        "news.example.com",
+        true,
+        &exceptions
+    ));
+    // 접미사가 우연히 겹치는 무관한 도메인은 차단하지 않음
+    assert!(!should_block_request(
+        "https://notdoubleclick.net/app.js",
+        "news.example.com",
+        true,
+        &exceptions
+    ));
+    assert!(!should_block_request(
+        "https://fakedable.io/bundle.js",
+        "news.example.com",
+        true,
+        &exceptions
+    ));
+    // 예외 도메인도 점(.) 경계 없는 유사 호스트를 오탐 허용하지 않음
+    assert!(should_block_request(
+        "https://api.dable.io/widgets/render",
+        "notallowed.example.com",
+        true,
+        &exceptions
+    ));
+    assert!(!should_block_request(
+        "https://api.dable.io/widgets/render",
+        "sub.allowed.example.com",
+        true,
+        &exceptions
+    ));
+}

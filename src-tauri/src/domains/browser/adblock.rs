@@ -175,6 +175,14 @@ pub fn build_cosmetic_adblock_css(
     Some(COSMETIC_ADBLOCK_CSS)
 }
 
+/// 힙 할당 없이 호스트가 지정 패턴과 정확히 일치하거나 서브도메인인지 판별합니다.
+fn domain_matches(host: &str, pattern: &str) -> bool {
+    host == pattern
+        || host
+            .strip_suffix(pattern)
+            .is_some_and(|prefix| prefix.ends_with('.'))
+}
+
 /// `WebResourceRequested` 단계에서 요청 URL을 정적 광고·트래커 필터링 규칙으로 판별합니다.
 pub fn should_block_request(
     request_url: &str,
@@ -199,7 +207,7 @@ pub fn should_block_request(
 
     if BLOCKED_TRACKER_DOMAINS
         .iter()
-        .any(|blocked| req_host == *blocked || req_host.ends_with(&format!(".{blocked}")))
+        .any(|blocked| domain_matches(&req_host, blocked))
     {
         return true;
     }
@@ -221,11 +229,8 @@ fn is_host_exempt(page_host: &str, exceptions: &[String]) -> bool {
         if p.is_empty() {
             return false;
         }
-        if let Some(suffix) = p.strip_prefix("*.") {
-            normalized == suffix || normalized.ends_with(&format!(".{suffix}"))
-        } else {
-            normalized == p || normalized.ends_with(&format!(".{p}"))
-        }
+        let target = p.strip_prefix("*.").unwrap_or(&p);
+        domain_matches(&normalized, target)
     })
 }
 

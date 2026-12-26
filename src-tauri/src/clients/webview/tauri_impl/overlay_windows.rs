@@ -32,6 +32,70 @@ static LAST_DOCK_LOGICAL_SIZE: std::sync::Mutex<(f64, f64)> =
 static LAST_OVERLAY_MODE: std::sync::Mutex<OverlayMode> =
     std::sync::Mutex::new(OverlayMode::Hidden);
 
+#[cfg(windows)]
+#[repr(C)]
+struct DwmMargins {
+    left: i32,
+    right: i32,
+    top: i32,
+    bottom: i32,
+}
+
+#[cfg(windows)]
+type DwmSetAttrFn = unsafe extern "system" fn(
+    *mut core::ffi::c_void,
+    u32,
+    *const core::ffi::c_void,
+    u32,
+) -> i32;
+
+#[cfg(windows)]
+type DwmExtendFn = unsafe extern "system" fn(*mut core::ffi::c_void, *const DwmMargins) -> i32;
+
+#[cfg(windows)]
+struct DwmApi {
+    set_window_attribute: Option<DwmSetAttrFn>,
+    extend_frame_into_client_area: Option<DwmExtendFn>,
+}
+
+#[cfg(windows)]
+static DWM_API: std::sync::OnceLock<DwmApi> = std::sync::OnceLock::new();
+
+#[cfg(windows)]
+fn get_dwm_api() -> &'static DwmApi {
+    DWM_API.get_or_init(|| unsafe {
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn LoadLibraryA(lpLibFileName: *const u8) -> *mut core::ffi::c_void;
+            fn GetProcAddress(
+                hModule: *mut core::ffi::c_void,
+                lpProcName: *const u8,
+            ) -> *mut core::ffi::c_void;
+        }
+        let dwm = LoadLibraryA(b"dwmapi.dll\0".as_ptr());
+        if dwm.is_null() {
+            return DwmApi {
+                set_window_attribute: None,
+                extend_frame_into_client_area: None,
+            };
+        }
+        let set_proc = GetProcAddress(dwm, b"DwmSetWindowAttribute\0".as_ptr());
+        let ext_proc = GetProcAddress(dwm, b"DwmExtendFrameIntoClientArea\0".as_ptr());
+        DwmApi {
+            set_window_attribute: if set_proc.is_null() {
+                None
+            } else {
+                Some(core::mem::transmute::<*mut core::ffi::c_void, DwmSetAttrFn>(set_proc))
+            },
+            extend_frame_into_client_area: if ext_proc.is_null() {
+                None
+            } else {
+                Some(core::mem::transmute::<*mut core::ffi::c_void, DwmExtendFn>(ext_proc))
+            },
+        }
+    })
+}
+
 #[cfg(test)]
 pub(crate) fn reset_ai_overlay_attach_state(rel_dx: i32, rel_dy: i32) {
     if let Ok(mut guard) = AI_OVERLAY_ATTACH_STATE.lock() {
@@ -178,47 +242,16 @@ impl TauriWebviewController {
                         GWL_EXSTYLE, GWL_STYLE, HWND_TOP, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
                     };
                     unsafe {
-                        #[link(name = "kernel32")]
-                        extern "system" {
-                            fn LoadLibraryA(lpLibFileName: *const u8) -> *mut core::ffi::c_void;
-                            fn GetProcAddress(
-                                hModule: *mut core::ffi::c_void,
-                                lpProcName: *const u8,
-                            ) -> *mut core::ffi::c_void;
+                        let dwm_api = get_dwm_api();
+                        if let Some(set_attr) = dwm_api.set_window_attribute {
+                            let corner_none: u32 = 1;
+                            let _ = set_attr(ov_raw as _, 33, (&corner_none as *const u32).cast(), 4);
+                            let border_none: u32 = 0xFFFFFFFE;
+                            let _ = set_attr(ov_raw as _, 34, (&border_none as *const u32).cast(), 4);
                         }
-                        type DwmSetAttrFn = unsafe extern "system" fn(
-                            *mut core::ffi::c_void,
-                            u32,
-                            *const core::ffi::c_void,
-                            u32,
-                        ) -> i32;
-                        #[repr(C)]
-                        struct Margins {
-                            left: i32,
-                            right: i32,
-                            top: i32,
-                            bottom: i32,
-                        }
-                        type DwmExtendFn = unsafe extern "system" fn(
-                            *mut core::ffi::c_void,
-                            *const Margins,
-                        ) -> i32;
-                        let dwm = LoadLibraryA(b"dwmapi.dll\0".as_ptr());
-                        if !dwm.is_null() {
-                            let proc = GetProcAddress(dwm, b"DwmSetWindowAttribute\0".as_ptr());
-                            if !proc.is_null() {
-                                let set_attr: DwmSetAttrFn = core::mem::transmute(proc);
-                                let corner_none: u32 = 1;
-                                let _ = set_attr(ov_raw as _, 33, (&corner_none as *const u32).cast(), 4);
-                                let border_none: u32 = 0xFFFFFFFE;
-                                let _ = set_attr(ov_raw as _, 34, (&border_none as *const u32).cast(), 4);
-                            }
-                            let ext_proc = GetProcAddress(dwm, b"DwmExtendFrameIntoClientArea\0".as_ptr());
-                            if !ext_proc.is_null() {
-                                let extend: DwmExtendFn = core::mem::transmute(ext_proc);
-                                let margins = Margins { left: -1, right: -1, top: -1, bottom: -1 };
-                                let _ = extend(ov_raw as _, &margins);
-                            }
+                        if let Some(extend) = dwm_api.extend_frame_into_client_area {
+                            let margins = DwmMargins { left: -1, right: -1, top: -1, bottom: -1 };
+                            let _ = extend(ov_raw as _, &margins);
                         }
                         let cur_style = GetWindowLongPtrW(ov_raw as _, GWL_STYLE);
                         let clean_style = (cur_style & !(0x00CF_0000isize)) | (0x8000_0000u32 as isize);
@@ -899,40 +932,21 @@ impl TauriWebviewController {
                         SWP_NOMOVE, SWP_NOSIZE,
                     };
                     unsafe {
-                        #[link(name = "kernel32")]
-                        extern "system" {
-                            fn LoadLibraryA(lpLibFileName: *const u8) -> *mut core::ffi::c_void;
-                            fn GetProcAddress(
-                                hModule: *mut core::ffi::c_void,
-                                lpProcName: *const u8,
-                            ) -> *mut core::ffi::c_void;
-                        }
-                        type DwmSetAttrFn = unsafe extern "system" fn(
-                            *mut core::ffi::c_void,
-                            u32,
-                            *const core::ffi::c_void,
-                            u32,
-                        ) -> i32;
-                        let dwm = LoadLibraryA(b"dwmapi.dll\0".as_ptr());
-                        if !dwm.is_null() {
-                            let proc = GetProcAddress(dwm, b"DwmSetWindowAttribute\0".as_ptr());
-                            if !proc.is_null() {
-                                let set_attr: DwmSetAttrFn = core::mem::transmute(proc);
-                                let corner_round: u32 = 2; // DWMWCP_ROUND
-                                let _ = set_attr(
-                                    pop_raw as _,
-                                    33,
-                                    (&corner_round as *const u32).cast(),
-                                    4,
-                                );
-                                let border_none: u32 = 0xFFFFFFFE; // DWMWA_COLOR_NONE
-                                let _ = set_attr(
-                                    pop_raw as _,
-                                    34,
-                                    (&border_none as *const u32).cast(),
-                                    4,
-                                );
-                            }
+                        if let Some(set_attr) = get_dwm_api().set_window_attribute {
+                            let corner_round: u32 = 2; // DWMWCP_ROUND
+                            let _ = set_attr(
+                                pop_raw as _,
+                                33,
+                                (&corner_round as *const u32).cast(),
+                                4,
+                            );
+                            let border_none: u32 = 0xFFFFFFFE; // DWMWA_COLOR_NONE
+                            let _ = set_attr(
+                                pop_raw as _,
+                                34,
+                                (&border_none as *const u32).cast(),
+                                4,
+                            );
                         }
                         let cur_style = GetWindowLongPtrW(pop_raw as _, GWL_STYLE);
                         let clean_style =

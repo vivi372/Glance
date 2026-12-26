@@ -302,7 +302,9 @@ export function AppShell({ bindings }: { bindings?: Unit6PublishingBindings } = 
 
   const revealDockNow = useCallback(() => {
     clearTimeout(dockHideTimerRef.current);
-    setDockRevealed(true);
+    if (!useBrowserStore.getState().dockRevealed) {
+      setDockRevealed(true);
+    }
   }, [setDockRevealed]);
 
   const scheduleDockHide = useCallback(() => {
