@@ -853,6 +853,7 @@ impl TauriWebviewController {
             return Err(AppError::internal_toast("AI 팝업 창이 등록되어 있지 않습니다."));
         };
         let was_visible = popup.is_visible().unwrap_or(false);
+        let _ = popup.set_background_color(Some(tauri::window::Color(0, 0, 0, 0)));
         let _ = popup.set_resizable(false);
         let _ = popup.set_always_on_top(false);
 
@@ -919,6 +920,13 @@ impl TauriWebviewController {
                                     (&corner_round as *const u32).cast(),
                                     4,
                                 );
+                                let border_none: u32 = 0xFFFFFFFE; // DWMWA_COLOR_NONE
+                                let _ = set_attr(
+                                    pop_raw as _,
+                                    34,
+                                    (&border_none as *const u32).cast(),
+                                    4,
+                                );
                             }
                         }
                         let cur_style = GetWindowLongPtrW(pop_raw as _, GWL_STYLE);
@@ -937,7 +945,7 @@ impl TauriWebviewController {
                             0,
                             0,
                             0,
-                            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+                            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | 0x0020,
                         );
                     }
                     let _ = tx.send(());
@@ -953,6 +961,7 @@ impl TauriWebviewController {
         if let Some(rx) = sync_rx {
             let _ = tokio::time::timeout(std::time::Duration::from_millis(80), rx).await;
         }
+        let _ = popup.set_size(tauri::LogicalSize::new(460.0, 600.0));
 
         if !was_visible {
             let _ = popup.show();
