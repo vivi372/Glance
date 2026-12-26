@@ -148,6 +148,7 @@ pub async fn ai_send_message(
     skip_interview: Option<bool>,
     plan_mode: Option<bool>,
     skill_slug: Option<String>,
+    use_popup: Option<bool>,
 ) -> AppResult<AiSendMessageResponse> {
     let trace_id = Uuid::new_v4().to_string();
     let started = Instant::now();
@@ -171,6 +172,7 @@ pub async fn ai_send_message(
             skip_interview,
             plan_mode,
             skill_slug,
+            use_popup,
         })
         .await
     {
@@ -370,6 +372,45 @@ pub async fn ai_resolve_skill_save(
                 &trace_id,
                 "ai_agent::controller",
                 "ai_resolve_skill_save",
+                &params,
+                &err,
+                started.elapsed().as_millis(),
+            );
+            Err(err)
+        }
+    }
+}
+
+#[tauri::command]
+pub async fn ai_translate_page_batch(
+    state: State<'_, AppState>,
+    input: crate::domains::ai_agent::service::translator::TranslateBatchRequest,
+) -> AppResult<crate::domains::ai_agent::service::translator::TranslateBatchResponse> {
+    let trace_id = Uuid::new_v4().to_string();
+    let started = Instant::now();
+    let params = format!(
+        "tabId={},requestId={},items={}",
+        input.tab_id,
+        input.request_id,
+        input.items.len()
+    );
+    match state.ai_agent.translate_page_batch(input).await {
+        Ok(res) => {
+            log_ipc_ok(
+                &trace_id,
+                "ai_agent::controller",
+                "ai_translate_page_batch",
+                &params,
+                &format!("translated={}", res.items.len()),
+                started.elapsed().as_millis(),
+            );
+            Ok(res)
+        }
+        Err(err) => {
+            log_ipc_err(
+                &trace_id,
+                "ai_agent::controller",
+                "ai_translate_page_batch",
                 &params,
                 &err,
                 started.elapsed().as_millis(),

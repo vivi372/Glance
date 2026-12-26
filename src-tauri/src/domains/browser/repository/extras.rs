@@ -179,6 +179,89 @@ impl BrowserRepository {
         Ok(res.rows_affected())
     }
 
+    pub async fn import_bookmarks_bulk(
+        &self,
+        items: &[crate::domains::browser::importer::ImportedBookmark],
+    ) -> AppResult<(u64, u64)> {
+        let mut tx = self
+            .pool
+            .begin()
+            .await
+            .map_err(|_| AppError::internal_toast("북마크 가져오기 트랜잭션을 시작할 수 없습니다."))?;
+        let mut imported = 0u64;
+        let mut skipped = 0u64;
+        for item in items {
+            let id = Uuid::new_v4().to_string();
+            let res = sqlx::query(
+                "INSERT OR IGNORE INTO bookmarks (id, url, title, created_at) VALUES (?, ?, ?, ?)",
+            )
+            .bind(&id)
+            .bind(&item.url)
+            .bind(&item.title)
+            .bind(&item.created_at)
+            .execute(&mut *tx)
+            .await
+            .map_err(|_| AppError::internal_toast("북마크 일괄 저장 중 오류가 발생했습니다."))?;
+            if res.rows_affected() > 0 {
+                imported += 1;
+            } else {
+                skipped += 1;
+            }
+        }
+        tx.commit()
+            .await
+            .map_err(|_| AppError::internal_toast("북마크 가져오기 트랜잭션을 완료할 수 없습니다."))?;
+        Ok((imported, skipped))
+    }
+
+    pub async fn import_history_bulk(
+        &self,
+        items: &[crate::domains::browser::importer::ImportedHistoryItem],
+    ) -> AppResult<(u64, u64)> {
+        let mut tx = self
+            .pool
+            .begin()
+            .await
+            .map_err(|_| AppError::internal_toast("방문 기록 가져오기 트랜잭션을 시작할 수 없습니다."))?;
+        let mut imported = 0u64;
+        let mut skipped = 0u64;
+        for item in items {
+            let id = Uuid::new_v4().to_string();
+            let res = sqlx::query(
+                "INSERT INTO browsing_history (id, url, title, visit_count, last_visited_at)
+                 VALUES (?, ?, ?, ?, ?)
+                 ON CONFLICT(url) DO UPDATE SET
+                   title = CASE
+                     WHEN excluded.last_visited_at > browsing_history.last_visited_at AND excluded.title != ''
+                       THEN excluded.title
+                     ELSE browsing_history.title
+                   END,
+                   visit_count = MAX(browsing_history.visit_count, excluded.visit_count),
+                   last_visited_at = CASE
+                     WHEN excluded.last_visited_at > browsing_history.last_visited_at
+                       THEN excluded.last_visited_at
+                     ELSE browsing_history.last_visited_at
+                   END",
+            )
+            .bind(&id)
+            .bind(&item.url)
+            .bind(&item.title)
+            .bind(item.visit_count)
+            .bind(&item.last_visited_at)
+            .execute(&mut *tx)
+            .await;
+            if res.is_ok() {
+                imported += 1;
+            } else {
+                skipped += 1;
+            }
+        }
+        tx.commit()
+            .await
+            .map_err(|_| AppError::internal_toast("방문 기록 가져오기 트랜잭션을 완료할 수 없습니다."))?;
+        Ok((imported, skipped))
+    }
+
     pub async fn create_download(
         &self,
         tab_id: Option<&str>,

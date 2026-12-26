@@ -63,27 +63,6 @@ export function useDockNavigation() {
     [activeTabId],
   );
 
-  const toggleTranslate = useCallback(
-    async (targetTabId?: string) => {
-      const tabId = targetTabId ?? activeTabId;
-      if (!tabId) {
-        return null;
-      }
-      const res = await browserApi.toggleTranslate(tabId);
-      useBrowserStore.getState().applyNavigationUpdated({
-        tabId,
-        url: res.resolvedUrl,
-        title: '',
-        isLoading: false,
-        canGoBack: true,
-        canGoForward: false,
-        isTranslated: res.isTranslated,
-      });
-      return res;
-    },
-    [activeTabId],
-  );
-
   const toggleBookmark = useCallback(
     async (url: string, title: string) => {
       const res = await browserApi.toggleBookmark(url, title);
@@ -145,7 +124,6 @@ export function useDockNavigation() {
     navigate,
     fetchAutocomplete,
     runHistoryAction,
-    toggleTranslate,
     toggleBookmark,
     setZoom,
     toggleSplitView,

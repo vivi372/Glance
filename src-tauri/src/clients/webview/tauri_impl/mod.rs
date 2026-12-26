@@ -146,7 +146,13 @@ impl TauriWebviewController {
         for (label, wv) in self.app_handle.webviews() {
             if matches!(
                 label.as_str(),
-                "main" | "dock" | "ai_overlay" | "split_bar_left" | "split_bar_right" | "fx_overlay"
+                "main"
+                    | "dock"
+                    | "ai_overlay"
+                    | "ai_popup"
+                    | "split_bar_left"
+                    | "split_bar_right"
+                    | "fx_overlay"
             ) {
                 continue;
             }
@@ -253,6 +259,14 @@ impl WebviewController for TauriWebviewController {
 
     async fn set_overlay_window(&self, mode: OverlayMode, opacity: Option<f64>) -> AppResult<()> {
         self.set_overlay_window_impl(mode, opacity).await
+    }
+
+    async fn ensure_ai_popup_window(&self) -> AppResult<()> {
+        self.ensure_ai_popup_window_impl().await
+    }
+
+    async fn close_ai_popup_window(&self) -> AppResult<()> {
+        self.close_ai_popup_window_impl().await
     }
 
     async fn sync_dock_window(&self, width: f64, height: f64, visible: bool) -> AppResult<()> {
@@ -523,6 +537,13 @@ impl WebviewController for TauriWebviewController {
     async fn clear_captured_region_highlight(&self, webview_id: &str) -> AppResult<()> {
         if let Some(wv) = self.child_webview(webview_id) {
             let _ = wv.eval("window.__GLANCE_COLLECT_API__?.clearCapturedRegionHighlight?.();");
+        }
+        Ok(())
+    }
+
+    async fn eval_webview_script(&self, webview_id: &str, script: &str) -> AppResult<()> {
+        if let Some(wv) = self.child_webview(webview_id) {
+            let _ = wv.eval(script);
         }
         Ok(())
     }

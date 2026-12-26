@@ -355,6 +355,7 @@ impl SecurityService {
             "read_page_text",
             "wait_for",
             "go_back",
+            "open_ai_popup",
             "get_skill",
             "save_skill",
         ];
@@ -459,7 +460,13 @@ impl SecurityService {
         // Tier 1: 안전 읽기/탐색 도구
         if matches!(
             tool_name,
-            "read_page_text" | "scroll" | "wait_for" | "switch_tab" | "go_back" | "get_skill"
+            "read_page_text"
+                | "scroll"
+                | "wait_for"
+                | "switch_tab"
+                | "go_back"
+                | "open_ai_popup"
+                | "get_skill"
         ) {
             return Ok(ToolGateOutcome {
                 decision: ToolGateDecision::Allowed,

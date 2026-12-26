@@ -208,25 +208,33 @@ async fn wait_for_hitl_approval(
         None,
     );
 
+    let route_to_overlay = tab_id.starts_with("ai-popup-");
     let tier_label = match risk_tier {
         RiskTier::SafeRead => "tier1",
         RiskTier::ReversibleWrite => "tier2",
         RiskTier::SensitiveWrite => "tier3",
     };
-    let popover = HitlPopoverRequest {
-        task_id: task_id.to_string(),
-        action_id: action_id.clone(),
-        tab_id: tab_id.to_string(),
-        tool_name: tool.to_string(),
-        target_tag: target_tag.to_string(),
-        target_label: target_label.to_string(),
-        cursor_coord: coord.clone(),
-        input_value: input_value.clone(),
-        forced_by_security,
-        security_reason: security_reason.clone(),
-        risk_tier: Some(tier_label.to_string()),
-    };
-    let _ = deps.webview.show_hitl_popover(tab_id, popover).await;
+    if route_to_overlay {
+        let _ = deps
+            .webview
+            .update_ai_cursor_status(tab_id, "승인 대기 중…", None)
+            .await;
+    } else {
+        let popover = HitlPopoverRequest {
+            task_id: task_id.to_string(),
+            action_id: action_id.clone(),
+            tab_id: tab_id.to_string(),
+            tool_name: tool.to_string(),
+            target_tag: target_tag.to_string(),
+            target_label: target_label.to_string(),
+            cursor_coord: coord.clone(),
+            input_value: input_value.clone(),
+            forced_by_security,
+            security_reason: security_reason.clone(),
+            risk_tier: Some(tier_label.to_string()),
+        };
+        let _ = deps.webview.show_hitl_popover(tab_id, popover).await;
+    }
 
     let (htx, hrx) = oneshot::channel();
     if let Ok(mut guard) = deps.controls.hitl_waiters.lock() {
@@ -244,6 +252,8 @@ async fn wait_for_hitl_approval(
             input_value,
             forced_by_security,
             security_reason,
+            risk_tier: Some(tier_label.to_string()),
+            route_to_overlay,
         });
 
     let result = tokio::select! {
@@ -663,7 +673,7 @@ pub(super) async fn execute_agent_tool(
     let args = &call.args;
 
     let mut current_tab_meta = find_tab_meta(&deps.browser, current_tab_id).await?;
-    if current_tab_meta.is_none() && !matches!(tool, "switch_tab" | "open_new_tab") {
+    if current_tab_meta.is_none() && !matches!(tool, "switch_tab" | "open_new_tab" | "open_ai_popup") {
         let closed_id = current_tab_id.clone();
         let parent_id = allowed_tabs
             .remove(&closed_id)
@@ -874,7 +884,20 @@ pub(super) async fn execute_agent_tool(
     let outcome = match tool {
         "navigate" => {
             let url = target_url.unwrap_or("");
-            deps.browser.navigate(current_tab_id, url).await?;
+            if current_tab_id.starts_with("ai-popup-") {
+                let blocked: Vec<String> = deps
+                    .security
+                    .list_blocked_domains()
+                    .await
+                    .unwrap_or_default()
+                    .into_iter()
+                    .filter(|d| d.is_enabled)
+                    .map(|d| d.domain_pattern)
+                    .collect();
+                deps.browser.open_ai_popup(Some(url), &blocked).await?;
+            } else {
+                deps.browser.navigate(current_tab_id, url).await?;
+            }
             deps.emitter.emit_tool_step(AiToolStepEvent {
                 task_id: task_id.to_string(),
                 step,
@@ -885,27 +908,28 @@ pub(super) async fn execute_agent_tool(
             });
             Ok(ToolStepOutcome::Continue(format!("페이지 이동 완료: {url}")))
         }
-        "open_new_tab" => {
-            let prev_tab_id = current_tab_id.clone();
-            let prev_host = current_page_url
-                .as_deref()
-                .map(extract_host_lower)
-                .unwrap_or_default();
-            let url = target_url.unwrap_or("https://www.google.com");
-            let new_tab = deps.browser.open_new_tab_from_url(url).await?;
-            let new_host = extract_host_lower(&new_tab.url);
-            let is_external = !prev_host.is_empty() && !new_host.is_empty() && prev_host != new_host;
+        "open_ai_popup" => {
+            let blocked: Vec<String> = deps
+                .security
+                .list_blocked_domains()
+                .await
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|d| d.is_enabled)
+                .map(|d| d.domain_pattern)
+                .collect();
+            let sess = deps.browser.open_ai_popup(target_url, &blocked).await?;
             allowed_tabs.insert(
-                new_tab.id.clone(),
+                sess.popup_webview_id.clone(),
                 TabLineage {
-                    parent_tab_id: Some(prev_tab_id),
-                    is_derived: true,
-                    is_external_domain: is_external,
+                    parent_tab_id: Some(current_tab_id.clone()),
+                    is_derived: false,
+                    is_external_domain: false,
                 },
             );
-            *current_tab_id = new_tab.id.clone();
+            *current_tab_id = sess.popup_webview_id.clone();
             if let Ok(mut guard) = deps.controls.active_tab_by_task.lock() {
-                guard.insert(task_id.to_string(), new_tab.id.clone());
+                guard.insert(task_id.to_string(), sess.popup_webview_id.clone());
             }
             deps.emitter.emit_tool_step(AiToolStepEvent {
                 task_id: task_id.to_string(),
@@ -913,13 +937,74 @@ pub(super) async fn execute_agent_tool(
                 max_steps,
                 tool_name: tool.to_string(),
                 status: "succeeded".to_string(),
-                detail: Some(new_tab.url.clone()),
+                detail: Some(sess.url.clone()),
             });
-            let summary = format_allowed_tabs_summary(deps, allowed_tabs, current_tab_id).await;
             Ok(ToolStepOutcome::Continue(format!(
-                "새 탭 생성 및 전환 완료: {} ({}){}",
-                new_tab.title, new_tab.url, summary
+                "AI 팝업 창을 열었습니다: {} ({})",
+                sess.title, sess.url
             )))
+        }
+        "open_new_tab" => {
+            let url = target_url.unwrap_or("https://www.google.com");
+            if current_tab_id.starts_with("ai-popup-") {
+                let blocked: Vec<String> = deps
+                    .security
+                    .list_blocked_domains()
+                    .await
+                    .unwrap_or_default()
+                    .into_iter()
+                    .filter(|d| d.is_enabled)
+                    .map(|d| d.domain_pattern)
+                    .collect();
+                let sess = deps.browser.open_ai_popup(Some(url), &blocked).await?;
+                deps.emitter.emit_tool_step(AiToolStepEvent {
+                    task_id: task_id.to_string(),
+                    step,
+                    max_steps,
+                    tool_name: tool.to_string(),
+                    status: "succeeded".to_string(),
+                    detail: Some(sess.url.clone()),
+                });
+                Ok(ToolStepOutcome::Continue(format!(
+                    "AI 팝업 내 페이지 이동 완료: {} ({})",
+                    sess.title, sess.url
+                )))
+            } else {
+                let prev_tab_id = current_tab_id.clone();
+                let prev_host = current_page_url
+                    .as_deref()
+                    .map(extract_host_lower)
+                    .unwrap_or_default();
+                let new_tab = deps.browser.open_new_tab_from_url(url).await?;
+                let new_host = extract_host_lower(&new_tab.url);
+                let is_external =
+                    !prev_host.is_empty() && !new_host.is_empty() && prev_host != new_host;
+                allowed_tabs.insert(
+                    new_tab.id.clone(),
+                    TabLineage {
+                        parent_tab_id: Some(prev_tab_id),
+                        is_derived: true,
+                        is_external_domain: is_external,
+                    },
+                );
+                *current_tab_id = new_tab.id.clone();
+                if let Ok(mut guard) = deps.controls.active_tab_by_task.lock() {
+                    guard.insert(task_id.to_string(), new_tab.id.clone());
+                }
+                deps.emitter.emit_tool_step(AiToolStepEvent {
+                    task_id: task_id.to_string(),
+                    step,
+                    max_steps,
+                    tool_name: tool.to_string(),
+                    status: "succeeded".to_string(),
+                    detail: Some(new_tab.url.clone()),
+                });
+                let summary = format_allowed_tabs_summary(deps, allowed_tabs, current_tab_id).await;
+                Ok(ToolStepOutcome::Continue(format!(
+                    "새 탭 생성 및 전환 완료: {} ({}){}",
+                    new_tab.title, new_tab.url, summary
+                )))
+            }
         }
         "switch_tab" => {
             let target_id = target_tab_id.unwrap_or("");
@@ -1595,9 +1680,14 @@ pub(super) async fn execute_agent_tool(
                 let (cap_w, cap_h) = image::load_from_memory(&vision_jpeg)
                     .map(|img| image::GenericImageView::dimensions(&img))
                     .unwrap_or((0, 0));
+                let fallback_dims = if current_tab_id.starts_with("ai-popup-") {
+                    (454.0 / 0.75, 558.0 / 0.75)
+                } else {
+                    (vp.width, vp.height)
+                };
                 let (mapper, used_fallback) = CoordinateMapper::from_metrics(
                     dom_snapshot.as_ref().and_then(|d| d.viewport_metrics),
-                    (vp.width, vp.height),
+                    fallback_dims,
                     cap_w,
                     cap_h,
                     0.0,

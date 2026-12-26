@@ -1,6 +1,11 @@
 import { useState } from 'react';
-import { ArrowUpRight, Check } from 'lucide-react';
-import type { ThemePreference } from '../../../shared/types/ipc';
+import { ArrowUpRight, Check, Download } from 'lucide-react';
+import { launcherApi } from '../../../shared/api/launcherApi';
+import type {
+  BrowserImportResult,
+  ImportSourceDto,
+  ThemePreference,
+} from '../../../shared/types/ipc';
 import { SEARCH_ENGINE_OPTIONS } from './settingsConstants';
 import {
   GlanceDropdown,
@@ -49,6 +54,78 @@ export function SettingsGeneralSection({
   const [clearCookies, setClearCookies] = useState(true);
   const [clearCache, setClearCache] = useState(true);
   const [clearHistory, setClearHistory] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
+  const [importSources, setImportSources] = useState<ImportSourceDto[]>([]);
+  const [detectingSources, setDetectingSources] = useState(false);
+  const [selectedSourceKey, setSelectedSourceKey] = useState('');
+  const [importBookmarks, setImportBookmarks] = useState(true);
+  const [importHistory, setImportHistory] = useState(true);
+  const [importingData, setImportingData] = useState(false);
+  const [importResult, setImportResult] = useState<BrowserImportResult | null>(null);
+  const [importError, setImportError] = useState<string | null>(null);
+
+  const selectedSource =
+    importSources.find((s) => `${s.browserId}:${s.profileDir}` === selectedSourceKey) ?? null;
+
+  const handleToggleImportPanel = async () => {
+    const nextOpen = !importOpen;
+    setImportOpen(nextOpen);
+    if (!nextOpen) return;
+    setImportError(null);
+    setImportResult(null);
+    setDetectingSources(true);
+    try {
+      const list = await launcherApi.detectImportSources({ suppressAutoFeedback: true });
+      const safeList = Array.isArray(list) ? list : [];
+      setImportSources(safeList);
+      if (safeList.length > 0) {
+        const first = safeList[0];
+        setSelectedSourceKey(`${first.browserId}:${first.profileDir}`);
+        setImportBookmarks(first.hasBookmarks);
+        setImportHistory(first.hasHistory);
+      } else {
+        setSelectedSourceKey('');
+      }
+    } catch (err) {
+      setImportError(err instanceof Error ? err.message : '브라우저 목록을 불러오지 못했습니다.');
+    } finally {
+      setDetectingSources(false);
+    }
+  };
+
+  const handleSelectSource = (nextKey: string) => {
+    setSelectedSourceKey(nextKey);
+    const found = importSources.find((s) => `${s.browserId}:${s.profileDir}` === nextKey);
+    if (found) {
+      setImportBookmarks(found.hasBookmarks);
+      setImportHistory(found.hasHistory);
+    }
+    setImportResult(null);
+    setImportError(null);
+  };
+
+  const handleRunImport = async () => {
+    if (!selectedSource) return;
+    setImportingData(true);
+    setImportError(null);
+    setImportResult(null);
+    try {
+      const res = await launcherApi.importBrowserData(
+        {
+          browserId: selectedSource.browserId,
+          profileDir: selectedSource.profileDir,
+          importBookmarks: importBookmarks && selectedSource.hasBookmarks,
+          importHistory: importHistory && selectedSource.hasHistory,
+        },
+        { suppressAutoFeedback: true },
+      );
+      setImportResult(res);
+    } catch (err) {
+      setImportError(err instanceof Error ? err.message : '데이터 가져오기에 실패했습니다.');
+    } finally {
+      setImportingData(false);
+    }
+  };
 
   const activeSearchMeta =
     SEARCH_ENGINE_OPTIONS.find((s) => s.value === defaultSearchEngine) ??
@@ -163,6 +240,137 @@ export function SettingsGeneralSection({
               </>
             )}
           </button>
+        </div>
+
+        <div className="mx-4 h-px bg-[var(--ring-subtle)]" />
+
+        <div className="px-4 py-3.5">
+          <div className="flex items-center justify-between gap-4">
+            <div>
+              <p className="text-[13.5px] font-medium">다른 브라우저에서 가져오기</p>
+              <p className="text-[12px] text-[var(--text-muted)] mt-0.5">
+                Chrome · Edge · Whale · Brave의 북마크와 최근 방문 기록을 가져옵니다.
+              </p>
+            </div>
+            <button
+              type="button"
+              data-testid="settings-import-toggle-btn"
+              onClick={() => void handleToggleImportPanel()}
+              className="h-8 px-3.5 rounded-full bg-[var(--bg-subtle)] text-[var(--text-primary)] text-[12px] font-medium hover:opacity-90 active:scale-[0.98] transition-all inline-flex items-center gap-1.5 glance-tactile-btn cursor-pointer"
+            >
+              <Download className="w-3.5 h-3.5" strokeWidth={1.5} />
+              <span>{importOpen ? '닫기' : '가져오기'}</span>
+            </button>
+          </div>
+
+          <div className="glance-fold" data-open={importOpen ? 'true' : 'false'}>
+            <div>
+              <div className="mt-3 p-3.5 rounded-[14px] bg-[var(--bg-subtle)] space-y-3">
+                {detectingSources && (
+                  <p className="text-[12px] text-[var(--text-muted)]">
+                    설치된 브라우저 프로필을 탐색하는 중...
+                  </p>
+                )}
+
+                {!detectingSources && importSources.length === 0 && (
+                  <p
+                    data-testid="settings-import-empty"
+                    className="text-[12px] text-[var(--text-muted)]"
+                  >
+                    가져올 수 있는 Chromium 브라우저(Chrome · Edge · Whale · Brave) 프로필이 탐지되지 않았습니다.
+                  </p>
+                )}
+
+                {!detectingSources && importSources.length > 0 && (
+                  <>
+                    <div className="space-y-1.5">
+                      <label className="text-[11.5px] font-medium text-[var(--text-muted)]">
+                        브라우저 및 프로필 선택
+                      </label>
+                      <select
+                        data-testid="settings-import-source-select"
+                        value={selectedSourceKey}
+                        onChange={(e) => handleSelectSource(e.target.value)}
+                        className="w-full h-9 px-3 rounded-[10px] bg-[var(--bg-surface)] text-[12.5px] text-[var(--text-primary)] ring-1 ring-inset ring-[var(--ring-subtle)] focus:outline-none"
+                      >
+                        {importSources.map((src) => {
+                          const key = `${src.browserId}:${src.profileDir}`;
+                          return (
+                            <option key={key} value={key}>
+                              {src.browserName} ({src.profileName})
+                            </option>
+                          );
+                        })}
+                      </select>
+                    </div>
+
+                    {selectedSource && (
+                      <div className="flex flex-wrap items-center gap-4 text-[12px]">
+                        <label className="inline-flex items-center gap-2 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            data-testid="settings-import-bookmarks-checkbox"
+                            disabled={!selectedSource.hasBookmarks}
+                            checked={importBookmarks && selectedSource.hasBookmarks}
+                            onChange={(e) => setImportBookmarks(e.target.checked)}
+                            className="w-3.5 h-3.5 accent-[var(--accent-signal)]"
+                          />
+                          <span className={selectedSource.hasBookmarks ? '' : 'opacity-40'}>
+                            북마크
+                          </span>
+                        </label>
+                        <label className="inline-flex items-center gap-2 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            data-testid="settings-import-history-checkbox"
+                            disabled={!selectedSource.hasHistory}
+                            checked={importHistory && selectedSource.hasHistory}
+                            onChange={(e) => setImportHistory(e.target.checked)}
+                            className="w-3.5 h-3.5 accent-[var(--accent-signal)]"
+                          />
+                          <span className={selectedSource.hasHistory ? '' : 'opacity-40'}>
+                            방문 기록 (최근 90일, 최대 2,000건)
+                          </span>
+                        </label>
+                      </div>
+                    )}
+
+                    <div className="flex items-center justify-end gap-2">
+                      <button
+                        type="button"
+                        data-testid="settings-import-run-btn"
+                        disabled={
+                          importingData ||
+                          !selectedSource ||
+                          (!(importBookmarks && selectedSource.hasBookmarks) &&
+                            !(importHistory && selectedSource.hasHistory))
+                        }
+                        onClick={() => void handleRunImport()}
+                        className="h-8 px-3.5 rounded-full bg-[var(--bg-dock)] text-[var(--text-on-dock)] text-[12px] font-medium disabled:opacity-40 active:scale-[0.98] transition-all cursor-pointer"
+                      >
+                        {importingData ? '가져오는 중...' : '가져오기'}
+                      </button>
+                    </div>
+                  </>
+                )}
+
+                {importError && (
+                  <p className="text-[12px] font-medium text-[var(--status-danger)]">
+                    {importError}
+                  </p>
+                )}
+
+                {importResult && (
+                  <p
+                    data-testid="settings-import-summary"
+                    className="text-[12px] font-medium text-[var(--accent-signal)]"
+                  >
+                    {`북마크 ${importResult.bookmarksImported}건 추가(중복 ${importResult.bookmarksSkipped}건 건너뜀) · 방문 기록 ${importResult.historyImported}건 반영`}
+                  </p>
+                )}
+              </div>
+            </div>
+          </div>
         </div>
 
         <div className="mx-4 h-px bg-[var(--ring-subtle)]" />

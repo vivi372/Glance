@@ -124,7 +124,7 @@ export function useAiRichEditor({
     const list: Array<{
       id: string;
       tabId?: string;
-      kind: 'plan' | 'skill' | 'tab';
+      kind: 'plan' | 'popup' | 'skill' | 'tab';
       group: '명령' | '스킬' | '열린 탭';
       label: string;
       sub: string;
@@ -138,6 +138,15 @@ export function useAiRichEditor({
         group: '명령',
         label: 'plan',
         sub: '실행 전 단계별 계획 검토',
+      });
+    }
+    if (!q || 'popup'.includes(q) || '팝업'.includes(q)) {
+      list.push({
+        id: 'mention-popup',
+        kind: 'popup',
+        group: '명령',
+        label: 'popup',
+        sub: '팝업 창에서 메인 탭 방해 없이 실행',
       });
     }
     skills
@@ -207,6 +216,15 @@ export function useAiRichEditor({
       range.setStart(node, start);
       range.deleteContents();
       insertInlineChip('plan', 'plan');
+      return;
+    }
+
+    if (/(^|\s)@popup\s$/.test(textBefore)) {
+      const range = sel.getRangeAt(0);
+      const start = textBefore.lastIndexOf('@popup');
+      range.setStart(node, start);
+      range.deleteContents();
+      insertInlineChip('popup', 'popup');
       return;
     }
 

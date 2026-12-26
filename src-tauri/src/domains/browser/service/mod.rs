@@ -171,6 +171,7 @@ pub trait BrowserEventEmitter: Send + Sync {
     fn emit_reader_state_changed(&self, _reader_tab_id: Option<String>) {}
     fn emit_bookmarks_changed(&self) {}
     fn emit_state_snapshot(&self, _payload: BrowserStateSnapshotEvent) {}
+    fn emit_ai_popup_changed(&self, _payload: AiPopupChangedEvent) {}
 }
 
 #[derive(Default)]
@@ -249,6 +250,26 @@ struct ClosedTabSnapshot {
     group_id: Option<String>,
     is_pinned: bool,
     is_muted: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct AiPopupSession {
+    pub popup_webview_id: String,
+    pub url: String,
+    pub title: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct AiPopupChangedEvent {
+    pub open: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub popup_webview_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -360,7 +381,8 @@ struct BrowserRuntimeState {
     modal_overlay_open: bool,
     split_bars_suppressed: bool,
     preview: Option<PreviewSession>,
-    translated_originals: HashMap<String, String>,
+    ai_popup: Option<AiPopupSession>,
+    translated_tabs: std::collections::HashSet<String>,
 }
 
 impl BrowserRuntimeState {
@@ -388,10 +410,14 @@ impl Default for BrowserRuntimeState {
             modal_overlay_open: false,
             split_bars_suppressed: false,
             preview: None,
-            translated_originals: HashMap::new(),
+            ai_popup: None,
+            translated_tabs: std::collections::HashSet::new(),
         }
     }
 }
+
+pub type TranslateBatchCallback = Arc<dyn Fn(&str, &str, serde_json::Value) + Send + Sync>;
+pub type TranslateCancelCallback = Arc<dyn Fn(&str) + Send + Sync>;
 
 pub type HitlResolveCallback =
     Arc<dyn Fn(&str, &str, &str, Option<String>, Option<String>) + Send + Sync>;
@@ -421,6 +447,8 @@ pub struct BrowserService {
     hitl_resolve_cb: std::sync::RwLock<Option<HitlResolveCallback>>,
     hitl_abort_cb: std::sync::RwLock<Option<HitlAbortCallback>>,
     crash_hook: std::sync::RwLock<Option<WebviewCrashCallback>>,
+    translate_batch_cb: std::sync::RwLock<Option<TranslateBatchCallback>>,
+    translate_cancel_cb: std::sync::RwLock<Option<TranslateCancelCallback>>,
 }
 
 impl BrowserService {
@@ -483,7 +511,33 @@ impl BrowserService {
             hitl_resolve_cb: std::sync::RwLock::new(None),
             hitl_abort_cb: std::sync::RwLock::new(None),
             crash_hook: std::sync::RwLock::new(None),
+            translate_batch_cb: std::sync::RwLock::new(None),
+            translate_cancel_cb: std::sync::RwLock::new(None),
         }
+    }
+
+    pub fn set_translate_callbacks(
+        &self,
+        batch_cb: TranslateBatchCallback,
+        cancel_cb: TranslateCancelCallback,
+    ) {
+        if let Ok(mut guard) = self.translate_batch_cb.write() {
+            *guard = Some(batch_cb);
+        }
+        if let Ok(mut guard) = self.translate_cancel_cb.write() {
+            *guard = Some(cancel_cb);
+        }
+    }
+
+    pub fn is_tab_translated(&self, tab_id: &str) -> bool {
+        self.state
+            .lock()
+            .map(|g| g.translated_tabs.contains(tab_id))
+            .unwrap_or(false)
+    }
+
+    pub async fn get_tab_by_id(&self, tab_id: &str) -> AppResult<Option<TabDto>> {
+        self.repo.get_tab(tab_id).await
     }
 
     /// `PathGuard`로 검증된 썸네일 디스크 캐시 디렉토리(`app_data_dir/thumbnails`)를 연결한다.
@@ -866,7 +920,7 @@ impl BrowserService {
                 .state
                 .lock()
                 .map_err(|_| AppError::internal_toast("브라우저 상태를 갱신할 수 없습니다."))?;
-            guard.translated_originals.remove(tab_id);
+            guard.translated_tabs.remove(tab_id);
             if guard.reader_tab_id.as_deref() == Some(tab_id) {
                 guard.reader_tab_id = None;
             }
@@ -935,53 +989,56 @@ impl BrowserService {
             ));
         }
 
-        let (next_url, is_translated) = {
+        let is_translated = {
             let mut guard = self
                 .state
                 .lock()
                 .map_err(|_| AppError::internal_toast("번역 상태를 갱신할 수 없습니다."))?;
-
-            if let Some(original) = guard.translated_originals.remove(tab_id) {
-                (original, false)
-            } else if current_url.host_str() == Some("translate.google.com") {
-                let extracted = current_url
-                    .query_pairs()
-                    .find(|(k, _)| k == "u")
-                    .map(|(_, v)| v.into_owned())
-                    .ok_or_else(|| {
-                        AppError::browser_invalid_url("원문 주소를 복구할 수 없습니다.")
-                    })?;
-                (extracted, false)
+            if guard.translated_tabs.contains(tab_id) {
+                guard.translated_tabs.remove(tab_id);
+                false
             } else {
-                guard
-                    .translated_originals
-                    .insert(tab_id.to_string(), tab.url.clone());
-                let mut proxy = Url::parse("https://translate.google.com/translate")
-                    .map_err(|_| AppError::internal_toast("번역 주소를 생성할 수 없습니다."))?;
-                proxy
-                    .query_pairs_mut()
-                    .append_pair("sl", "auto")
-                    .append_pair("tl", "ko")
-                    .append_pair("u", &tab.url);
-                (proxy.to_string(), true)
+                guard.translated_tabs.insert(tab_id.to_string());
+                true
             }
         };
 
-        self.repo.update_tab_url(tab_id, &next_url).await?;
-        let _ = self.webview.navigate_webview(tab_id, &next_url).await;
+        if !is_translated {
+            if let Ok(guard) = self.translate_cancel_cb.read() {
+                if let Some(cb) = guard.as_ref() {
+                    cb(tab_id);
+                }
+            }
+            let _ = self
+                .webview
+                .eval_webview_script(tab_id, "window.__GLANCE_TRANSLATE_API__?.disable?.();")
+                .await;
+        } else {
+            let _ = self
+                .webview
+                .eval_webview_script(tab_id, "window.__GLANCE_TRANSLATE_API__?.enable?.();")
+                .await;
+        }
+
+        let (can_go_back, can_go_forward) = self
+            .nav_history
+            .lock()
+            .ok()
+            .and_then(|g| g.get(tab_id).map(|h| (h.can_go_back(), h.can_go_forward())))
+            .unwrap_or((false, false));
 
         self.emitter.emit_navigation_updated(NavigationUpdatedEvent {
             tab_id: tab_id.to_string(),
-            url: next_url.clone(),
+            url: tab.url.clone(),
             title: tab.title,
-            is_loading: true,
-            can_go_back: false,
-            can_go_forward: false,
+            is_loading: false,
+            can_go_back,
+            can_go_forward,
             is_translated: Some(is_translated),
             error_message: None,
         });
 
-        Ok((next_url, is_translated))
+        Ok((tab.url, is_translated))
     }
 
     pub async fn set_split_view(
@@ -1583,6 +1640,236 @@ impl BrowserService {
         self.activate_tab(&tab.id).await
     }
 
+    pub fn get_ai_popup_state(&self) -> Option<AiPopupSession> {
+        self.state.lock().ok().and_then(|g| g.ai_popup.clone())
+    }
+
+    fn is_url_in_blocked_domains(url: &str, blocked_domains: &[String]) -> bool {
+        let Ok(parsed) = Url::parse(url) else {
+            return false;
+        };
+        let Some(host) = parsed.host_str().map(str::to_ascii_lowercase) else {
+            return false;
+        };
+        blocked_domains.iter().any(|pattern| {
+            let clean = pattern.trim().trim_start_matches("*.").to_ascii_lowercase();
+            !clean.is_empty() && (host == clean || host.ends_with(&format!(".{clean}")))
+        })
+    }
+
+    /// 독립 플로팅 AI PiP 창(`ai_popup`)을 열거나 기존 팝업을 재사용합니다.
+    /// - `explicit_url`이 있으면 해당 URL로 이동합니다.
+    /// - `explicit_url`이 없고 이미 열린 `ai_popup`이 있으면 기존 페이지와 히스토리를 그대로 유지합니다.
+    /// - 새로 열 때 `explicit_url`이 없으면 현재 `main` 활성 탭이 `http(s)://`이고 차단 도메인이 아닐 때만 상속하고, 아니면 `about:blank`로 엽니다.
+    pub async fn open_ai_popup(
+        &self,
+        explicit_url: Option<&str>,
+        blocked_domains: &[String],
+    ) -> AppResult<AiPopupSession> {
+        let search_engine = self.repo.get_default_search_engine().await?;
+        let explicit_resolved = if let Some(raw) = explicit_url.map(str::trim).filter(|s| !s.is_empty()) {
+            let resolved = resolve_navigation_input(raw, &search_engine)?;
+            if is_internal_glance_url(&resolved) {
+                return Err(AppError::browser_invalid_url(
+                    "내부 페이지는 AI 팝업으로 열 수 없습니다.",
+                ));
+            }
+            if Self::is_url_in_blocked_domains(&resolved, blocked_domains) {
+                return Err(AppError::browser_invalid_url(
+                    "보안 차단 도메인으로 설정된 페이지는 AI 팝업으로 열 수 없습니다.",
+                ));
+            }
+            Some(resolved)
+        } else {
+            None
+        };
+
+        let existing = self.get_ai_popup_state();
+        if let Some(mut sess) = existing {
+            self.webview.ensure_ai_popup_window().await?;
+            if let Some(target_url) = explicit_resolved {
+                if sess.url != target_url {
+                    if let Ok(mut hist) = self.nav_history.lock() {
+                        hist.entry(sess.popup_webview_id.clone())
+                            .or_insert_with(|| NavHistoryState::with_initial(&target_url))
+                            .mark_user_gesture();
+                    }
+                    self.webview
+                        .navigate_webview(&sess.popup_webview_id, &target_url)
+                        .await?;
+                    sess.url = target_url.clone();
+                    sess.title = Url::parse(&target_url)
+                        .ok()
+                        .and_then(|u| u.host_str().map(String::from))
+                        .unwrap_or_else(|| target_url.clone());
+                    if let Ok(mut guard) = self.state.lock() {
+                        guard.ai_popup = Some(sess.clone());
+                    }
+                }
+            }
+            self.emitter.emit_ai_popup_changed(AiPopupChangedEvent {
+                open: true,
+                popup_webview_id: Some(sess.popup_webview_id.clone()),
+                url: Some(sess.url.clone()),
+                title: Some(sess.title.clone()),
+            });
+            return Ok(sess);
+        }
+
+        let initial_url = if let Some(target) = explicit_resolved {
+            target
+        } else {
+            let active_id = self
+                .state
+                .lock()
+                .ok()
+                .and_then(|g| g.active_tab_id.clone());
+            if let Some(tid) = active_id {
+                if let Ok(Some(tab)) = self.repo.get_tab(&tid).await {
+                    let is_http =
+                        tab.url.starts_with("http://") || tab.url.starts_with("https://");
+                    if is_http && !Self::is_url_in_blocked_domains(&tab.url, blocked_domains) {
+                        tab.url
+                    } else {
+                        "about:blank".to_string()
+                    }
+                } else {
+                    "about:blank".to_string()
+                }
+            } else {
+                "about:blank".to_string()
+            }
+        };
+
+        let popup_webview_id = format!("ai-popup-{}", Uuid::new_v4());
+        let initial_title = if initial_url == "about:blank" {
+            "AI 팝업".to_string()
+        } else {
+            Url::parse(&initial_url)
+                .ok()
+                .and_then(|u| u.host_str().map(String::from))
+                .unwrap_or_else(|| "AI 팝업".to_string())
+        };
+        let session = AiPopupSession {
+            popup_webview_id: popup_webview_id.clone(),
+            url: initial_url.clone(),
+            title: initial_title.clone(),
+        };
+
+        self.webview.ensure_ai_popup_window().await?;
+        if let Ok(mut guard) = self.state.lock() {
+            guard.ai_popup = Some(session.clone());
+        }
+        if let Ok(mut hist) = self.nav_history.lock() {
+            hist.insert(
+                popup_webview_id.clone(),
+                NavHistoryState::with_initial(&initial_url),
+            );
+        }
+
+        // 4면 3px 일체형 글로우 프레임 안쪽(3, 39, 454, 558)에 자식 WebView2 배치
+        let popup_bounds = ViewportBounds {
+            x: 3.0,
+            y: 39.0,
+            width: 454.0,
+            height: 558.0,
+        };
+        self.webview
+            .ensure_tab_webview(&popup_webview_id, &initial_url, popup_bounds, true)
+            .await?;
+
+        self.emitter.emit_ai_popup_changed(AiPopupChangedEvent {
+            open: true,
+            popup_webview_id: Some(session.popup_webview_id.clone()),
+            url: Some(session.url.clone()),
+            title: Some(session.title.clone()),
+        });
+        Ok(session)
+    }
+
+    /// `ai_popup`을 닫고 진행 중인 팝업 AI 태스크와 자식 WebView2를 정리합니다.
+    pub async fn close_ai_popup(&self) -> AppResult<bool> {
+        let existing = self
+            .state
+            .lock()
+            .map_err(|_| AppError::internal_toast("AI 팝업 상태를 갱신할 수 없습니다."))?
+            .ai_popup
+            .take();
+        let Some(session) = existing else {
+            let _ = self.webview.close_ai_popup_window().await;
+            return Ok(false);
+        };
+        if let Ok(guard) = self.crash_hook.read() {
+            if let Some(cb) = guard.as_ref() {
+                cb(&session.popup_webview_id);
+            }
+        }
+        let _ = self.webview.destroy_webview(&session.popup_webview_id).await;
+        let _ = self.webview.close_ai_popup_window().await;
+        if let Ok(mut hist) = self.nav_history.lock() {
+            hist.remove(&session.popup_webview_id);
+        }
+        self.emitter.emit_ai_popup_changed(AiPopupChangedEvent {
+            open: false,
+            popup_webview_id: None,
+            url: None,
+            title: None,
+        });
+        Ok(true)
+    }
+
+    /// 현재 `ai_popup`의 URL을 `main` 창의 새 탭으로 승격·활성화하고 `ai_popup`을 닫습니다.
+    pub async fn promote_ai_popup(&self) -> AppResult<TabDto> {
+        let (session, parent_tab_id) = {
+            let mut guard = self
+                .state
+                .lock()
+                .map_err(|_| AppError::internal_toast("AI 팝업 상태를 갱신할 수 없습니다."))?;
+            let parent_id = guard.active_tab_id.clone();
+            let sess = guard.ai_popup.take().ok_or_else(|| {
+                AppError::browser_validation_failed("승격할 AI 팝업이 열려 있지 않습니다.")
+            })?;
+            (sess, parent_id)
+        };
+        if let Ok(guard) = self.crash_hook.read() {
+            if let Some(cb) = guard.as_ref() {
+                cb(&session.popup_webview_id);
+            }
+        }
+        let _ = self.webview.destroy_webview(&session.popup_webview_id).await;
+        let _ = self.webview.close_ai_popup_window().await;
+        if let Ok(mut hist) = self.nav_history.lock() {
+            hist.remove(&session.popup_webview_id);
+        }
+        self.emitter.emit_ai_popup_changed(AiPopupChangedEvent {
+            open: false,
+            popup_webview_id: None,
+            url: None,
+            title: None,
+        });
+
+        let target_url = if session.url == "about:blank" || is_internal_glance_url(&session.url) {
+            "glance://newtab".to_string()
+        } else {
+            session.url.clone()
+        };
+        let target_title = if session.title.trim().is_empty() {
+            target_url.clone()
+        } else {
+            session.title.clone()
+        };
+        let tab = self.repo.create_tab(&target_url, &target_title, true).await?;
+        if !is_internal_glance_url(&tab.url) {
+            if let Ok(mut hist) = self.nav_history.lock() {
+                hist.insert(tab.id.clone(), NavHistoryState::with_initial(&tab.url));
+            }
+        }
+        if let Some(ref pid) = parent_tab_id {
+            self.record_opener_tab(&tab.id, pid);
+        }
+        self.activate_tab(&tab.id).await
+    }
+
     pub fn record_opener_tab(&self, tab_id: &str, opener_tab_id: &str) {
         if tab_id != opener_tab_id {
             if let Ok(mut guard) = self.opener_tabs.lock() {
@@ -1889,6 +2176,19 @@ impl WebviewRuntimeHooks for BrowserService {
         self.start_url_download_detached(tab_id, url);
     }
 
+    fn on_translate_batch_requested(
+        &self,
+        tab_id: &str,
+        request_id: &str,
+        items_json: serde_json::Value,
+    ) {
+        if let Ok(guard) = self.translate_batch_cb.read() {
+            if let Some(cb) = guard.as_ref() {
+                cb(tab_id, request_id, items_json);
+            }
+        }
+    }
+
     fn on_user_gesture(&self, tab_id: &str) {
         if let Ok(mut hist) = self.nav_history.lock() {
             hist.entry(tab_id.to_string())
@@ -1898,6 +2198,34 @@ impl WebviewRuntimeHooks for BrowserService {
     }
 
     fn on_navigation_started(&self, tab_id: &str, url: &str) {
+        if tab_id.starts_with("ai-popup-") {
+            if let Ok(mut guard) = self.state.lock() {
+                if let Some(ref mut sess) = guard.ai_popup {
+                    if sess.popup_webview_id == tab_id {
+                        sess.url = url.to_string();
+                        self.emitter.emit_ai_popup_changed(AiPopupChangedEvent {
+                            open: true,
+                            popup_webview_id: Some(sess.popup_webview_id.clone()),
+                            url: Some(sess.url.clone()),
+                            title: Some(sess.title.clone()),
+                        });
+                    }
+                }
+            }
+            return;
+        }
+        let was_translated = self
+            .state
+            .lock()
+            .map(|mut g| g.translated_tabs.remove(tab_id))
+            .unwrap_or(false);
+        if was_translated {
+            if let Ok(guard) = self.translate_cancel_cb.read() {
+                if let Some(cb) = guard.as_ref() {
+                    cb(tab_id);
+                }
+            }
+        }
         let (can_go_back, can_go_forward) = self
             .nav_history
             .lock()
@@ -1918,13 +2246,29 @@ impl WebviewRuntimeHooks for BrowserService {
             is_loading: true,
             can_go_back,
             can_go_forward,
-            is_translated: None,
+            is_translated: if was_translated { Some(false) } else { None },
             error_message: None,
         });
     }
 
     fn on_navigation_finished(&self, tab_id: &str, url: &str) {
         self.mark_navigation_completed(tab_id);
+        if tab_id.starts_with("ai-popup-") {
+            if let Ok(mut guard) = self.state.lock() {
+                if let Some(ref mut sess) = guard.ai_popup {
+                    if sess.popup_webview_id == tab_id {
+                        sess.url = url.to_string();
+                        self.emitter.emit_ai_popup_changed(AiPopupChangedEvent {
+                            open: true,
+                            popup_webview_id: Some(sess.popup_webview_id.clone()),
+                            url: Some(sess.url.clone()),
+                            title: Some(sess.title.clone()),
+                        });
+                    }
+                }
+            }
+            return;
+        }
         let should_reveal = self
             .pending_reveal
             .lock()
@@ -2092,6 +2436,11 @@ impl WebviewRuntimeHooks for BrowserService {
                 }
             });
         }
+        let was_translated = self
+            .state
+            .lock()
+            .ok()
+            .is_some_and(|mut g| g.translated_tabs.remove(tab_id));
         self.emitter.emit_navigation_updated(NavigationUpdatedEvent {
             tab_id: tab_id.to_string(),
             url: url.to_string(),
@@ -2099,7 +2448,7 @@ impl WebviewRuntimeHooks for BrowserService {
             is_loading: false,
             can_go_back,
             can_go_forward,
-            is_translated: None,
+            is_translated: if was_translated { Some(false) } else { None },
             error_message: None,
         });
     }
@@ -2107,6 +2456,23 @@ impl WebviewRuntimeHooks for BrowserService {
     fn on_page_title_updated(&self, tab_id: &str, url: &str, title: &str) {
         let trimmed_title = title.trim();
         if trimmed_title.is_empty() {
+            return;
+        }
+        if tab_id.starts_with("ai-popup-") {
+            if let Ok(mut guard) = self.state.lock() {
+                if let Some(ref mut sess) = guard.ai_popup {
+                    if sess.popup_webview_id == tab_id {
+                        sess.url = url.to_string();
+                        sess.title = trimmed_title.to_string();
+                        self.emitter.emit_ai_popup_changed(AiPopupChangedEvent {
+                            open: true,
+                            popup_webview_id: Some(sess.popup_webview_id.clone()),
+                            url: Some(sess.url.clone()),
+                            title: Some(sess.title.clone()),
+                        });
+                    }
+                }
+            }
             return;
         }
         let repo = self.repo.clone();

@@ -2432,3 +2432,159 @@ async fn phase4_skill_slug_execution_composes_prompt_and_opens_target_urls() {
     let updated = h.skills.get_by_slug("daily-brief");
     assert_eq!(updated.map(|s| s.use_count), Some(1));
 }
+
+#[tokio::test]
+async fn ai_페이지_번역_경량모델_매핑_json_파싱_폴백_및_보안_차단이_동작한다() {
+    use super::translator::{
+        parse_translate_batch_json, resolve_lightweight_translate_model, TranslateBatchRequest,
+        TranslateItemInput,
+    };
+    use crate::clients::llm::ProviderType;
+
+    // 1) 프로바이더별 경량 모델 매핑
+    assert_eq!(
+        resolve_lightweight_translate_model(ProviderType::Google),
+        "gemini-3.1-flash-lite"
+    );
+    assert_eq!(
+        resolve_lightweight_translate_model(ProviderType::Anthropic),
+        "claude-haiku-5-5"
+    );
+    assert_eq!(
+        resolve_lightweight_translate_model(ProviderType::Exaone),
+        crate::clients::llm::EXAONE_FIXED_MODEL
+    );
+
+    // 2) JSON 파싱 및 누락/손상 항목 원문 유지 폴백
+    let items = vec![
+        TranslateItemInput {
+            id: "0".to_string(),
+            text: "Hello".to_string(),
+        },
+        TranslateItemInput {
+            id: "1".to_string(),
+            text: "World".to_string(),
+        },
+    ];
+    let parsed = parse_translate_batch_json("```json\n{\"0\":\"안녕하세요\"}\n```", &items);
+    assert_eq!(parsed[0].translated, "안녕하세요");
+    assert_eq!(parsed[1].translated, "World");
+
+    // 3) glance:// 내부 페이지 및 blocked_domains 차단
+    let Some(h) = setup_ai_harness(0).await else {
+        panic!("하네스 초기화 실패");
+    };
+    let Ok(internal_tab) = h.browser_repo.create_tab("glance://settings", "설정", true).await else {
+        panic!("내부 탭 생성 실패");
+    };
+    let internal_err = h
+        .service
+        .translate_page_batch(TranslateBatchRequest {
+            tab_id: internal_tab.id,
+            request_id: "req-int".to_string(),
+            items: items.clone(),
+        })
+        .await;
+    assert!(internal_err.is_err());
+
+    let _ = h.security.upsert_blocked_domain("blocked-tr.example", true).await;
+    let Ok(blocked_tab) = h
+        .browser_repo
+        .create_tab("https://blocked-tr.example/article", "차단", true)
+        .await
+    else {
+        panic!("차단 탭 생성 실패");
+    };
+    let blocked_err = h
+        .service
+        .translate_page_batch(TranslateBatchRequest {
+            tab_id: blocked_tab.id,
+            request_id: "req-blk".to_string(),
+            items,
+        })
+        .await;
+    assert!(blocked_err.is_err());
+}
+
+#[tokio::test]
+async fn popup_예약어_차단_open_ai_popup_전환_및_3b_hitl_오버레이_라우팅을_검증한다() {
+    use crate::domains::skills::service::SkillService;
+
+    // 1) SkillService에서 popup 시스템 예약어 차단
+    assert!(SkillService::normalize_and_validate_slug("popup").is_err());
+    assert!(SkillService::normalize_and_validate_slug("@popup").is_err());
+
+    // 2) open_ai_popup(Tier 1) 호출 후 ai-popup-* 타깃 전환 및 HITL route_to_overlay: true 발행
+    let Some(h) = setup_ai_harness(0).await else {
+        panic!("하네스 초기화 실패");
+    };
+    let Ok(session) = h.service.get_active_session().await else {
+        panic!("세션 생성 실패");
+    };
+    let Ok(tab) = h
+        .service
+        .browser
+        .create_tab(Some("https://safe.example.com".to_string()), None, Some(true))
+        .await
+    else {
+        panic!("탭 생성 실패");
+    };
+
+    h.llm.push_next_response(vec![
+        r#"{"tool":"open_ai_popup","args":{"url":"https://popup.example.com/search"}}"#.to_string(),
+    ]);
+    h.llm.push_next_response(vec![
+        r#"{"tool":"click_element","args":{"x":120,"y":200}}"#.to_string(),
+    ]);
+    h.llm.push_next_response(vec!["팝업에서 확인했습니다.".to_string()]);
+
+    let Ok((task_id, _)) = h
+        .service
+        .send_message(SendMessageInput {
+            session_id: session.0.id,
+            tab_id: tab.id.clone(),
+            text: "팝업에서 검색해줘".to_string(),
+            skip_interview: Some(true),
+            ..Default::default()
+        })
+        .await
+    else {
+        panic!("전송 실패");
+    };
+
+    // HITL 요청 이벤트 대기 후 승인
+    let mut hitl_event = None;
+    for _ in 0..40 {
+        if let Some(ev) = h
+            .emitter
+            .hitl_approvals
+            .lock()
+            .ok()
+            .and_then(|v| v.last().cloned())
+        {
+            hitl_event = Some(ev);
+            break;
+        }
+        sleep(Duration::from_millis(40)).await;
+    }
+    let Some(ev) = hitl_event else {
+        panic!("route_to_overlay HITL 이벤트가 발행되지 않았습니다.");
+    };
+    assert!(ev.route_to_overlay);
+    assert!(ev.tab_id.starts_with("ai-popup-"));
+    assert!(h
+        .webview
+        .hitl_popovers
+        .lock()
+        .map(|v| v.is_empty())
+        .unwrap_or(false));
+
+    let _ = h
+        .service
+        .resolve_hitl_action(&task_id, &ev.action_id, "approve", None, None)
+        .await;
+    sleep(Duration::from_millis(250)).await;
+
+    // 작업 완료 후에도 ai_popup 창은 자동 닫히지 않고 유지됨
+    assert!(h.service.browser.get_ai_popup_state().is_some());
+}

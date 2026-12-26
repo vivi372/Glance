@@ -84,6 +84,19 @@
         "alwaysOnTop": false,
         "skipTaskbar": true,
         "resizable": false
+      },
+      {
+        "label": "ai_popup",
+        "title": "Glance AI Popup",
+        "width": 460,
+        "height": 600,
+        "visible": false,
+        "transparent": true,
+        "decorations": false,
+        "shadow": false,
+        "alwaysOnTop": false,
+        "skipTaskbar": true,
+        "resizable": false
       }
     ],
     "security": {

@@ -22,9 +22,9 @@ use crate::domains::ai_agent::service::{
 use crate::domains::browser::adblock::AdblockConfigStore;
 use crate::domains::browser::repository::BrowserRepository;
 use crate::domains::browser::service::{
-    BrowserEventEmitter, BrowserService, ContextMenuActionEvent, DownloadUpdatedEvent,
-    FindResultEvent, NavigationUpdatedEvent, RegionCapturedEvent, SelectionAskedEvent,
-    TabStateChangedEvent, ThumbnailUpdatedEvent, WebviewCrashedEvent,
+    AiPopupChangedEvent, BrowserEventEmitter, BrowserService, ContextMenuActionEvent,
+    DownloadUpdatedEvent, FindResultEvent, NavigationUpdatedEvent, RegionCapturedEvent,
+    SelectionAskedEvent, TabStateChangedEvent, ThumbnailUpdatedEvent, WebviewCrashedEvent,
 };
 use crate::domains::context::service::{ContextReaderService, ContextService};
 use crate::domains::security::repository::SecurityRepository;
@@ -112,6 +112,10 @@ impl BrowserEventEmitter for TauriBrowserEmitter {
             "browser:tab_ready_to_reveal",
             serde_json::json!({ "tabId": tab_id }),
         );
+    }
+
+    fn emit_ai_popup_changed(&self, payload: AiPopupChangedEvent) {
+        let _ = self.app_handle.emit("browser:ai_popup_changed", payload);
     }
 
     fn emit_state_snapshot(
@@ -349,6 +353,56 @@ pub fn run() {
                     tauri::async_runtime::spawn(async move {
                         svc.notify_hitl_aborted_by_user(&tab, &tid, &trig).await;
                     });
+                }),
+            );
+
+            let ai_for_tr_batch = Arc::clone(&ai_agent_service);
+            let wv_for_tr_batch = Arc::clone(&webview_controller);
+            let ai_for_tr_cancel = Arc::clone(&ai_agent_service);
+            browser_service.set_translate_callbacks(
+                Arc::new(move |tab_id, request_id, items_json| {
+                    let svc = Arc::clone(&ai_for_tr_batch);
+                    let wv = Arc::clone(&wv_for_tr_batch);
+                    let tid = tab_id.to_string();
+                    let rid = request_id.to_string();
+                    tauri::async_runtime::spawn(async move {
+                        let items = serde_json::from_value::<
+                            Vec<domains::ai_agent::service::translator::TranslateItemInput>,
+                        >(items_json)
+                        .unwrap_or_default();
+                        let res = svc
+                            .translate_page_batch(
+                                domains::ai_agent::service::translator::TranslateBatchRequest {
+                                    tab_id: tid.clone(),
+                                    request_id: rid.clone(),
+                                    items,
+                                },
+                            )
+                            .await;
+                        let payload = match res {
+                            Ok(ok) => serde_json::json!({
+                                "requestId": rid,
+                                "items": ok.items,
+                            }),
+                            Err(err) => serde_json::json!({
+                                "requestId": rid,
+                                "error": err.message,
+                                "items": [],
+                            }),
+                        };
+                        let payload_str =
+                            serde_json::to_string(&payload).unwrap_or_else(|_| "{}".to_string());
+                        let js = format!(
+                            "window.__GLANCE_TRANSLATE_API__?.onBatchResult?.({payload_str});"
+                        );
+                        let _ = crate::clients::webview::WebviewController::eval_webview_script(
+                            &*wv, &tid, &js,
+                        )
+                        .await;
+                    });
+                }),
+                Arc::new(move |tab_id| {
+                    ai_for_tr_cancel.cancel_translation_for_tab(tab_id);
                 }),
             );
 
@@ -618,6 +672,7 @@ pub fn run() {
             domains::browser::controller::browser_reopen_closed_tab,
             domains::browser::controller::browser_toggle_pin_tab,
             domains::browser::controller::browser_toggle_mute_tab,
+            domains::browser::controller::browser_toggle_translate,
             domains::browser::controller::browser_list_tab_groups,
             domains::browser::controller::browser_upsert_tab_group,
             domains::browser::controller::browser_delete_tab_group,
@@ -644,10 +699,16 @@ pub fn run() {
             domains::browser::controller::browser_clear_download_history,
             domains::browser::controller::browser_get_tab_thumbnails,
             domains::browser::controller::browser_sync_dock_window,
+            domains::browser::controller::browser_detect_import_sources,
+            domains::browser::controller::browser_import_data,
             domains::browser::controller::browser_sync_fx_overlay,
             domains::browser::controller::browser_set_split_bars_visible,
             domains::browser::controller::browser_start_region_capture,
             domains::browser::controller::browser_clear_captured_region_highlight,
+            domains::browser::controller::browser_open_ai_popup,
+            domains::browser::controller::browser_close_ai_popup,
+            domains::browser::controller::browser_promote_ai_popup,
+            domains::browser::controller::browser_get_ai_popup_state,
             domains::ai_agent::controller::ai_set_overlay_window,
             domains::ai_agent::controller::ai_get_active_session,
             domains::ai_agent::controller::ai_reset_session,
@@ -659,6 +720,7 @@ pub fn run() {
             domains::ai_agent::controller::ai_set_autonomous_mode,
             domains::ai_agent::controller::hitl_resolve_action,
             domains::ai_agent::controller::ai_resolve_skill_save,
+            domains::ai_agent::controller::ai_translate_page_batch,
             domains::skills::controller::list_skills,
             domains::skills::controller::upsert_skill,
             domains::skills::controller::delete_skill,
@@ -683,6 +745,9 @@ pub fn run() {
                                 {
                                     let _ = child.close();
                                 }
+                            }
+                            if let Some(popup) = window.app_handle().get_window("ai_popup") {
+                                let _ = popup.close();
                             }
                             crate::shared::logger::flush_logger();
                             window.app_handle().exit(0);
@@ -815,6 +880,16 @@ pub fn run() {
                                         tauri::async_runtime::spawn(async move {
                                             let _ = browser.refresh_split_bars_position().await;
                                         });
+                                        if let Some(popup) = window.app_handle().get_window("ai_popup") {
+                                            let is_min = window.is_minimized().unwrap_or(false);
+                                            if is_min {
+                                                let _ = popup.hide();
+                                            } else if app_state.browser.get_ai_popup_state().is_some()
+                                                && !popup.is_visible().unwrap_or(false)
+                                            {
+                                                let _ = popup.show();
+                                            }
+                                        }
                                     }
                                 }
                             }

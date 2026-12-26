@@ -2,7 +2,7 @@
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
   "description": "Glance 기본 창 권한",
-  "windows": ["main", "ai_overlay", "dock", "split_bar_left", "split_bar_right", "fx_overlay"],
+  "windows": ["main", "ai_overlay", "ai_popup", "dock", "split_bar_left", "split_bar_right", "fx_overlay"],
   "permissions": [
     "core:default",
     "core:window:allow-start-dragging",

@@ -111,7 +111,7 @@ export function App() {
       onReopenClosedTab: () => guardTauri(() => tabSwitcher.reopenClosedTab()),
       onTogglePinTab: (tabId) => guardTauri(() => tabSwitcher.togglePinTab(tabId)),
       onToggleMuteTab: (tabId) => guardTauri(() => tabSwitcher.toggleMuteTab(tabId)),
-      onToggleTranslate: (tabId) => guardTauri(() => dockNav.toggleTranslate(tabId)),
+      onToggleTranslate: (tabId) => guardTauri(() => browserApi.toggleTranslate(tabId)),
       onHistoryAction: (tabId, action) => {
         if (action === 'back' && useBrowserStore.getState().readerTabId) {
           useBrowserStore.getState().setReaderView(null, null);

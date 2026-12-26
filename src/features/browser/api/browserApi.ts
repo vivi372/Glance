@@ -389,4 +389,37 @@ export const browserApi = {
       options,
     );
   },
+
+  openAiPopup(
+    url?: string,
+    options?: InvokeOptions<import('../../../shared/types/ipc').AiPopupSessionDto>,
+  ) {
+    return invokeCommand<import('../../../shared/types/ipc').AiPopupSessionDto>(
+      'browser_open_ai_popup',
+      { url },
+      options,
+    );
+  },
+
+  closeAiPopup(options?: InvokeOptions<BrowserSuccessResponse>) {
+    return invokeCommand<BrowserSuccessResponse>('browser_close_ai_popup', undefined, options);
+  },
+
+  promoteAiPopup(options?: InvokeOptions<BrowserActivateTabResponse>) {
+    return invokeCommand<BrowserActivateTabResponse>(
+      'browser_promote_ai_popup',
+      undefined,
+      options,
+    );
+  },
+
+  getAiPopupState(
+    options?: InvokeOptions<import('../../../shared/types/ipc').AiPopupSessionDto | null>,
+  ) {
+    return invokeCommand<import('../../../shared/types/ipc').AiPopupSessionDto | null>(
+      'browser_get_ai_popup_state',
+      undefined,
+      options,
+    );
+  },
 };

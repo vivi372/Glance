@@ -62,6 +62,14 @@ impl BrowserService {
     pub async fn close_tab(&self, tab_id: &str) -> AppResult<Option<String>> {
         self.cancel_navigation_timeout(tab_id);
         self.cancel_deferred_reveal_if_matches(Some(tab_id));
+        if let Ok(mut guard) = self.state.lock() {
+            guard.translated_tabs.remove(tab_id);
+        }
+        if let Ok(guard) = self.translate_cancel_cb.read() {
+            if let Some(cb) = guard.as_ref() {
+                cb(tab_id);
+            }
+        }
         let (closed, next_id) = self.repo.delete_tab_and_pick_next(tab_id).await?;
         let _ = self.webview.destroy_webview(tab_id).await;
         if let Ok(mut thumbs) = self.thumbnails.lock() {
@@ -847,6 +855,56 @@ impl BrowserService {
                 handle.abort();
             }
         }
+    }
+
+    pub async fn import_browser_data(
+        &self,
+        input: crate::domains::browser::importer::BrowserImportRequest,
+    ) -> AppResult<crate::domains::browser::importer::BrowserImportResult> {
+        let local_app_data = std::env::var_os("LOCALAPPDATA")
+            .ok_or_else(|| AppError::internal_toast("로컬 앱 데이터 경로를 찾을 수 없습니다."))?;
+        self.import_browser_data_from_base(Path::new(&local_app_data), input)
+            .await
+    }
+
+    pub async fn import_browser_data_from_base(
+        &self,
+        local_app_data: &Path,
+        input: crate::domains::browser::importer::BrowserImportRequest,
+    ) -> AppResult<crate::domains::browser::importer::BrowserImportResult> {
+        use crate::domains::browser::importer::{
+            parse_chromium_bookmarks, read_chromium_history_file, resolve_profile_path,
+            BrowserImportResult,
+        };
+
+        let profile_path =
+            resolve_profile_path(local_app_data, &input.browser_id, &input.profile_dir)?;
+        let mut result = BrowserImportResult::default();
+
+        if input.import_bookmarks {
+            let bookmarks_path = profile_path.join("Bookmarks");
+            if bookmarks_path.is_file() {
+                let raw = std::fs::read_to_string(&bookmarks_path).map_err(|_| {
+                    AppError::internal_toast("북마크 파일을 읽을 수 없습니다.")
+                })?;
+                let parsed = parse_chromium_bookmarks(&raw)?;
+                let (imported, skipped) = self.repo.import_bookmarks_bulk(&parsed).await?;
+                result.bookmarks_imported = imported;
+                result.bookmarks_skipped = skipped;
+            }
+        }
+
+        if input.import_history {
+            let history_path = profile_path.join("History");
+            if history_path.is_file() {
+                let items = read_chromium_history_file(&history_path).await?;
+                let (imported, skipped) = self.repo.import_history_bulk(&items).await?;
+                result.history_imported = imported;
+                result.history_skipped = skipped;
+            }
+        }
+
+        Ok(result)
     }
 }
 

@@ -113,6 +113,38 @@ describe('hitl lifecycle integration', () => {
     expect(useHitlStore.getState().webviewState).toBe('Idle');
     expect(useHitlStore.getState().activeTabId).toBeNull();
 
+    // ai-popup-* 및 routeToOverlay=true 이벤트는 main hitlStore로 유입되지 않아야 한다
+    await act(async () => {
+      handlers['ai:status_changed']?.({
+        taskId: 'task-popup',
+        sessionId: 'sess-1',
+        tabId: 'ai-popup-123',
+        overlayState: 'StatusBar',
+        webviewState: 'Acting',
+      });
+      handlers['ai:cursor_moved']?.({
+        taskId: 'task-popup',
+        tabId: 'ai-popup-123',
+        x: 50,
+        y: 60,
+        actionType: 'move',
+      });
+      handlers['hitl:approval_requested']?.({
+        taskId: 'task-popup',
+        actionId: 'act-popup',
+        tabId: 'ai-popup-123',
+        toolName: 'click_element',
+        targetTag: 'button',
+        targetLabel: '결제',
+        cursorCoord: { x: 50, y: 60 },
+        forcedBySecurity: true,
+        routeToOverlay: true,
+      });
+    });
+    expect(useHitlStore.getState().webviewState).toBe('Idle');
+    expect(useHitlStore.getState().cursor).toBeNull();
+    expect(useHitlStore.getState().pendingApproval).toBeNull();
+
     await act(async () => {
       root.unmount();
     });

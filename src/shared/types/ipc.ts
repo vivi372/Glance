@@ -22,6 +22,29 @@ export type SitePermissionType = 'camera' | 'microphone' | 'geolocation' | 'noti
 /** OS 장치 권한 결정 */
 export type SitePermissionDecision = 'allow' | 'deny';
 
+export interface ImportSourceDto {
+  browserId: string;
+  browserName: string;
+  profileDir: string;
+  profileName: string;
+  hasBookmarks: boolean;
+  hasHistory: boolean;
+}
+
+export interface BrowserImportRequest {
+  browserId: string;
+  profileDir: string;
+  importBookmarks: boolean;
+  importHistory: boolean;
+}
+
+export interface BrowserImportResult {
+  bookmarksImported: number;
+  bookmarksSkipped: number;
+  historyImported: number;
+  historySkipped: number;
+}
+
 /** 자격 증명 저장 백엔드 */
 export type StorageBackend = 'credential_manager' | 'encrypted_file';
 
@@ -487,6 +510,7 @@ export interface AiSendMessageRequest {
   skipInterview?: boolean;
   planMode?: boolean;
   skillSlug?: string;
+  usePopup?: boolean;
 }
 
 export interface AiSendMessageResponse {
@@ -687,6 +711,21 @@ export interface HitlApprovalRequestedPayload {
   inputValue?: string;
   forcedBySecurity: boolean;
   securityReason?: string;
+  riskTier?: string;
+  routeToOverlay?: boolean;
+}
+
+export interface AiPopupSessionDto {
+  popupWebviewId: string;
+  url: string;
+  title: string;
+}
+
+export interface AiPopupChangedPayload {
+  open: boolean;
+  popupWebviewId?: string;
+  url?: string;
+  title?: string;
 }
 
 export interface HitlAbortedByUserPayload {

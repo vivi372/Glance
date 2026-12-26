@@ -42,6 +42,26 @@ pub(super) struct PipelineDeps {
 }
 
 pub(super) async fn find_tab_meta(browser: &BrowserService, tab_id: &str) -> AppResult<Option<TabDto>> {
+    if tab_id.starts_with("ai-popup-") {
+        if let Some(sess) = browser.get_ai_popup_state() {
+            if sess.popup_webview_id == tab_id {
+                return Ok(Some(TabDto {
+                    id: sess.popup_webview_id,
+                    group_id: None,
+                    url: sess.url,
+                    title: sess.title,
+                    order_index: 0,
+                    is_active: true,
+                    is_sleeping: false,
+                    is_pinned: false,
+                    is_muted: false,
+                    last_active_at: String::new(),
+                    created_at: String::new(),
+                    updated_at: String::new(),
+                }));
+            }
+        }
+    }
     let (tabs, _, _) = browser.get_tabs().await?;
     Ok(tabs.into_iter().find(|t| t.id == tab_id))
 }
@@ -164,8 +184,12 @@ pub(super) async fn run_task_pipeline(
         .await
         .map(|(t, _, _)| t)
         .unwrap_or_default();
+    let primary_tab = find_tab_meta(&deps.browser, &req.tab_id)
+        .await
+        .ok()
+        .flatten();
 
-    if let Some(main_tab) = all_tabs.iter().find(|t| t.id == req.tab_id) {
+    if let Some(main_tab) = primary_tab {
         // 1단계 0바이트 선검사: URL/도메인만으로 차단/민감 판별 시 웹뷰 수집을 호출하지 않음
         match deps
             .security
@@ -240,15 +264,36 @@ pub(super) async fn run_task_pipeline(
             Ok(None) => {}
         }
 
-        let collected = deps
-            .context
-            .collect_tab_context(
-                &main_tab.id,
-                &main_tab.url,
-                &main_tab.title,
-                main_tab.is_sleeping,
-            )
-            .await;
+        let collected = if main_tab.url == "about:blank" {
+            CollectedTabContext {
+                tab_id: main_tab.id.clone(),
+                url: main_tab.url.clone(),
+                title: main_tab.title.clone(),
+                body_text: String::new(),
+                viewport_text: String::new(),
+                elements: Vec::new(),
+                has_sensitive_input: false,
+                is_visual_limit: false,
+                is_fallback_only: false,
+                blocked_cross_origin_frames: 0,
+                viewport_metrics: Some(crate::clients::webview::ViewportMetrics {
+                    viewport_css_w: 454.0 / 0.75,
+                    viewport_css_h: 558.0 / 0.75,
+                    dpr: 1.0,
+                }),
+                ready_state: Some("complete".to_string()),
+                qa_diagnostics: None,
+            }
+        } else {
+            deps.context
+                .collect_tab_context(
+                    &main_tab.id,
+                    &main_tab.url,
+                    &main_tab.title,
+                    main_tab.is_sleeping,
+                )
+                .await
+        };
 
         match deps
             .security

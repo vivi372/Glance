@@ -645,3 +645,67 @@ pub async fn browser_sync_dock_window(
     }
 }
 
+#[tauri::command]
+pub async fn browser_detect_import_sources(
+) -> AppResult<Vec<crate::domains::browser::importer::ImportSourceDto>> {
+    let trace_id = Uuid::new_v4().to_string();
+    let started = Instant::now();
+    let sources = crate::domains::browser::importer::detect_import_sources();
+    log_ipc_ok(
+        &trace_id,
+        "browser::controller",
+        "browser_detect_import_sources",
+        "{}",
+        &format!("count={}", sources.len()),
+        started.elapsed().as_millis(),
+    );
+    Ok(sources)
+}
+
+#[tauri::command]
+pub async fn browser_import_data(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    input: crate::domains::browser::importer::BrowserImportRequest,
+) -> AppResult<crate::domains::browser::importer::BrowserImportResult> {
+    let trace_id = Uuid::new_v4().to_string();
+    let started = Instant::now();
+    let params = format!(
+        "browserId={},profileDir={},bookmarks={},history={}",
+        input.browser_id, input.profile_dir, input.import_bookmarks, input.import_history
+    );
+    match state.browser.import_browser_data(input).await {
+        Ok(res) => {
+            if res.bookmarks_imported > 0 {
+                let _ = tauri::Emitter::emit(&app, "browser:bookmarks_changed", serde_json::json!({}));
+            }
+            log_ipc_ok(
+                &trace_id,
+                "browser::controller",
+                "browser_import_data",
+                &params,
+                &format!(
+                    "bm={}/{},hist={}/{}",
+                    res.bookmarks_imported,
+                    res.bookmarks_skipped,
+                    res.history_imported,
+                    res.history_skipped
+                ),
+                started.elapsed().as_millis(),
+            );
+            Ok(res)
+        }
+        Err(err) => {
+            log_ipc_err(
+                &trace_id,
+                "browser::controller",
+                "browser_import_data",
+                &params,
+                &err,
+                started.elapsed().as_millis(),
+            );
+            Err(err)
+        }
+    }
+}
+

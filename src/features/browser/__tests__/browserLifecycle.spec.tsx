@@ -10,6 +10,7 @@ import { AppShell } from '../../../AppShell';
 import { useDownloadsStore } from '../../downloads/store/downloadsStore';
 import { browserApi } from '../api/browserApi';
 import { FloatingDock } from '../components/FloatingDock';
+import { PaneContextMenu } from '../components/PaneContextMenu';
 import { useBrowserEvents } from '../hooks/useBrowserEvents';
 import { useViewportSync } from '../hooks/useViewportSync';
 import { useBrowserStore } from '../store/browserStore';
@@ -427,6 +428,45 @@ describe('browser lifecycle & AppShell DOM integration', () => {
       (btn) => btn.textContent?.trim() === '원문',
     );
     expect(originalBtn).toBeUndefined();
+
+    // 우클릭 컨텍스트 메뉴(PaneContextMenu)에서 번역 상태별 라벨 전환 및 onToggleTranslate 호출 확인
+    const ctxRoot = document.createElement('div');
+    container.appendChild(ctxRoot);
+    const ctxReactRoot = createRoot(ctxRoot);
+    await act(async () => {
+      ctxReactRoot.render(
+        <PaneContextMenu
+          pane="left"
+          tab={{ id: 'tab-1', url: 'https://glance.dev/docs', type: 'web', translated: true, canGoBack: false, canGoForward: false }}
+          contextMenu={{ pane: 'left', x: 40, y: 40, isOnImage: false }}
+          splitTabId={null}
+          readerTabId={null}
+          onDismiss={vi.fn()}
+          onShowToast={vi.fn()}
+          onRefresh={vi.fn()}
+          onNewTab={vi.fn()}
+          onOpenPreview={vi.fn()}
+          onToggleSplitMode={vi.fn()}
+          onToggleTranslate={onToggleTranslate}
+          onToggleReaderMode={vi.fn()}
+          onAskAi={vi.fn()}
+          onStartCapture={vi.fn()}
+          onOpenSettings={vi.fn()}
+        />,
+      );
+    });
+    const ctxTranslateBtn = ctxRoot.querySelector(
+      '[data-testid="context-menu-toggle-translate"]',
+    ) as HTMLButtonElement | null;
+    expect(ctxTranslateBtn?.textContent).toContain('원문 보기');
+    await act(async () => {
+      ctxTranslateBtn?.click();
+    });
+    expect(onToggleTranslate).toHaveBeenCalledWith('tab-1');
+    await act(async () => {
+      ctxReactRoot.unmount();
+    });
+    ctxRoot.remove();
 
     // Ctrl+L 로 독 확장 후 입력 시 onGetAutocomplete 호출 및 'Glance Docs' 렌더링 확인
     await act(async () => {

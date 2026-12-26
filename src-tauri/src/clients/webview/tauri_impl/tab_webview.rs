@@ -7,7 +7,7 @@ use super::capture::capture_region_jpeg_base64_with_mask;
 use super::scripts::{
     build_boost_injection_script, AGENT_CURSOR_HITL_SCRIPT_TEMPLATE,
     CONTEXT_COLLECT_SCRIPT_TEMPLATE, CONTEXT_MENU_SCRIPT_TEMPLATE,
-    SHORTCUT_FORWARD_SCRIPT_TEMPLATE,
+    PAGE_TRANSLATE_SCRIPT_TEMPLATE, SHORTCUT_FORWARD_SCRIPT_TEMPLATE,
 };
 use super::tab_requests::{handle_glance_cmd_navigation, handle_web_resource_request, NavCmdContext};
 use super::{offset_below_header, TauriWebviewController};
@@ -36,13 +36,29 @@ impl TauriWebviewController {
         bounds: ViewportBounds,
         visible: bool,
     ) -> AppResult<bool> {
-        let bounds = offset_below_header(bounds);
+        let is_ai_popup = webview_id.starts_with("ai-popup-");
+        let bounds = if is_ai_popup {
+            bounds
+        } else {
+            offset_below_header(bounds)
+        };
         let _create_guard = self.webview_create_lock.lock().await;
         if let Some(existing) = self.child_webview(webview_id) {
             let _ = existing.set_position(LogicalPosition::new(bounds.x, bounds.y));
             let _ = existing.set_size(LogicalSize::new(bounds.width, bounds.height));
+            if is_ai_popup {
+                let _ = existing.set_zoom(0.75);
+            }
             if visible {
                 let _ = existing.show();
+                if is_ai_popup {
+                    super::overlay_windows::apply_bottom_rounded_rgn(
+                        &self.app_handle,
+                        "ai_popup",
+                        webview_id,
+                        5.0,
+                    );
+                }
             } else {
                 let _ = existing.hide();
             }
@@ -51,7 +67,13 @@ impl TauriWebviewController {
 
         let parsed = Url::parse(url)
             .map_err(|_| AppError::browser_invalid_url("올바르지 않은 페이지 주소입니다."))?;
-        let main_win = self.main_window()?;
+        let parent_win = if is_ai_popup {
+            self.app_handle
+                .get_window("ai_popup")
+                .ok_or_else(|| AppError::internal_toast("AI 팝업 창을 찾을 수 없습니다."))?
+        } else {
+            self.main_window()?
+        };
 
         if let Ok(mut hosts) = self.tab_hosts.write() {
             hosts.insert(
@@ -65,7 +87,7 @@ impl TauriWebviewController {
         let initial_dark = initial_theme == "dark";
         let boost_script = build_boost_injection_script(&self.boosts);
         let init_script = format!(
-            "{}\n{}\n{}\n{}\n{}",
+            "{}\n{}\n{}\n{}\n{}\n{}",
             CONTEXT_MENU_SCRIPT_TEMPLATE
                 .replace("__GLANCE_CTX_TOKEN__", &ctx_token)
                 .replace("__GLANCE_THEME__", &initial_theme),
@@ -75,6 +97,7 @@ impl TauriWebviewController {
             AGENT_CURSOR_HITL_SCRIPT_TEMPLATE
                 .replace("__GLANCE_CTX_TOKEN__", &ctx_token)
                 .replace("__GLANCE_THEME__", &initial_theme),
+            PAGE_TRANSLATE_SCRIPT_TEMPLATE.replace("__GLANCE_CTX_TOKEN__", &ctx_token),
             SHORTCUT_FORWARD_SCRIPT_TEMPLATE.replace("__GLANCE_CTX_TOKEN__", &ctx_token),
             boost_script
         );
@@ -224,7 +247,7 @@ impl TauriWebviewController {
                 true
             });
 
-        let webview = main_win
+        let webview = parent_win
             .add_child(
                 builder,
                 LogicalPosition::new(bounds.x, bounds.y),
@@ -377,6 +400,25 @@ impl TauriWebviewController {
                                                             hooks.on_selection_asked(
                                                                 &tab_for_wm,
                                                                 text,
+                                                            );
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                            Some("glance-translate-batch") => {
+                                                if let Some(req_id) =
+                                                    v.get("requestId").and_then(|r| r.as_str())
+                                                {
+                                                    let items_val = v
+                                                        .get("items")
+                                                        .cloned()
+                                                        .unwrap_or(serde_json::Value::Array(vec![]));
+                                                    if let Ok(guard) = hooks_for_wm.read() {
+                                                        if let Some(hooks) = guard.as_ref() {
+                                                            hooks.on_translate_batch_requested(
+                                                                &tab_for_wm,
+                                                                req_id,
+                                                                items_val,
                                                             );
                                                         }
                                                     }
@@ -541,7 +583,7 @@ impl TauriWebviewController {
                                 })
                                 .unwrap_or(false);
 
-                            if tab_wv2.starts_with("preview-") {
+                            if tab_wv2.starts_with("preview-") || tab_wv2.starts_with("ai-popup-") {
                                 if is_oauth_popup_url(&url_str) {
                                     let _ = args.SetHandled(false);
                                 } else {
@@ -576,8 +618,19 @@ impl TauriWebviewController {
             });
         }
 
+        if is_ai_popup {
+            let _ = webview.set_zoom(0.75);
+        }
         if visible {
             let _ = webview.show();
+            if is_ai_popup {
+                super::overlay_windows::apply_bottom_rounded_rgn(
+                    &self.app_handle,
+                    "ai_popup",
+                    webview_id,
+                    5.0,
+                );
+            }
         } else {
             let _ = webview.hide();
         }

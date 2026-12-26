@@ -143,6 +143,7 @@
     [
       { action: 'ask_ai', label: 'AI에게 묻기', icon: 'messageSquare', requiresSelection: true },
       { action: 'region_capture', label: '영역 캡처해서 AI에게 묻기', icon: 'crop' },
+      { action: 'translate', label: '페이지 번역', icon: 'languages', isTranslateItem: true },
     ],
     [
       { action: 'save_image', label: '이미지 저장', icon: 'image', requiresImage: true },
@@ -491,7 +492,11 @@
           iconWrap.className = 'item-icon';
           iconWrap.appendChild(createIconSvg(item.icon));
           const labelSpan = document.createElement('span');
-          labelSpan.textContent = item.label;
+          labelSpan.textContent = item.isTranslateItem
+            ? window.__GLANCE_TRANSLATED__
+              ? '원문 보기'
+              : '페이지 번역'
+            : item.label;
           left.appendChild(iconWrap);
           left.appendChild(labelSpan);
           btn.appendChild(left);
