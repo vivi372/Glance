@@ -49,6 +49,14 @@ pub struct ScrollMetrics {
     pub new_content_loaded: bool,
 }
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum FailureKind {
+    ElementNotFound,
+    OccludedOrDisabled,
+    NoDomEffect,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct DomActionResult {
@@ -63,6 +71,12 @@ pub struct DomActionResult {
     pub y: Option<i32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scroll_metrics: Option<ScrollMetrics>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failure_kind: Option<FailureKind>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blocker_tag: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blocker_text: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
@@ -80,6 +94,8 @@ pub struct HitlPopoverRequest {
     pub forced_by_security: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub security_reason: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub risk_tier: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
@@ -120,6 +136,8 @@ pub struct RawDomElement {
     pub landmark: Option<String>,
     #[serde(default)]
     pub state: Option<String>,
+    #[serde(default)]
+    pub form_hint: Option<String>,
     #[serde(default)]
     pub bounds: Option<ElementBounds>,
 }
@@ -341,6 +359,27 @@ pub trait WebviewController: Send + Sync {
         action_type: &str,
         target_label: Option<&str>,
     ) -> AppResult<()>;
+    async fn show_ai_cursor_with_glow(
+        &self,
+        webview_id: &str,
+        x: i32,
+        y: i32,
+        action_type: &str,
+        target_label: Option<&str>,
+        _target_bounds: Option<ElementBounds>,
+        _plan_badge: Option<&str>,
+    ) -> AppResult<()> {
+        self.show_ai_cursor(webview_id, x, y, action_type, target_label)
+            .await
+    }
+    async fn update_ai_cursor_status(
+        &self,
+        _webview_id: &str,
+        _status_text: &str,
+        _plan_badge: Option<&str>,
+    ) -> AppResult<()> {
+        Ok(())
+    }
     async fn show_hitl_popover(
         &self,
         webview_id: &str,

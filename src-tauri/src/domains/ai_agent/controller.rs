@@ -23,6 +23,7 @@ pub struct AiGetActiveSessionResponse {
     pub session: ChatSessionDto,
     pub is_configured: bool,
     pub is_autonomous: bool,
+    pub execution_mode: crate::domains::security::service::ExecutionMode,
 }
 
 #[derive(Debug, Serialize)]
@@ -60,6 +61,7 @@ pub struct AiAbortResponse {
 #[serde(rename_all = "camelCase")]
 pub struct AiAutonomousResponse {
     pub enabled: bool,
+    pub execution_mode: crate::domains::security::service::ExecutionMode,
 }
 
 #[tauri::command]
@@ -101,10 +103,12 @@ pub async fn ai_get_active_session(
                 &format!("sessionId={},isConfigured={is_configured},isAutonomous={is_autonomous}", session.id),
                 started.elapsed().as_millis(),
             );
+            let execution_mode = state.ai_agent.current_execution_mode();
             Ok(AiGetActiveSessionResponse {
                 session,
                 is_configured,
                 is_autonomous,
+                execution_mode,
             })
         }
         Err(err) => {
@@ -274,14 +278,34 @@ pub async fn ai_abort_task(
 pub async fn ai_set_autonomous_mode(
     state: State<'_, AppState>,
     enabled: bool,
+    execution_mode: Option<crate::domains::security::service::ExecutionMode>,
 ) -> AppResult<AiAutonomousResponse> {
     let trace_id = Uuid::new_v4().to_string();
     let started = Instant::now();
-    let params = format!("enabled={enabled}");
-    match state.ai_agent.set_autonomous_mode(enabled).await {
-        Ok(enabled) => {
-            log_ipc_ok(&trace_id, "ai_agent::controller", "ai_set_autonomous_mode", &params, &format!("enabled={enabled}"), started.elapsed().as_millis());
-            Ok(AiAutonomousResponse { enabled })
+    let target_mode = execution_mode.unwrap_or(if enabled {
+        crate::domains::security::service::ExecutionMode::Autonomous
+    } else {
+        crate::domains::security::service::ExecutionMode::Confirm
+    });
+    let params = format!("enabled={enabled},executionMode={target_mode:?}");
+    match state.ai_agent.set_execution_mode(target_mode).await {
+        Ok(mode) => {
+            let eff_enabled = !matches!(
+                mode,
+                crate::domains::security::service::ExecutionMode::Confirm
+            );
+            log_ipc_ok(
+                &trace_id,
+                "ai_agent::controller",
+                "ai_set_autonomous_mode",
+                &params,
+                &format!("enabled={eff_enabled},executionMode={mode:?}"),
+                started.elapsed().as_millis(),
+            );
+            Ok(AiAutonomousResponse {
+                enabled: eff_enabled,
+                execution_mode: mode,
+            })
         }
         Err(err) => {
             log_ipc_err(&trace_id, "ai_agent::controller", "ai_set_autonomous_mode", &params, &err, started.elapsed().as_millis());

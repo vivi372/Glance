@@ -2036,3 +2036,150 @@ async fn allowed_tabs_계보_switch_tab_왕복_및_외부도메인_강제_hitl�
     assert_eq!(fb.as_deref(), Some(origin_tab.id.as_str()));
     assert_ne!(fb.as_deref(), Some(other_tab.id.as_str()));
 }
+
+#[test]
+fn task_budget_tracker가_실행_대기_hitl_및_하드컷을_독립_추적한다() {
+    use super::budget_tracker::TaskBudgetTracker;
+    let mut tracker = TaskBudgetTracker::with_limits(
+        Duration::from_secs(120),
+        Duration::from_secs(90),
+        Duration::from_secs(420),
+    );
+    tracker.record_wait_for_test(Duration::from_secs(90));
+    assert!(tracker.is_wait_exhausted());
+    assert!(!tracker.is_exec_exhausted());
+
+    tracker.record_hitl_for_test(Duration::from_secs(200));
+    assert!(!tracker.is_exec_exhausted());
+
+    tracker.record_exec_for_test(Duration::from_secs(120));
+    assert!(tracker.is_exec_exhausted());
+
+    let (e_ms, w_ms, h_ms) = tracker.snapshot_ms();
+    assert!(e_ms >= 120_000);
+    assert_eq!(w_ms, 90_000);
+    assert_eq!(h_ms, 200_000);
+}
+
+#[tokio::test]
+async fn risk_tier_3단계_분류와_3단_실행모드_및_no_dom_effect_안전가드를_검증한다() {
+    use crate::domains::security::service::{ExecutionMode, RiskTier, ToolGateDecision};
+    let Some(h) = setup_ai_harness(0).await else {
+        panic!("하네스 생성 실패");
+    };
+
+    // 1) 검색 <button type="submit"> Tier 2 완화 vs 일반 submit Tier 3
+    let search_submit = h
+        .security
+        .evaluate_tool_gate_tiered(
+            "click_element",
+            "검색",
+            None,
+            Some("https://example.com"),
+            false,
+            ExecutionMode::Autonomous,
+            false,
+            false,
+            Some("button"),
+            Some("submit"),
+            Some("role=search"),
+            &[],
+            None,
+        )
+        .await
+        .ok();
+    assert!(matches!(
+        search_submit,
+        Some(ref o) if o.tier == RiskTier::ReversibleWrite && matches!(o.decision, ToolGateDecision::Allowed)
+    ));
+
+    let pay_submit = h
+        .security
+        .evaluate_tool_gate_tiered(
+            "click_element",
+            "주문하기",
+            None,
+            Some("https://example.com"),
+            false,
+            ExecutionMode::Autonomous,
+            false,
+            false,
+            Some("button"),
+            Some("submit"),
+            None,
+            &[],
+            None,
+        )
+        .await
+        .ok();
+    assert!(matches!(
+        pay_submit,
+        Some(ref o) if o.tier == RiskTier::SensitiveWrite && matches!(o.decision, ToolGateDecision::RequireHitl { forced_by_security: true, .. })
+    ));
+
+    // 2) Confirm + 세션 토글: Tier 2 통과, Tier 3 강제 HITL 유지
+    let tier2_toggled = h
+        .security
+        .evaluate_tool_gate_tiered(
+            "type_text",
+            "검색어",
+            None,
+            Some("https://example.com"),
+            false,
+            ExecutionMode::Confirm,
+            true,
+            false,
+            Some("input"),
+            Some("text"),
+            None,
+            &[],
+            None,
+        )
+        .await
+        .ok();
+    assert!(matches!(
+        tier2_toggled,
+        Some(ref o) if matches!(o.decision, ToolGateDecision::Allowed)
+    ));
+
+    // 3) FullAutoAfk: Tier 3 자동 승인 + auto_approved_by_afk = true, 단 blocked_domains는 차단
+    let afk_tier3 = h
+        .security
+        .evaluate_tool_gate_tiered(
+            "click_element",
+            "결제하기",
+            None,
+            Some("https://example.com"),
+            false,
+            ExecutionMode::FullAutoAfk,
+            false,
+            false,
+            Some("button"),
+            Some("submit"),
+            None,
+            &[],
+            None,
+        )
+        .await
+        .ok();
+    assert!(matches!(
+        afk_tier3,
+        Some(ref o) if o.auto_approved_by_afk && matches!(o.decision, ToolGateDecision::Allowed)
+    ));
+
+    // 4) NoDomEffect 안전장치: Tier 3 및 체크박스·제출 버튼 재클릭 금지
+    let checkbox_el = crate::clients::webview::RawDomElement {
+        ai_id: "ai-cb".to_string(),
+        tag: "input".to_string(),
+        input_type: Some("checkbox".to_string()),
+        ..Default::default()
+    };
+    assert!(super::tool_loop::is_no_dom_effect_reclick_forbidden(
+        RiskTier::ReversibleWrite,
+        Some(&checkbox_el)
+    ));
+    assert!(super::tool_loop::is_no_dom_effect_reclick_forbidden(
+        RiskTier::SensitiveWrite,
+        None
+    ));
+}

@@ -1,4 +1,5 @@
 use regex::Regex;
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::Mutex;
 use url::Url;
@@ -299,6 +300,49 @@ impl SecurityService {
         allowed_tab_ids: &[String],
         target_tab_id: Option<&str>,
     ) -> AppResult<ToolGateDecision> {
+        let mode = if autonomous_mode {
+            ExecutionMode::Autonomous
+        } else {
+            ExecutionMode::Confirm
+        };
+        let out = self
+            .evaluate_tool_gate_tiered(
+                tool_name,
+                target_label,
+                url,
+                current_page_url,
+                is_coordinate_click,
+                mode,
+                false,
+                false,
+                None,
+                None,
+                None,
+                allowed_tab_ids,
+                target_tab_id,
+            )
+            .await?;
+        Ok(out.decision)
+    }
+
+    /// 3단계 위험도(Tier 1/2/3) + 3단 실행 모드(Confirm/Autonomous/FullAutoAfk) + 세션 토글을 종합 판정합니다.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn evaluate_tool_gate_tiered(
+        &self,
+        tool_name: &str,
+        target_label: &str,
+        url: Option<&str>,
+        current_page_url: Option<&str>,
+        is_coordinate_click: bool,
+        execution_mode: ExecutionMode,
+        session_auto_approve_reversible: bool,
+        is_external_derived_tab: bool,
+        target_tag: Option<&str>,
+        target_input_type: Option<&str>,
+        target_form_hint: Option<&str>,
+        allowed_tab_ids: &[String],
+        target_tab_id: Option<&str>,
+    ) -> AppResult<ToolGateOutcome> {
         const ALLOWED_TOOLS: &[&str] = &[
             "navigate",
             "open_new_tab",
@@ -331,30 +375,35 @@ impl SecurityService {
         if let Some(u) = url.filter(|s| !s.trim().is_empty()) {
             self.ensure_not_blocked_domain(u).await?;
 
-            // 무단 외부 도메인 이동 감지
             if matches!(tool_name, "navigate" | "open_new_tab") {
                 if let (Some(curr), Ok(dest_url)) = (current_page_url, Url::parse(u)) {
                     if let Ok(curr_url) = Url::parse(curr) {
                         let curr_host = curr_url.host_str().unwrap_or_default().to_ascii_lowercase();
                         let dest_host = dest_url.host_str().unwrap_or_default().to_ascii_lowercase();
                         if !curr_host.is_empty() && !dest_host.is_empty() && curr_host != dest_host {
-                            return Ok(ToolGateDecision::RequireHitl {
-                                forced_by_security: true,
-                                security_reason: Some(
-                                    "외부 도메인으로 이동하는 동작이 감지되어 사용자 승인이 필요합니다."
-                                        .to_string(),
-                                ),
-                            });
+                            return Ok(resolve_tier3_outcome(
+                                execution_mode,
+                                "외부 도메인으로 이동하는 동작이 감지되어 사용자 승인이 필요합니다.",
+                            ));
                         }
                     }
                 }
             }
         }
 
+        if is_external_derived_tab
+            && matches!(tool_name, "click_element" | "type_text" | "select_option")
+        {
+            return Ok(resolve_tier3_outcome(
+                execution_mode,
+                "외부 도메인 파생 탭에서의 조작 동작은 사용자 승인이 필요합니다.",
+            ));
+        }
+
         let lower_label = target_label.to_ascii_lowercase();
         let lower_url = url.unwrap_or("").to_ascii_lowercase();
+        let lower_form = target_form_hint.unwrap_or("").to_ascii_lowercase();
 
-        // 4단계 금전·불가역 액션 패턴
         const IRREVERSIBLE_KEYWORDS: &[&str] = &[
             "결제",
             "송금",
@@ -369,20 +418,18 @@ impl SecurityService {
             "delete account",
             "transfer",
         ];
-        if IRREVERSIBLE_KEYWORDS
-            .iter()
-            .any(|kw| lower_label.contains(kw) || target_label.contains(kw) || lower_url.contains(kw))
-        {
-            return Ok(ToolGateDecision::RequireHitl {
-                forced_by_security: true,
-                security_reason: Some(
-                    "금전 또는 되돌릴 수 없는 동작이 감지되어 사용자 승인이 필요합니다."
-                        .to_string(),
-                ),
-            });
+        if IRREVERSIBLE_KEYWORDS.iter().any(|kw| {
+            lower_label.contains(kw)
+                || target_label.contains(kw)
+                || lower_url.contains(kw)
+                || lower_form.contains(kw)
+        }) {
+            return Ok(resolve_tier3_outcome(
+                execution_mode,
+                "금전 또는 되돌릴 수 없는 동작이 감지되어 사용자 승인이 필요합니다.",
+            ));
         }
 
-        // 프롬프트 인젝션 / URL 쿼리 민감 정보 유출 패턴
         const INJECTION_OR_EXFIL_PATTERNS: &[&str] = &[
             "ignore previous instructions",
             "system prompt",
@@ -394,37 +441,145 @@ impl SecurityService {
             .iter()
             .any(|pat| lower_label.contains(pat) || lower_url.contains(pat))
         {
-            return Ok(ToolGateDecision::RequireHitl {
-                forced_by_security: true,
-                security_reason: Some(
-                    "비정상적인 명령 또는 정보 유출 위험이 감지되어 사용자 승인이 필요합니다."
-                        .to_string(),
-                ),
-            });
+            return Ok(resolve_tier3_outcome(
+                execution_mode,
+                "비정상적인 명령 또는 정보 유출 위험이 감지되어 사용자 승인이 필요합니다.",
+            ));
         }
 
         if is_coordinate_click {
-            return Ok(ToolGateDecision::RequireHitl {
-                forced_by_security: true,
-                security_reason: Some(
-                    "화면 좌표 직접 클릭은 안전을 위해 사용자 승인이 필요합니다.".to_string(),
-                ),
+            return Ok(resolve_tier3_outcome(
+                execution_mode,
+                "화면 좌표 직접 클릭은 안전을 위해 사용자 승인이 필요합니다.",
+            ));
+        }
+
+        // Tier 1: 안전 읽기/탐색 도구
+        if matches!(
+            tool_name,
+            "read_page_text" | "scroll" | "wait_for" | "switch_tab" | "go_back"
+        ) {
+            return Ok(ToolGateOutcome {
+                decision: ToolGateDecision::Allowed,
+                tier: RiskTier::SafeRead,
+                auto_approved_by_afk: false,
             });
         }
 
+        // <button type="submit"> / <input type="submit"> 기본 Tier 3, 단 검색/필터/조회 맥락이면 Tier 2로 완화
+        let is_submit = target_input_type
+            .map(|t| t.eq_ignore_ascii_case("submit"))
+            .unwrap_or(false);
+        if is_submit
+            && tool_name == "click_element"
+            && !is_search_or_filter_submit(target_tag, target_label, target_form_hint, &lower_url)
+        {
+            return Ok(resolve_tier3_outcome(
+                execution_mode,
+                "폼 최종 제출 버튼 클릭은 안전을 위해 사용자 승인이 필요합니다.",
+            ));
+        }
+
+        // Tier 2: 가역적 조작 (검색/필터/입력/일반 클릭)
         let is_state_mutating = matches!(
             tool_name,
             "click_element" | "type_text" | "press_key" | "select_option"
         );
-        if is_state_mutating && !autonomous_mode {
-            return Ok(ToolGateDecision::RequireHitl {
-                forced_by_security: false,
-                security_reason: None,
+        if is_state_mutating {
+            let allow_tier2 = matches!(
+                execution_mode,
+                ExecutionMode::Autonomous | ExecutionMode::FullAutoAfk
+            ) || session_auto_approve_reversible;
+            if !allow_tier2 {
+                return Ok(ToolGateOutcome {
+                    decision: ToolGateDecision::RequireHitl {
+                        forced_by_security: false,
+                        security_reason: None,
+                    },
+                    tier: RiskTier::ReversibleWrite,
+                    auto_approved_by_afk: false,
+                });
+            }
+            return Ok(ToolGateOutcome {
+                decision: ToolGateDecision::Allowed,
+                tier: RiskTier::ReversibleWrite,
+                auto_approved_by_afk: matches!(execution_mode, ExecutionMode::FullAutoAfk),
             });
         }
 
-        Ok(ToolGateDecision::Allowed)
+        Ok(ToolGateOutcome {
+            decision: ToolGateDecision::Allowed,
+            tier: RiskTier::SafeRead,
+            auto_approved_by_afk: false,
+        })
     }
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum ExecutionMode {
+    #[default]
+    Confirm,
+    Autonomous,
+    FullAutoAfk,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RiskTier {
+    SafeRead,
+    ReversibleWrite,
+    SensitiveWrite,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ToolGateOutcome {
+    pub decision: ToolGateDecision,
+    pub tier: RiskTier,
+    pub auto_approved_by_afk: bool,
+}
+
+fn resolve_tier3_outcome(execution_mode: ExecutionMode, reason: &str) -> ToolGateOutcome {
+    if matches!(execution_mode, ExecutionMode::FullAutoAfk) {
+        return ToolGateOutcome {
+            decision: ToolGateDecision::Allowed,
+            tier: RiskTier::SensitiveWrite,
+            auto_approved_by_afk: true,
+        };
+    }
+    ToolGateOutcome {
+        decision: ToolGateDecision::RequireHitl {
+            forced_by_security: true,
+            security_reason: Some(reason.to_string()),
+        },
+        tier: RiskTier::SensitiveWrite,
+        auto_approved_by_afk: false,
+    }
+}
+
+fn is_search_or_filter_submit(
+    _target_tag: Option<&str>,
+    target_label: &str,
+    target_form_hint: Option<&str>,
+    lower_url: &str,
+) -> bool {
+    const SEARCH_KEYWORDS: &[&str] = &["검색", "search", "찾기", "조회", "필터", "filter"];
+    const SENSITIVE_GUARD: &[&str] = &[
+        "결제", "송금", "이체", "주문", "구매", "pay", "purchase", "checkout", "탈퇴", "삭제",
+        "delete", "계정", "비밀번호", "password", "login", "로그인", "회원가입", "signup",
+    ];
+    let combined = format!(
+        "{} {} {}",
+        target_label.to_ascii_lowercase(),
+        target_form_hint.unwrap_or("").to_ascii_lowercase(),
+        lower_url
+    );
+    let has_search = SEARCH_KEYWORDS
+        .iter()
+        .any(|kw| combined.contains(kw) || target_label.contains(kw));
+    let has_sensitive = SENSITIVE_GUARD
+        .iter()
+        .any(|kw| combined.contains(kw) || target_label.contains(kw));
+    has_search && !has_sensitive
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

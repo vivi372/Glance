@@ -462,10 +462,13 @@ export type OverlayState =
 
 export type WebviewActingState = 'Idle' | 'Acting' | 'HITL';
 
+export type ExecutionMode = 'confirm' | 'autonomous' | 'full_auto_afk';
+
 export interface AiGetActiveSessionResponse {
   session: ChatSessionDto;
   isConfigured: boolean;
   isAutonomous: boolean;
+  executionMode?: ExecutionMode;
 }
 
 export interface AiResetSessionResponse {
@@ -523,10 +526,12 @@ export interface AiAbortTaskResponse {
 
 export interface AiSetAutonomousModeRequest {
   enabled: boolean;
+  executionMode?: ExecutionMode;
 }
 
 export interface AiSetAutonomousModeResponse {
   enabled: boolean;
+  executionMode?: ExecutionMode;
 }
 
 export interface BrowserSelectionAskedPayload {

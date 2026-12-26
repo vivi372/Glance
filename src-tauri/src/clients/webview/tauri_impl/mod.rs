@@ -458,7 +458,39 @@ impl WebviewController for TauriWebviewController {
         action_type: &str,
         target_label: Option<&str>,
     ) -> AppResult<()> {
-        self.show_ai_cursor_impl(webview_id, x, y, action_type, target_label)
+        self.show_ai_cursor_impl(webview_id, x, y, action_type, target_label, None, None)
+            .await
+    }
+
+    async fn show_ai_cursor_with_glow(
+        &self,
+        webview_id: &str,
+        x: i32,
+        y: i32,
+        action_type: &str,
+        target_label: Option<&str>,
+        target_bounds: Option<crate::clients::webview::ElementBounds>,
+        plan_badge: Option<&str>,
+    ) -> AppResult<()> {
+        self.show_ai_cursor_impl(
+            webview_id,
+            x,
+            y,
+            action_type,
+            target_label,
+            target_bounds,
+            plan_badge,
+        )
+        .await
+    }
+
+    async fn update_ai_cursor_status(
+        &self,
+        webview_id: &str,
+        status_text: &str,
+        plan_badge: Option<&str>,
+    ) -> AppResult<()> {
+        self.update_ai_cursor_status_impl(webview_id, status_text, plan_badge)
             .await
     }
 

@@ -93,7 +93,7 @@ export const aiOverlayApi = {
   ) {
     return invokeCommand<AiSetAutonomousModeResponse>(
       'ai_set_autonomous_mode',
-      { enabled: req.enabled },
+      { enabled: req.enabled, executionMode: req.executionMode },
       options,
     );
   },

@@ -40,6 +40,7 @@ pub(super) const STATIC_SYSTEM_PREFIX: &str = r#"당신은 Glance 브라우저�
 - go_back: 현재 탭에서 이전 페이지 히스토리로 뒤로 이동 | args: {} (파생 탭에서 원본 탭 복귀 시에는 `go_back` 대신 `switch_tab` 사용)"#;
 pub(super) const CHUNK_FLUSH_MS: u64 = 40;
 pub(super) const MAX_NORMAL_STEPS: usize = 10;
+#[allow(dead_code)]
 pub(super) const NORMAL_TIMEOUT_SECS: u64 = 90;
 pub(super) const MAX_PLAN_STEPS: usize = 20;
 pub(super) const PLAN_TIMEOUT_SECS: u64 = 180;
@@ -384,6 +385,7 @@ pub struct HitlResolutionInput {
     pub decision: String,
     pub modified_text: Option<String>,
     pub reject_reason: Option<String>,
+    pub auto_approve_reversible: bool,
 }
 
 pub(super) struct TaskControlRegistry {
@@ -392,6 +394,7 @@ pub(super) struct TaskControlRegistry {
     pub(super) plan_waiters: Mutex<HashMap<String, oneshot::Sender<PlanResolution>>>,
     pub(super) hitl_waiters: Mutex<HashMap<String, (String, oneshot::Sender<HitlResolutionInput>)>>,
     pub(super) active_tab_by_task: Mutex<HashMap<String, String>>,
+    pub(super) execution_mode: Mutex<crate::domains::security::service::ExecutionMode>,
 }
 
 impl Default for TaskControlRegistry {
@@ -402,6 +405,7 @@ impl Default for TaskControlRegistry {
             plan_waiters: Mutex::new(HashMap::new()),
             hitl_waiters: Mutex::new(HashMap::new()),
             active_tab_by_task: Mutex::new(HashMap::new()),
+            execution_mode: Mutex::new(crate::domains::security::service::ExecutionMode::Confirm),
         }
     }
 }
@@ -500,6 +504,14 @@ impl AiAgentService {
     }
 
     pub async fn set_autonomous_mode(&self, enabled: bool) -> AppResult<bool> {
+        let mode = if enabled {
+            crate::domains::security::service::ExecutionMode::Autonomous
+        } else {
+            crate::domains::security::service::ExecutionMode::Confirm
+        };
+        if let Ok(mut guard) = self.controls.execution_mode.lock() {
+            *guard = mode;
+        }
         let updated = self
             .settings
             .update(AppSettingsPatch {
@@ -571,11 +583,17 @@ impl AiAgentService {
         modified_text: Option<String>,
         reject_reason: Option<String>,
     ) -> AppResult<bool> {
-        if !matches!(decision, "approve" | "reject") {
+        if !matches!(decision, "approve" | "approve_auto" | "reject") {
             return Err(AppError::ai_validation_failed(
                 "올바르지 않은 승인 결정입니다.",
             ));
         }
+        let auto_approve_reversible = decision == "approve_auto";
+        let normalized_decision = if auto_approve_reversible {
+            "approve"
+        } else {
+            decision
+        };
         let sender = {
             let mut guard = self
                 .controls
@@ -593,9 +611,10 @@ impl AiAgentService {
             Ok(tx
                 .send(HitlResolutionInput {
                     action_id: action_id.to_string(),
-                    decision: decision.to_string(),
+                    decision: normalized_decision.to_string(),
                     modified_text,
                     reject_reason,
+                    auto_approve_reversible,
                 })
                 .is_ok())
         } else {
@@ -611,6 +630,37 @@ impl AiAgentService {
         });
         let _ = self.webview.clear_ai_overlays(tab_id).await;
         let _ = self.abort_task(task_id).await;
+    }
+
+    /// 현재 실행 모드(`Confirm` | `Autonomous` | `FullAutoAfk`)를 조회합니다. (앱 재시작 시 항상 `Confirm` 초기화)
+    pub fn current_execution_mode(&self) -> crate::domains::security::service::ExecutionMode {
+        self.controls
+            .execution_mode
+            .lock()
+            .map(|g| *g)
+            .unwrap_or(crate::domains::security::service::ExecutionMode::Confirm)
+    }
+
+    /// 3단 실행 모드를 전환합니다. `FullAutoAfk`는 메모리에만 유지되어 재시작 시 `Confirm`으로 복원됩니다.
+    pub async fn set_execution_mode(
+        &self,
+        mode: crate::domains::security::service::ExecutionMode,
+    ) -> AppResult<crate::domains::security::service::ExecutionMode> {
+        if let Ok(mut guard) = self.controls.execution_mode.lock() {
+            *guard = mode;
+        }
+        let persist_auto = matches!(
+            mode,
+            crate::domains::security::service::ExecutionMode::Autonomous
+        );
+        let _ = self
+            .settings
+            .update(AppSettingsPatch {
+                autonomous_default: Some(persist_auto),
+                ..Default::default()
+            })
+            .await;
+        Ok(mode)
     }
 
     pub async fn abort_task(&self, task_id: &str) -> AppResult<bool> {
@@ -819,6 +869,7 @@ pub(super) struct TabLineage {
     pub is_external_domain: bool,
 }
 
+pub(super) mod budget_tracker;
 pub(super) mod coordinate_mapper;
 mod pipeline;
 mod tool_loop;

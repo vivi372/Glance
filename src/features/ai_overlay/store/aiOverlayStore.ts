@@ -9,6 +9,7 @@ import type {
   AiTaskFinishedPayload,
   AiToolStepPayload,
   ChatSessionDto,
+  ExecutionMode,
   OverlayState,
   WebviewActingState,
 } from '../../../shared/types/ipc';
@@ -24,6 +25,7 @@ export interface AiOverlayState {
   session: ChatSessionDto | null;
   isConfigured: boolean;
   isAutonomous: boolean;
+  executionMode: ExecutionMode;
   activeTaskId: string | null;
   activeTabId: string | null;
   overlayState: OverlayState;
@@ -76,7 +78,13 @@ export interface AiOverlayState {
   inlineApproval: any;
   errorOrAborted: any;
 
-  hydrateSession: (session: ChatSessionDto, isConfigured: boolean, isAutonomous: boolean) => void;
+  hydrateSession: (
+    session: ChatSessionDto,
+    isConfigured: boolean,
+    isAutonomous: boolean,
+    executionMode?: ExecutionMode,
+  ) => void;
+  setExecutionMode: (mode: ExecutionMode) => void;
   setAiStage: (stage: string) => void;
   setCmdAiMode: (enabled: boolean) => void;
   setAiSweepKey: (updater: number | ((prev: number) => number)) => void;
@@ -126,6 +134,7 @@ export const useAiOverlayStore = create<AiOverlayState>((set) => ({
   session: null,
   isConfigured: true,
   isAutonomous: false,
+  executionMode: 'confirm',
   activeTaskId: null,
   activeTabId: null,
   overlayState: 'Idle',
@@ -175,8 +184,15 @@ export const useAiOverlayStore = create<AiOverlayState>((set) => ({
   inlineApproval: null,
   errorOrAborted: null,
 
-  hydrateSession: (session, isConfigured, isAutonomous) =>
-    set({ session, isConfigured, isAutonomous }),
+  hydrateSession: (session, isConfigured, isAutonomous, executionMode) =>
+    set({
+      session,
+      isConfigured,
+      isAutonomous,
+      executionMode: executionMode ?? (isAutonomous ? 'autonomous' : 'confirm'),
+    }),
+  setExecutionMode: (executionMode) =>
+    set({ executionMode, isAutonomous: executionMode !== 'confirm' }),
   setAiStage: (aiStage) =>
     set((s) => (s.aiStage === aiStage ? s : { aiStage })),
   setCmdAiMode: (cmdAiMode) =>

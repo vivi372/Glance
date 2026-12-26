@@ -146,15 +146,49 @@ impl TauriWebviewController {
         y: i32,
         action_type: &str,
         target_label: Option<&str>,
+        target_bounds: Option<crate::clients::webview::ElementBounds>,
+        plan_badge: Option<&str>,
     ) -> AppResult<()> {
         if let Some(wv) = self.child_webview(webview_id) {
             let label_json = serde_json::to_string(&target_label).unwrap_or_else(|_| "null".into());
             let action_json =
                 serde_json::to_string(action_type).unwrap_or_else(|_| "\"move\"".into());
+            let bounds_json =
+                serde_json::to_string(&target_bounds).unwrap_or_else(|_| "null".into());
+            let badge_json = serde_json::to_string(&plan_badge).unwrap_or_else(|_| "null".into());
             let script = format!(
-                "window.__GLANCE_AGENT_API__?.showCursor?.({x}, {y}, {action_json}, {label_json});"
+                "window.__GLANCE_AGENT_API__?.showCursor?.({x}, {y}, {action_json}, {label_json}, {bounds_json}, {badge_json});"
             );
-            let _ = wv.eval(&script);
+            if let Err(err) = wv.eval(&script) {
+                crate::shared::logger::log_warn(
+                    webview_id,
+                    "clients::webview",
+                    &format!("AI 커서 표시 스크립트 실패(비차단): {err}"),
+                );
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) async fn update_ai_cursor_status_impl(
+        &self,
+        webview_id: &str,
+        status_text: &str,
+        plan_badge: Option<&str>,
+    ) -> AppResult<()> {
+        if let Some(wv) = self.child_webview(webview_id) {
+            let status_json = serde_json::to_string(status_text).unwrap_or_else(|_| "\"\"".into());
+            let badge_json = serde_json::to_string(&plan_badge).unwrap_or_else(|_| "null".into());
+            let script = format!(
+                "window.__GLANCE_AGENT_API__?.updateCursorStatus?.({status_json}, {badge_json});"
+            );
+            if let Err(err) = wv.eval(&script) {
+                crate::shared::logger::log_warn(
+                    webview_id,
+                    "clients::webview",
+                    &format!("AI 상태 칩 갱신 스크립트 실패(비차단): {err}"),
+                );
+            }
         }
         Ok(())
     }
