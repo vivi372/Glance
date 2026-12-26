@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { SkillDefinition } from '../../../shared/types/ipc';
 import {
   insertChipElementAtSelection,
   parseRichEditorElement,
@@ -15,6 +16,7 @@ interface UseAiRichEditorOptions {
   aiStage: string;
   cmdAiMode: boolean;
   tabs: MentionableTabItem[];
+  skills?: SkillDefinition[];
   setCmdAiMode: (v: boolean) => void;
   setAiSweepKey: (updater: (k: number) => number) => void;
   onClearCapturedClip: () => void;
@@ -27,6 +29,7 @@ export function useAiRichEditor({
   aiStage,
   cmdAiMode,
   tabs,
+  skills = [],
   setCmdAiMode,
   setAiSweepKey,
   onClearCapturedClip,
@@ -116,18 +119,41 @@ export function useAiRichEditor({
     const list: Array<{
       id: string;
       tabId?: string;
-      kind: 'plan' | 'tab';
+      kind: 'plan' | 'skill' | 'tab';
+      group: '명령' | '스킬' | '열린 탭';
       label: string;
       sub: string;
+      description?: string;
+      skillName?: string;
     }> = [];
     if (!q || 'plan'.includes(q) || '플랜'.includes(q)) {
       list.push({
         id: 'mention-plan',
         kind: 'plan',
+        group: '명령',
         label: 'plan',
         sub: '실행 전 단계별 계획 검토',
       });
     }
+    skills
+      .filter(
+        (s) =>
+          !q ||
+          s.slug.toLowerCase().includes(q) ||
+          s.name.toLowerCase().includes(q) ||
+          (s.description || '').toLowerCase().includes(q),
+      )
+      .forEach((s) => {
+        list.push({
+          id: `mention-skill-${s.id}`,
+          kind: 'skill',
+          group: '스킬',
+          label: s.slug,
+          sub: s.description || s.name,
+          description: s.description || s.name,
+          skillName: s.name,
+        });
+      });
     tabs
       .filter((t) => t.type !== 'settings' && t.type !== 'downloads')
       .filter(
@@ -141,12 +167,13 @@ export function useAiRichEditor({
           id: `mention-${t.id}`,
           tabId: t.id,
           kind: 'tab',
+          group: '열린 탭',
           label: t.domain || '',
           sub: t.title,
         });
       });
     return list;
-  }, [mentionFilter, tabs]);
+  }, [mentionFilter, skills, tabs]);
 
   useEffect(() => {
     setMentionSelectedIdx(0);

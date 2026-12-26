@@ -1,9 +1,11 @@
 import { useEffect } from 'react';
 import { listenEvent } from '../../../shared/api/tauriClient';
+import { skillsApi } from '../../../shared/api/skillsApi';
 import type {
   AiInterviewRequestedPayload,
   AiPlanProposedPayload,
   AiPlanStepUpdatedPayload,
+  AiSkillSaveRequestedPayload,
   AiStatusChangedPayload,
   AiStreamChunkPayload,
   AiTaskFinishedPayload,
@@ -23,6 +25,8 @@ export function useAiOverlayEvents(): void {
   const setOverlayState = useAiOverlayStore((s) => s.setOverlayState);
   const applyStatusChanged = useAiOverlayStore((s) => s.applyStatusChanged);
   const applyInterviewRequested = useAiOverlayStore((s) => s.applyInterviewRequested);
+  const applySkillSaveRequested = useAiOverlayStore((s) => s.applySkillSaveRequested);
+  const setSkills = useAiOverlayStore((s) => s.setSkills);
   const applyPlanProposed = useAiOverlayStore((s) => s.applyPlanProposed);
   const applyPlanStepUpdated = useAiOverlayStore((s) => s.applyPlanStepUpdated);
   const applyStreamChunk = useAiOverlayStore((s) => s.applyStreamChunk);
@@ -35,6 +39,13 @@ export function useAiOverlayEvents(): void {
     const unlisteners: Array<() => void> = [];
 
     const register = async () => {
+      void skillsApi
+        .listSkills({ suppressAutoFeedback: true })
+        .then((list) => {
+          if (!disposed) setSkills(list);
+        })
+        .catch(() => {});
+
       const fns = await Promise.all([
         listenEvent<BrowserSelectionAskedPayload>('browser:selection_asked', (p) => {
           setQuoteText(p.selectedText);
@@ -53,6 +64,17 @@ export function useAiOverlayEvents(): void {
         listenEvent<AiInterviewRequestedPayload>('ai:interview_requested', (p) =>
           applyInterviewRequested(p),
         ),
+        listenEvent<AiSkillSaveRequestedPayload>('ai:skill_save_requested', (p) =>
+          applySkillSaveRequested(p),
+        ),
+        listenEvent('skills:changed', () => {
+          void skillsApi
+            .listSkills({ suppressAutoFeedback: true })
+            .then((list) => {
+              if (!disposed) setSkills(list);
+            })
+            .catch(() => {});
+        }),
         listenEvent<AiPlanProposedPayload>('ai:plan_proposed', (p) =>
           applyPlanProposed(p.taskId, p.steps),
         ),

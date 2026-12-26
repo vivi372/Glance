@@ -16,6 +16,7 @@ use crate::domains::security::repository::SecurityRepository;
 use crate::domains::security::service::SecurityService;
 use crate::domains::settings::repository::SettingsRepository;
 use crate::domains::settings::service::SettingsService;
+use crate::domains::skills::service::SkillService;
 use crate::shared::db::init_in_memory_pool;
 use crate::shared::error::{AppError, AppResult};
 use async_trait::async_trait;
@@ -29,6 +30,7 @@ struct TestAiHarness {
     repo: Arc<AiAgentRepository>,
     browser_repo: BrowserRepository,
     security: Arc<SecurityService>,
+    skills: Arc<SkillService>,
     llm: Arc<MockLlmClient>,
     emitter: Arc<MockAiEventEmitter>,
     webview: Arc<MockWebviewController>,
@@ -51,6 +53,7 @@ async fn setup_ai_harness(delay_ms: u64) -> Option<TestAiHarness> {
         Arc::clone(&webview) as Arc<dyn WebviewController>,
     ));
     let security = Arc::new(SecurityService::new(SecurityRepository::new(pool.clone())));
+    let skills = Arc::new(SkillService::in_memory(Arc::clone(&security)));
     let keyring = Arc::new(InMemoryKeyringClient::new(StorageBackend::CredentialManager));
     let _ = keyring
         .save_secret("provider:google", "AIzaGoogleTestKey", "t")
@@ -76,6 +79,7 @@ async fn setup_ai_harness(delay_ms: u64) -> Option<TestAiHarness> {
         settings,
         context,
         Arc::clone(&security),
+        Arc::clone(&skills),
         keyring,
         Arc::clone(&llm) as Arc<dyn crate::clients::llm::LlmClient>,
         Arc::clone(&webview) as Arc<dyn WebviewController>,
@@ -87,6 +91,7 @@ async fn setup_ai_harness(delay_ms: u64) -> Option<TestAiHarness> {
         repo,
         browser_repo,
         security,
+        skills,
         llm,
         emitter,
         webview,
@@ -2182,4 +2187,248 @@ async fn risk_tier_3단계_분류와_3단_실행모드_및_no_dom_effect_안전�
         RiskTier::SensitiveWrite,
         None
     ));
+}
+
+#[tokio::test]
+async fn phase4_skill_service_crud_normalization_and_security() {
+    let Some(h) = setup_ai_harness(0).await else {
+        panic!("하네스 초기화 실패");
+    };
+    let tmp_path = std::env::temp_dir().join(format!(
+        "glance-skills-test-{}.json",
+        uuid::Uuid::new_v4()
+    ));
+    let persistent = SkillService::new(Some(tmp_path.clone()), Arc::clone(&h.security));
+
+    // 예약어 거부
+    let reserved = persistent
+        .upsert_skill(crate::domains::skills::service::UpsertSkillInput {
+            slug: "@plan".to_string(),
+            name: "예약어".to_string(),
+            prompt: "본문".to_string(),
+            ..Default::default()
+        })
+        .await;
+    assert!(reserved.is_err());
+
+    // 정규화 및 생성
+    let created = persistent
+        .upsert_skill(crate::domains::skills::service::UpsertSkillInput {
+            slug: "  @News Digest  ".to_string(),
+            name: "뉴스 요약".to_string(),
+            description: "오늘 뉴스 요약".to_string(),
+            prompt: "핵심 3줄 요약".to_string(),
+            target_urls: vec!["https://example.com".to_string()],
+            use_plan_mode: true,
+            ..Default::default()
+        })
+        .await;
+    let Ok(skill) = created else {
+        panic!("스킬 생성 실패");
+    };
+    assert_eq!(skill.slug, "news-digest");
+
+    // 대소문자 무시 중복 거부
+    let dup = persistent
+        .upsert_skill(crate::domains::skills::service::UpsertSkillInput {
+            slug: "NEWS-DIGEST".to_string(),
+            name: "중복".to_string(),
+            prompt: "본문".to_string(),
+            ..Default::default()
+        })
+        .await;
+    assert!(dup.is_err());
+
+    // 차단 도메인 거부
+    let _ = h.security.upsert_blocked_domain("blocked.example", true).await;
+    let blocked = persistent
+        .upsert_skill(crate::domains::skills::service::UpsertSkillInput {
+            slug: "blocked-skill".to_string(),
+            name: "차단".to_string(),
+            prompt: "본문".to_string(),
+            target_urls: vec!["https://blocked.example/path".to_string()],
+            ..Default::default()
+        })
+        .await;
+    assert!(blocked.is_err());
+
+    // 파일 영속화 복원 확인
+    let reloaded = SkillService::new(Some(tmp_path.clone()), Arc::clone(&h.security));
+    assert_eq!(reloaded.list_skills().len(), 1);
+    assert_eq!(reloaded.list_skills()[0].slug, "news-digest");
+    assert_eq!(reloaded.delete_skill(&skill.id), Ok(true));
+    let _ = std::fs::remove_file(tmp_path);
+}
+
+#[tokio::test]
+async fn phase4_skill_toc_and_get_skill_tier1_execution() {
+    let Some(h) = setup_ai_harness(0).await else {
+        panic!("하네스 초기화 실패");
+    };
+    let Ok(tab) = h.browser_repo.create_tab("https://example.com", "Example", true).await else {
+        panic!("탭 생성 실패");
+    };
+    let Ok(session) = h.repo.create_session(&tab.id).await else {
+        panic!("세션 생성 실패");
+    };
+    let _ = h
+        .skills
+        .upsert_skill(crate::domains::skills::service::UpsertSkillInput {
+            slug: "news-summary".to_string(),
+            name: "뉴스 요약".to_string(),
+            description: "헤드라인 3줄 요약".to_string(),
+            prompt: "UNIQUE_SKILL_BODY_SECRET_TEXT".to_string(),
+            ..Default::default()
+        })
+        .await;
+
+    h.llm.push_next_response(vec![
+        r#"{"tool":"get_skill","args":{"slug":"news-summary"}}"#.to_string(),
+    ]);
+    h.llm.push_next_response(vec![
+        r#"{"tool":"get_skill","args":{}}"#.to_string(),
+    ]);
+    h.llm.push_next_response(vec!["요약 완료했습니다.".to_string()]);
+
+    let Ok((_, _)) = h
+        .service
+        .send_message(SendMessageInput {
+            session_id: session.id,
+            tab_id: tab.id,
+            text: "내 뉴스 스킬 확인해 줘".to_string(),
+            skip_interview: Some(true),
+            ..Default::default()
+        })
+        .await
+    else {
+        panic!("전송 실패");
+    };
+    sleep(Duration::from_millis(350)).await;
+
+    let recorded = h.llm.recorded_inputs.lock().ok().map(|v| v.clone()).unwrap_or_default();
+    assert!(recorded.len() >= 2);
+    // 첫 요청에는 경량 목차만 들어가고 본문은 들어가지 않아야 함
+    let first_prompt = recorded[0]
+        .messages
+        .iter()
+        .map(|m| m.content.as_str())
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(first_prompt.contains("@news-summary"));
+    assert!(!first_prompt.contains("UNIQUE_SKILL_BODY_SECRET_TEXT"));
+
+    // Tier 1 자동 통과로 HITL 없이 두 번째 요청에 스킬 본문이 전달됨
+    assert!(h
+        .emitter
+        .hitl_approvals
+        .lock()
+        .ok()
+        .is_some_and(|v| v.is_empty()));
+    let second_prompt = recorded[1]
+        .messages
+        .iter()
+        .map(|m| m.content.as_str())
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(second_prompt.contains("UNIQUE_SKILL_BODY_SECRET_TEXT"));
+}
+
+#[tokio::test]
+async fn phase4_save_skill_requires_approval_even_in_full_auto_afk() {
+    let Some(h) = setup_ai_harness(0).await else {
+        panic!("하네스 초기화 실패");
+    };
+    let Ok(tab) = h.browser_repo.create_tab("https://example.com", "Example", true).await else {
+        panic!("탭 생성 실패");
+    };
+    let Ok(session) = h.repo.create_session(&tab.id).await else {
+        panic!("세션 생성 실패");
+    };
+    assert!(h
+        .service
+        .set_execution_mode(crate::domains::security::service::ExecutionMode::FullAutoAfk)
+        .await
+        .is_ok());
+
+    h.llm.push_next_response(vec![
+        r#"{"tool":"save_skill","args":{"slug":"auto-check","name":"자동 체크","description":"설명","prompt":"본문 지침"}}"#
+            .to_string(),
+    ]);
+    h.llm.push_next_response(vec!["스킬을 저장했습니다.".to_string()]);
+
+    let Ok((tid, _)) = h
+        .service
+        .send_message(SendMessageInput {
+            session_id: session.id,
+            tab_id: tab.id,
+            text: "이 작업 스킬로 저장해 줘".to_string(),
+            skip_interview: Some(true),
+            ..Default::default()
+        })
+        .await
+    else {
+        panic!("전송 실패");
+    };
+    sleep(Duration::from_millis(120)).await;
+
+    // 승인 전에는 저장되지 않아야 함
+    assert!(h.skills.list_skills().is_empty());
+    assert!(h
+        .emitter
+        .skill_save_requests
+        .lock()
+        .ok()
+        .is_some_and(|v| v.len() == 1 && v[0].slug == "auto-check"));
+
+    assert_eq!(h.service.resolve_skill_save(&tid, true).await, Ok(true));
+    sleep(Duration::from_millis(300)).await;
+    assert_eq!(h.skills.list_skills().len(), 1);
+    assert_eq!(h.skills.list_skills()[0].slug, "auto-check");
+}
+
+#[tokio::test]
+async fn phase4_skill_slug_execution_composes_prompt_and_opens_target_urls() {
+    let Some(h) = setup_ai_harness(0).await else {
+        panic!("하네스 초기화 실패");
+    };
+    let Ok(tab) = h.browser_repo.create_tab("https://example.com", "Example", true).await else {
+        panic!("탭 생성 실패");
+    };
+    let Ok(session) = h.repo.create_session(&tab.id).await else {
+        panic!("세션 생성 실패");
+    };
+    let _ = h
+        .skills
+        .upsert_skill(crate::domains::skills::service::UpsertSkillInput {
+            slug: "daily-brief".to_string(),
+            name: "데일리 브리핑".to_string(),
+            description: "대상 URL 열기 및 요약".to_string(),
+            prompt: "대상 페이지의 핵심만 3줄로 정리해 줘.".to_string(),
+            target_urls: vec!["https://example.com/brief".to_string()],
+            use_plan_mode: false,
+            ..Default::default()
+        })
+        .await;
+
+    h.llm.push_next_response(vec!["브리핑 완료입니다.".to_string()]);
+    let Ok((_, _)) = h
+        .service
+        .send_message(SendMessageInput {
+            session_id: session.id,
+            tab_id: tab.id,
+            text: "".to_string(),
+            skill_slug: Some("daily-brief".to_string()),
+            skip_interview: Some(true),
+            ..Default::default()
+        })
+        .await
+    else {
+        panic!("스킬 단독 실행 실패");
+    };
+    sleep(Duration::from_millis(300)).await;
+
+    let tabs = h.browser_repo.list_tabs().await.unwrap_or_default();
+    assert!(tabs.iter().any(|t| t.url == "https://example.com/brief"));
+    let updated = h.skills.get_by_slug("daily-brief");
+    assert_eq!(updated.map(|s| s.use_count), Some(1));
 }

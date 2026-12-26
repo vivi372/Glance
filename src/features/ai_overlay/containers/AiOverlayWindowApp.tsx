@@ -67,12 +67,15 @@ export function AiOverlayWindowApp() {
     StreamingOverlay: 'result',
     ErrorOrAborted: 'result',
   };
-  const aiStage = stageMap[aiOverlayState.overlayState] ?? 'closed';
+  const aiStage = aiOverlayState.pendingSkillSave
+    ? 'skill_save'
+    : (stageMap[aiOverlayState.overlayState] ?? 'closed');
   const hasAiReportOrProgress =
     aiStage === 'result' ||
     aiStage === 'status' ||
     aiStage === 'plan' ||
     aiStage === 'interview' ||
+    aiStage === 'skill_save' ||
     (cmdAiMode && Boolean(resultContent || errorOrAborted));
   const resultFocused = hasAiReportOrProgress ? aiOverlayState.isOverlayFocused : true;
 
@@ -458,7 +461,10 @@ export function AiOverlayWindowApp() {
         stoppedStepId: aiOverlayState.stoppedStepId,
         inlineError: aiOverlayState.inlineError,
         isOverlayFocused: aiOverlayState.isOverlayFocused,
+        skills: aiOverlayState.skills,
+        pendingSkillSave: aiOverlayState.pendingSkillSave,
         onSendMessage: (args) => void aiCommandBar.sendMessage(args),
+        onResolveSkillSave: (approved: boolean) => void aiCommandBar.resolveSkillSave(approved),
         onSubmitInterview: (answers) => void aiPlanAndInterview.submitInterview(answers),
         onResolvePlan: (action, selectedStepIds, revisionPrompt) => {
           if (action === 'execute') {
@@ -510,6 +516,7 @@ export function AiOverlayWindowApp() {
     aiStage,
     cmdAiMode,
     tabs,
+    skills: aiOverlayState.skills,
     setCmdAiMode,
     setAiSweepKey,
     onClearCapturedClip: () => {
@@ -577,7 +584,8 @@ export function AiOverlayWindowApp() {
       const rect = el.getBoundingClientRect();
       if (rect.width <= 0 || rect.height <= 0) return;
       const targetW = Math.ceil(rect.width + 112);
-      const targetH = Math.ceil(rect.height + 112);
+      const maxScreenH = Math.max(window.screen?.availHeight ?? 900, 720);
+      const targetH = Math.min(Math.ceil(rect.height + 112), maxScreenH);
       const seq = ++sizeSeq;
       void getCurrentWindow()
         .setSize(new LogicalSize(targetW, targetH))

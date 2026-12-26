@@ -147,6 +147,7 @@ pub async fn ai_send_message(
     use_vision: Option<bool>,
     skip_interview: Option<bool>,
     plan_mode: Option<bool>,
+    skill_slug: Option<String>,
 ) -> AppResult<AiSendMessageResponse> {
     let trace_id = Uuid::new_v4().to_string();
     let started = Instant::now();
@@ -169,6 +170,7 @@ pub async fn ai_send_message(
             use_vision,
             skip_interview,
             plan_mode,
+            skill_slug,
         })
         .await
     {
@@ -337,6 +339,41 @@ pub async fn hitl_resolve_action(
         }
         Err(err) => {
             log_ipc_err(&trace_id, "ai_agent::controller", "hitl_resolve_action", &params, &err, started.elapsed().as_millis());
+            Err(err)
+        }
+    }
+}
+
+#[tauri::command]
+pub async fn ai_resolve_skill_save(
+    state: State<'_, AppState>,
+    task_id: String,
+    approved: bool,
+) -> AppResult<AiAcceptedResponse> {
+    let trace_id = Uuid::new_v4().to_string();
+    let started = Instant::now();
+    let params = format!("taskId={task_id},approved={approved}");
+    match state.ai_agent.resolve_skill_save(&task_id, approved).await {
+        Ok(accepted) => {
+            log_ipc_ok(
+                &trace_id,
+                "ai_agent::controller",
+                "ai_resolve_skill_save",
+                &params,
+                &format!("accepted={accepted}"),
+                started.elapsed().as_millis(),
+            );
+            Ok(AiAcceptedResponse { accepted })
+        }
+        Err(err) => {
+            log_ipc_err(
+                &trace_id,
+                "ai_agent::controller",
+                "ai_resolve_skill_save",
+                &params,
+                &err,
+                started.elapsed().as_millis(),
+            );
             Err(err)
         }
     }

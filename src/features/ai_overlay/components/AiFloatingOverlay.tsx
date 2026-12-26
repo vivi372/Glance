@@ -90,7 +90,7 @@ export function AiFloatingOverlay({
   const [planReviseOpen, setPlanReviseOpen] = useState(false);
   const [planRevisePrompt, setPlanRevisePrompt] = useState('');
   const reportScrollRef = useRef<HTMLDivElement | null>(null);
-  const isAiBarActive = cmdAiMode || aiStage === 'result';
+  const isAiBarActive = cmdAiMode || aiStage === 'result' || aiStage === 'skill_save';
 
   useEffect(() => {
     if (reportScrollRef.current && aiStage === 'result') {
@@ -99,6 +99,8 @@ export function AiFloatingOverlay({
   }, [aiStage, resultContent]);
 
   const isTauriAi = Boolean(bindings?.isTauri && bindings?.aiOverlay);
+  const pendingSkillSave = isTauriAi ? bindings.aiOverlay.pendingSkillSave : null;
+  const onResolveSkillSave = isTauriAi ? bindings.aiOverlay.onResolveSkillSave : undefined;
   const activeInterviewQuestions =
     isTauriAi && bindings.aiOverlay.interviewQuestions?.length > 0
       ? bindings.aiOverlay.interviewQuestions
@@ -504,7 +506,7 @@ export function AiFloatingOverlay({
                       <div
                         ref={reportScrollRef}
                         data-testid="ai-integrated-report"
-                        className="px-3.5 py-2.5 max-h-[260px] overflow-y-auto border-b border-[var(--ring-subtle)] space-y-2 select-text"
+                        className="px-3.5 py-2.5 max-h-[400px] overflow-y-auto border-b border-[var(--ring-subtle)] space-y-2 select-text"
                       >
                         {resultContent.visionSwitched && (
                           <div className="text-[11px] font-medium text-[var(--text-muted)]">
@@ -604,50 +606,77 @@ export function AiFloatingOverlay({
                         className="min-h-[28px] max-h-[180px] overflow-y-auto text-[13.5px] leading-[1.6] text-[var(--text-primary)] focus:outline-none select-text whitespace-pre-wrap break-words"
                       />
 
-                      {/* @ 멘션 제미나이형 드롭다운 */}
+                      {/* @ 멘션 제미나이형 3그룹 드롭다운 */}
                       {mentionMenuOpen && mentionItems.length > 0 && (
                         <div
                           onMouseDown={(e) => e.preventDefault()}
-                          className="absolute left-3.5 top-full mt-1 z-50 w-72 p-1.5 rounded-xl bg-[var(--bg-surface)] ring-1 ring-inset ring-[var(--ring-subtle)] shadow-2xl space-y-0.5"
+                          data-testid="ai-mention-dropdown"
+                          className="absolute left-3.5 top-full mt-1 z-50 w-72 max-h-[280px] overflow-y-auto p-1.5 rounded-xl bg-[var(--bg-surface)] ring-1 ring-inset ring-[var(--ring-subtle)] shadow-2xl space-y-0.5"
                         >
-                          {mentionItems.map((m: any, idx: any) => (
-                            <button
-                              key={m.id}
-                              onMouseEnter={() => setMentionSelectedIdx(idx)}
-                              onClick={() => insertInlineChip(m.kind, m.label, m.tabId || '')}
-                              className={`w-full px-2.5 py-1.5 rounded-lg flex items-center justify-between gap-2 text-left transition-colors ${
-                                idx === mentionSelectedIdx
-                                  ? 'bg-[var(--bg-subtle)] text-[var(--text-primary)]'
-                                  : 'hover:bg-[var(--bg-subtle)]/60'
-                              }`}
-                            >
-                              <div className="min-w-0 flex items-center gap-2">
-                                {m.kind === 'plan' ? (
-                                  <ListChecks
-                                    className="w-3.5 h-3.5 text-[var(--accent-signal)] shrink-0"
-                                    strokeWidth={1.75}
-                                  />
-                                ) : (
-                                  <Globe
-                                    className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0"
-                                    strokeWidth={1.5}
-                                  />
+                          {mentionItems.map((m: any, idx: any) => {
+                            const showGroupHeader =
+                              idx === 0 || mentionItems[idx - 1]?.group !== m.group;
+                            const isPlan = m.kind === 'plan';
+                            const isSkill = m.kind === 'skill';
+                            const itemTitle = isSkill ? `@${m.label}` : m.label;
+                            return (
+                              <div key={m.id}>
+                                {showGroupHeader && m.group && (
+                                  <div className="px-2.5 pt-1.5 pb-0.5 text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                                    {m.group}
+                                  </div>
                                 )}
-                                <div className="min-w-0">
-                                  <div
-                                    className={`text-[12px] font-medium truncate ${
-                                      m.kind === 'plan' ? 'text-[var(--accent-signal)]' : ''
-                                    }`}
-                                  >
-                                    {m.label}
+                                <button
+                                  onMouseEnter={() => setMentionSelectedIdx(idx)}
+                                  onClick={() =>
+                                    insertInlineChip(
+                                      m.kind,
+                                      m.label,
+                                      m.description || m.tabId || '',
+                                    )
+                                  }
+                                  className={`w-full px-2.5 py-1.5 rounded-lg flex items-center justify-between gap-2 text-left transition-colors ${
+                                    idx === mentionSelectedIdx
+                                      ? 'bg-[var(--bg-subtle)] text-[var(--text-primary)]'
+                                      : 'hover:bg-[var(--bg-subtle)]/60'
+                                  }`}
+                                >
+                                  <div className="min-w-0 flex items-center gap-2">
+                                    {isPlan && (
+                                      <ListChecks
+                                        className="w-3.5 h-3.5 text-[var(--accent-signal)] shrink-0"
+                                        strokeWidth={1.75}
+                                      />
+                                    )}
+                                    {isSkill && (
+                                      <Sparkles
+                                        className="w-3.5 h-3.5 text-[var(--accent-signal)] shrink-0"
+                                        strokeWidth={1.75}
+                                      />
+                                    )}
+                                    {!isPlan && !isSkill && (
+                                      <Globe
+                                        className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0"
+                                        strokeWidth={1.5}
+                                      />
+                                    )}
+                                    <div className="min-w-0">
+                                      <div
+                                        className={`text-[12px] font-medium truncate ${
+                                          isPlan || isSkill ? 'text-[var(--accent-signal)]' : ''
+                                        }`}
+                                      >
+                                        {itemTitle}
+                                      </div>
+                                      <div className="text-[10.5px] text-[var(--text-muted)] truncate">
+                                        {m.sub}
+                                      </div>
+                                    </div>
                                   </div>
-                                  <div className="text-[10.5px] text-[var(--text-muted)] truncate">
-                                    {m.sub}
-                                  </div>
-                                </div>
+                                </button>
                               </div>
-                            </button>
-                          ))}
+                            );
+                          })}
                         </div>
                       )}
                     </div>
@@ -886,6 +915,79 @@ export function AiFloatingOverlay({
                       >
                         <span>실행</span>
                         <CornerDownLeft className="w-3 h-3 opacity-75" strokeWidth={1.75} />
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {/* (d) AI 스킬 저장 승인 카드 */}
+                {aiStage === 'skill_save' && pendingSkillSave && (
+                  <div
+                    data-testid="ai-skill-save-card"
+                    className="px-4 py-3.5 border-t border-[var(--ring-subtle)] bg-[var(--bg-sidebar)]/60 rounded-b-[10.5px] space-y-2.5"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="inline-flex items-center gap-1.5 text-[12px] font-semibold">
+                        <Sparkles className="w-3.5 h-3.5 text-[var(--accent-signal)]" strokeWidth={1.75} />
+                        <span>
+                          {pendingSkillSave.alreadyExists
+                            ? '기존 스킬 덮어쓰기 승인'
+                            : '새 스킬 저장 승인'}
+                        </span>
+                      </div>
+                      <span className="text-[11px] font-mono text-[var(--accent-signal)]">
+                        @{pendingSkillSave.slug}
+                      </span>
+                    </div>
+
+                    <div className="p-2.5 rounded-lg bg-[var(--bg-surface)] ring-1 ring-inset ring-[var(--ring-subtle)] space-y-1.5 max-h-[220px] overflow-y-auto select-text">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[12.5px] font-semibold text-[var(--text-primary)]">
+                          {pendingSkillSave.name}
+                        </span>
+                        {pendingSkillSave.usePlanMode && (
+                          <span className="px-1.5 py-0.5 rounded bg-[var(--accent-signal)]/10 text-[10px] font-medium text-[var(--accent-signal)]">
+                            @plan 기본
+                          </span>
+                        )}
+                      </div>
+                      {pendingSkillSave.description && (
+                        <div className="text-[11.5px] text-[var(--text-muted)]">
+                          {pendingSkillSave.description}
+                        </div>
+                      )}
+                      {pendingSkillSave.targetUrls?.length > 0 && (
+                        <div className="flex flex-wrap gap-1 pt-0.5">
+                          {pendingSkillSave.targetUrls.map((url: string) => (
+                            <span
+                              key={url}
+                              className="px-1.5 py-0.5 rounded bg-[var(--bg-subtle)] text-[10px] text-[var(--text-muted)] truncate max-w-[240px]"
+                            >
+                              {url}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                      <pre className="pt-1.5 border-t border-[var(--ring-subtle)] text-[11.5px] leading-relaxed text-[var(--text-primary)] whitespace-pre-wrap break-words font-sans">
+                        {pendingSkillSave.prompt}
+                      </pre>
+                    </div>
+
+                    <div className="flex items-center justify-end gap-2">
+                      <button
+                        type="button"
+                        onClick={() => onResolveSkillSave?.(false)}
+                        className="h-7 px-3 rounded-full text-[11.5px] font-medium text-[var(--text-muted)] hover:bg-[var(--bg-subtle)]"
+                      >
+                        취소
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onResolveSkillSave?.(true)}
+                        className="h-7 px-3.5 rounded-full bg-[var(--bg-dock)] text-[var(--text-on-dock)] text-[11.5px] font-medium inline-flex items-center gap-1"
+                      >
+                        <Check className="w-3 h-3" strokeWidth={2} />
+                        <span>{pendingSkillSave.alreadyExists ? '덮어쓰기 저장' : '저장'}</span>
                       </button>
                     </div>
                   </div>

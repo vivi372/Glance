@@ -55,6 +55,7 @@ export interface AiOverlayBindings {
     regionCropBase64?: string;
     mentionedTabIds?: string[];
     planMode?: boolean;
+    skillSlug?: string;
   }) => Promise<void> | void;
   onSubmitInterview: (answers: Record<string, string>) => Promise<void> | void;
   onResolvePlan: (
