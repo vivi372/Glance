@@ -27,15 +27,20 @@ export function useHitlEvents(): void {
     const register = async () => {
       const fns = await Promise.all([
         listenEvent<AiStatusChangedPayload>('ai:status_changed', (p) => {
+          if (p.tabId?.startsWith('ai-popup-')) return;
           setStatusState(p.tabId, p.webviewState);
           if (p.webviewState === 'Idle') {
             clearApprovalAndCursor();
           }
         }),
-        listenEvent<AiCursorMovedPayload>('ai:cursor_moved', (p) => applyCursorMoved(p)),
-        listenEvent<HitlApprovalRequestedPayload>('hitl:approval_requested', (p) =>
-          applyApprovalRequested(p),
-        ),
+        listenEvent<AiCursorMovedPayload>('ai:cursor_moved', (p) => {
+          if (p.tabId?.startsWith('ai-popup-')) return;
+          applyCursorMoved(p);
+        }),
+        listenEvent<HitlApprovalRequestedPayload>('hitl:approval_requested', (p) => {
+          if (p.routeToOverlay || p.tabId?.startsWith('ai-popup-')) return;
+          applyApprovalRequested(p);
+        }),
         listenEvent<HitlAbortedByUserPayload>('hitl:aborted_by_user', (p) =>
           clearApprovalAndCursor(p.trigger),
         ),
