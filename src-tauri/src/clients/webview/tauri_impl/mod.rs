@@ -103,7 +103,6 @@ pub struct TauriWebviewController {
         Arc<RwLock<HashMap<String, tokio::sync::oneshot::Sender<String>>>>,
     pub(super) tab_ctx_tokens: Arc<RwLock<HashMap<String, String>>>,
     pub(super) resolved_theme: Arc<RwLock<String>>,
-    pub(super) dark_mode_exceptions: Arc<RwLock<Vec<String>>>,
     pub(super) webview_create_lock: tokio::sync::Mutex<()>,
 }
 
@@ -122,7 +121,6 @@ impl TauriWebviewController {
             pending_html_collect: Arc::new(RwLock::new(HashMap::new())),
             tab_ctx_tokens: Arc::new(RwLock::new(HashMap::new())),
             resolved_theme: Arc::new(RwLock::new("light".to_string())),
-            dark_mode_exceptions: Arc::new(RwLock::new(Vec::new())),
             webview_create_lock: tokio::sync::Mutex::new(()),
         }
     }
@@ -144,11 +142,7 @@ impl TauriWebviewController {
         let script = format!(
             "window.__GLANCE_SET_THEME__ && window.__GLANCE_SET_THEME__('{safe_theme}');"
         );
-        let bg_color = if safe_theme == "dark" {
-            tauri::window::Color(20, 20, 19, 255)
-        } else {
-            tauri::window::Color(244, 244, 242, 255)
-        };
+        let bg_color = tauri::window::Color(255, 255, 255, 255);
         for (label, wv) in self.app_handle.webviews() {
             if matches!(
                 label.as_str(),
@@ -158,71 +152,7 @@ impl TauriWebviewController {
             }
             let _ = wv.set_background_color(Some(bg_color));
             let _ = wv.eval(&script);
-            let host = self
-                .tab_hosts
-                .read()
-                .ok()
-                .and_then(|g| g.get(&label).cloned())
-                .unwrap_or_default();
-            let excluded = self.is_host_dark_excluded(&host);
-            sync_webview_preferred_color_scheme(&wv, safe_theme == "dark" && !excluded);
-        }
-    }
-
-    pub(super) fn is_host_dark_excluded(&self, host: &str) -> bool {
-        let h = host.trim().to_ascii_lowercase();
-        if h.is_empty() {
-            return false;
-        }
-        self.dark_mode_exceptions
-            .read()
-            .map(|list| {
-                list.iter().any(|raw| {
-                    let p = raw.trim().to_ascii_lowercase();
-                    if p.is_empty() {
-                        return false;
-                    }
-                    if let Some(sub) = p.strip_prefix("*.") {
-                        h == sub || h.ends_with(&format!(".{sub}"))
-                    } else {
-                        h == p || h.ends_with(&format!(".{p}"))
-                    }
-                })
-            })
-            .unwrap_or(false)
-    }
-
-    /// 도메인별 다크 모드 예외 목록을 갱신하고 열린 모든 자식 웹뷰에 즉시 적용합니다.
-    pub fn apply_dark_mode_exceptions(&self, exceptions: &[String]) {
-        let normalized: Vec<String> = exceptions
-            .iter()
-            .map(|s| s.trim().to_ascii_lowercase())
-            .filter(|s| !s.is_empty())
-            .collect();
-        if let Ok(mut guard) = self.dark_mode_exceptions.write() {
-            *guard = normalized.clone();
-        }
-        let json = serde_json::to_string(&normalized).unwrap_or_else(|_| "[]".to_string());
-        let script = format!(
-            "window.__GLANCE_SET_DARK_MODE_EXCEPTIONS__ && window.__GLANCE_SET_DARK_MODE_EXCEPTIONS__({json});"
-        );
-        let is_dark = self.current_theme() == "dark";
-        for (label, wv) in self.app_handle.webviews() {
-            if matches!(
-                label.as_str(),
-                "main" | "dock" | "ai_overlay" | "split_bar_left" | "split_bar_right" | "fx_overlay"
-            ) {
-                continue;
-            }
-            let host = self
-                .tab_hosts
-                .read()
-                .ok()
-                .and_then(|g| g.get(&label).cloned())
-                .unwrap_or_default();
-            let excluded = self.is_host_dark_excluded(&host);
-            sync_webview_preferred_color_scheme(&wv, is_dark && !excluded);
-            let _ = wv.eval(&script);
+            sync_webview_preferred_color_scheme(&wv, safe_theme == "dark");
         }
     }
 

@@ -31,7 +31,6 @@ export interface AppSettingsDto {
   dockAutoHide: boolean;
   adblockEnabled: boolean;
   adblockExceptions: string[];
-  darkModeExceptions?: string[];
   autoSwitchVision: boolean;
   visionUseSameAsDefault: boolean;
   defaultSearchEngine: string;

@@ -5,7 +5,7 @@ use uuid::Uuid;
 
 use super::capture::capture_region_jpeg_base64_with_mask;
 use super::scripts::{
-    build_boost_injection_script, build_dark_mode_script, AGENT_CURSOR_HITL_SCRIPT_TEMPLATE,
+    build_boost_injection_script, AGENT_CURSOR_HITL_SCRIPT_TEMPLATE,
     CONTEXT_COLLECT_SCRIPT_TEMPLATE, CONTEXT_MENU_SCRIPT_TEMPLATE,
     SHORTCUT_FORWARD_SCRIPT_TEMPLATE,
 };
@@ -62,12 +62,10 @@ impl TauriWebviewController {
 
         let ctx_token = Uuid::new_v4().to_string();
         let initial_theme = self.current_theme();
-        let initial_dark_for_host =
-            initial_theme == "dark" && !self.is_host_dark_excluded(parsed.host_str().unwrap_or_default());
+        let initial_dark = initial_theme == "dark";
         let boost_script = build_boost_injection_script(&self.boosts);
-        let dark_mode_script = build_dark_mode_script(&initial_theme, &self.dark_mode_exceptions);
         let init_script = format!(
-            "{}\n{}\n{}\n{}\n{}\n{}",
+            "{}\n{}\n{}\n{}\n{}",
             CONTEXT_MENU_SCRIPT_TEMPLATE
                 .replace("__GLANCE_CTX_TOKEN__", &ctx_token)
                 .replace("__GLANCE_THEME__", &initial_theme),
@@ -78,8 +76,7 @@ impl TauriWebviewController {
                 .replace("__GLANCE_CTX_TOKEN__", &ctx_token)
                 .replace("__GLANCE_THEME__", &initial_theme),
             SHORTCUT_FORWARD_SCRIPT_TEMPLATE.replace("__GLANCE_CTX_TOKEN__", &ctx_token),
-            boost_script,
-            dark_mode_script
+            boost_script
         );
 
         if let Ok(mut tokens) = self.tab_ctx_tokens.write() {
@@ -120,11 +117,7 @@ impl TauriWebviewController {
         let tab_for_nav_done = webview_id.to_string();
         let hooks_for_dl = Arc::clone(&self.hooks);
         let tab_for_dl = webview_id.to_string();
-        let initial_bg = if self.current_theme() == "dark" {
-            tauri::window::Color(20, 20, 19, 255)
-        } else {
-            tauri::window::Color(244, 244, 242, 255)
-        };
+        let initial_bg = tauri::window::Color(255, 255, 255, 255);
 
         let builder = WebviewBuilder::new(webview_id, WebviewUrl::External(parsed))
             .background_color(initial_bg)
@@ -246,7 +239,7 @@ impl TauriWebviewController {
 
         #[cfg(windows)]
         {
-            super::sync_webview_preferred_color_scheme(&webview, initial_dark_for_host);
+            super::sync_webview_preferred_color_scheme(&webview, initial_dark);
             let _ = webview.with_webview(move |platform_wv| {
                 use webview2_com::Microsoft::Web::WebView2::Win32::{
                     ICoreWebView2NavigationCompletedEventArgs,

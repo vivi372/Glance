@@ -23,8 +23,6 @@ pub struct AppSettingsDto {
     pub dock_auto_hide: bool,
     pub adblock_enabled: bool,
     pub adblock_exceptions: Vec<String>,
-    #[serde(default)]
-    pub dark_mode_exceptions: Vec<String>,
     pub auto_switch_vision: bool,
     pub vision_use_same_as_default: bool,
     pub default_search_engine: String,
@@ -42,7 +40,6 @@ pub struct AppSettingsPatch {
     pub dock_auto_hide: Option<bool>,
     pub adblock_enabled: Option<bool>,
     pub adblock_exceptions: Option<Vec<String>>,
-    pub dark_mode_exceptions: Option<Vec<String>>,
     pub auto_switch_vision: Option<bool>,
     pub vision_use_same_as_default: Option<bool>,
     pub default_search_engine: Option<String>,
@@ -212,14 +209,6 @@ impl SettingsService {
         }
         if let Some(ref val) = patch.adblock_exceptions {
             self.upsert_json("adblock_exceptions", val).await?;
-        }
-        if let Some(ref val) = patch.dark_mode_exceptions {
-            let normalized: Vec<String> = val
-                .iter()
-                .map(|s| s.trim().to_ascii_lowercase())
-                .filter(|s| !s.is_empty())
-                .collect();
-            self.upsert_json("dark_mode_exceptions", &normalized).await?;
         }
         if let Some(val) = patch.auto_switch_vision {
             self.upsert_json("auto_switch_vision", &val).await?;
@@ -491,7 +480,6 @@ fn build_settings_dto(map: &HashMap<String, String>) -> AppSettingsDto {
         dock_auto_hide: parse_or_default(map, "dock_auto_hide", false),
         adblock_enabled: parse_or_default(map, "adblock_enabled", true),
         adblock_exceptions: parse_or_default(map, "adblock_exceptions", Vec::new()),
-        dark_mode_exceptions: parse_or_default(map, "dark_mode_exceptions", Vec::new()),
         auto_switch_vision: parse_or_default(map, "auto_switch_vision", true),
         vision_use_same_as_default: parse_or_default(map, "vision_use_same_as_default", true),
         default_search_engine: parse_or_default(map, "default_search_engine", "google".to_string()),

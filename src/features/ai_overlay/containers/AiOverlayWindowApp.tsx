@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { emit } from '@tauri-apps/api/event';
+import { emit, emitTo } from '@tauri-apps/api/event';
 import { getCurrentWindow, LogicalSize } from '@tauri-apps/api/window';
 import { listenEvent } from '../../../shared/api/tauriClient';
 import { launcherApi } from '../../../shared/api/launcherApi';
@@ -97,6 +97,7 @@ export function AiOverlayWindowApp() {
   const setResultFocused = useCallback(
     (focused: boolean) => {
       aiOverlayState.setOverlayFocused(focused);
+      void emitTo('main', 'ai:overlay_focus_sync', { focused }).catch(() => {});
     },
     [aiOverlayState.setOverlayFocused],
   );
@@ -208,6 +209,7 @@ export function AiOverlayWindowApp() {
     let unlistenTheme: (() => void) | undefined;
     let unlistenTab: (() => void) | undefined;
     let unlistenReader: (() => void) | undefined;
+    let unlistenSelectionAsked: (() => void) | undefined;
     let unlistenRegionCaptured: (() => void) | undefined;
     let unlistenShortcutForwarded: (() => void) | undefined;
     let unlistenCloseOverlay: (() => void) | undefined;
@@ -296,6 +298,19 @@ export function AiOverlayWindowApp() {
       else unlistenReader = fn;
     });
 
+    void listenEvent('browser:selection_asked', () => {
+      if (!cancelled) {
+        setCmdAiMode(true);
+        aiOverlayState.setOverlayFocused(true);
+        void aiOverlayApi
+          .setOverlayWindow({ mode: 'command_bar', opacity: 0.85 }, { suppressAutoFeedback: true })
+          .catch(() => {});
+      }
+    }).then((fn) => {
+      if (cancelled) fn();
+      else unlistenSelectionAsked = fn;
+    });
+
     void listenEvent('browser:region_captured', () => {
       if (!cancelled) {
         startingRegionCaptureRef.current = false;
@@ -351,6 +366,7 @@ export function AiOverlayWindowApp() {
       unlistenTheme?.();
       unlistenTab?.();
       unlistenReader?.();
+      unlistenSelectionAsked?.();
       unlistenRegionCaptured?.();
       unlistenShortcutForwarded?.();
       unlistenCloseOverlay?.();

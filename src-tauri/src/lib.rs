@@ -417,8 +417,6 @@ pub fn run() {
                     OsTheme::Light => "light",
                 };
                 webview_controller.apply_resolved_theme(theme_str);
-                webview_controller
-                    .apply_dark_mode_exceptions(&initial_settings.settings.dark_mode_exceptions);
             }
 
             spawn_theme_watcher(
@@ -1414,9 +1412,6 @@ fn spawn_theme_watcher(
                         OsTheme::Light => "light",
                     };
                     webview_controller.apply_resolved_theme(theme_str);
-                if let Ok(all) = settings.get_all().await {
-                    webview_controller.apply_dark_mode_exceptions(&all.settings.dark_mode_exceptions);
-                }
                 }
             }
         }
