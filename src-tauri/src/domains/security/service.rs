@@ -267,6 +267,25 @@ impl SecurityService {
         true
     }
 
+    /// 외부 도메인 파생 탭에서의 조작 동작(`click_element`, `type_text`, `select_option`) 시 자율 실행과 무관하게 4단계 강제 HITL을 발동합니다.
+    pub fn check_external_derived_tab_gate(
+        &self,
+        tool_name: &str,
+        is_external_derived_tab: bool,
+    ) -> Option<ToolGateDecision> {
+        if is_external_derived_tab
+            && matches!(tool_name, "click_element" | "type_text" | "select_option")
+        {
+            return Some(ToolGateDecision::RequireHitl {
+                forced_by_security: true,
+                security_reason: Some(
+                    "외부 도메인 파생 탭에서의 조작 동작은 사용자 승인이 필요합니다.".to_string(),
+                ),
+            });
+        }
+        None
+    }
+
     /// 2차 관문·4단계 보안: 도구 허용 목록, `@탭` 범위, 금지 동작, 금전/불가역/인젝션/무단 외부 도메인 이동 및 HITL 강제 여부를 판별합니다.
     #[allow(clippy::too_many_arguments)]
     pub async fn evaluate_tool_gate(
@@ -291,6 +310,7 @@ impl SecurityService {
             "scroll",
             "read_page_text",
             "wait_for",
+            "go_back",
         ];
 
         if !ALLOWED_TOOLS.contains(&tool_name) {

@@ -1834,3 +1834,169 @@ async fn read_page_text_3모드와_민감정보_마스킹이_정상_동작한다
     assert!(joined.contains("## iframe"));
     assert!(joined.contains("[ai-2] textbox \"iframe 입력\" (required)"));
 }
+
+#[tokio::test]
+async fn go_back_히스토리_없음과_qa_diagnostics_마스킹이_정상_동작한다() {
+    let Some(h) = setup_ai_harness(0).await else {
+        panic!("하네스 생성 실패");
+    };
+    let Ok((session, _, _)) = h.service.get_active_session().await else {
+        panic!("세션 조회 실패");
+    };
+    let Ok(tab) = h
+        .browser_repo
+        .create_tab("https://qa.example.com", "QA 페이지", true)
+        .await
+    else {
+        panic!("탭 생성 실패");
+    };
+
+    if let Ok(mut dom_map) = h.webview.mock_dom_by_tab.lock() {
+        dom_map.insert(
+            tab.id.clone(),
+            RawDomContext {
+                url: "https://qa.example.com".to_string(),
+                title: "QA 페이지".to_string(),
+                body_text: "QA 본문".to_string(),
+                qa_diagnostics: Some(crate::clients::webview::QaDiagnostics {
+                    console_errors: vec![crate::clients::webview::QaConsoleError {
+                        kind: "console.error".to_string(),
+                        message: "Token leaked: sk-secret-12345678901234567890".to_string(),
+                        source: Some("https://qa.example.com/app.js".to_string()),
+                    }],
+                    has_horizontal_overflow: true,
+                    viewport_width: 1280,
+                    scroll_width: 1440,
+                    overflow_elements: vec![crate::clients::webview::QaOverflowElement {
+                        tag: "div".to_string(),
+                        class_name: "wide-banner".to_string(),
+                        overflow_px: 160,
+                    }],
+                }),
+                ..Default::default()
+            },
+        );
+    }
+
+    h.llm.push_next_response(vec![r#"{"tool":"go_back","args":{}}"#.to_string()]);
+    h.llm.push_next_response(vec![
+        r#"{"tool":"read_page_text","args":{"mode":"qa_diagnostics"}}"#.to_string(),
+    ]);
+    h.llm.push_next_response(vec!["QA 진단 완료".to_string()]);
+
+    let Ok((_, _)) = h
+        .service
+        .send_message(SendMessageInput {
+            session_id: session.id.clone(),
+            tab_id: tab.id.clone(),
+            text: "뒤로가기 및 QA 진단 실행".to_string(),
+            skip_interview: Some(true),
+            ..Default::default()
+        })
+        .await
+    else {
+        panic!("메시지 전송 실패");
+    };
+    sleep(Duration::from_millis(250)).await;
+
+    let inputs = h.llm.recorded_inputs.lock().map(|g| g.clone()).unwrap_or_default();
+    let joined: String = inputs
+        .iter()
+        .flat_map(|i| i.messages.iter().map(|m| m.content.as_str()))
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(joined.contains("이전 페이지 히스토리가 없습니다"));
+    assert!(joined.contains("[qa_diagnostics]"));
+    assert!(joined.contains("[MASKED]"));
+    assert!(!joined.contains("sk-secret-12345678901234567890"));
+    assert!(joined.contains("wide-banner"));
+    assert!(joined.contains("overflowPx=160"));
+}
+
+#[tokio::test]
+async fn allowed_tabs_계보_switch_tab_왕복_및_외부도메인_강제_hitl을_검증한다() {
+    let Some(h) = setup_ai_harness(0).await else {
+        panic!("하네스 생성 실패");
+    };
+    let Ok((session, _, _)) = h.service.get_active_session().await else {
+        panic!("세션 조회 실패");
+    };
+    let Ok(origin_tab) = h
+        .browser_repo
+        .create_tab("https://app.example.com/start", "원본 탭", true)
+        .await
+    else {
+        panic!("원본 탭 생성 실패");
+    };
+
+    if let Ok(mut dom_map) = h.webview.mock_dom_by_tab.lock() {
+        dom_map.insert(
+            origin_tab.id.clone(),
+            RawDomContext {
+                url: "https://app.example.com/start".to_string(),
+                title: "원본 탭".to_string(),
+                body_text: "원본 본문".to_string(),
+                ..Default::default()
+            },
+        );
+    }
+
+    // open_new_tab으로 외부 도메인 파생 탭 생성 -> switch_tab으로 원본 탭 복귀
+    let origin_id = origin_tab.id.clone();
+    h.llm.push_next_response(vec![
+        r#"{"tool":"open_new_tab","args":{"url":"https://other.example.org/page"}}"#.to_string(),
+    ]);
+    h.llm.push_next_response(vec![
+        format!(r#"{{"tool":"switch_tab","args":{{"tabId":"{origin_id}"}}}}"#),
+    ]);
+    h.llm.push_next_response(vec!["왕복 완료".to_string()]);
+
+    let Ok((tid, _)) = h
+        .service
+        .send_message(SendMessageInput {
+            session_id: session.id.clone(),
+            tab_id: origin_tab.id.clone(),
+            text: "새 탭 열었다가 원본으로 돌아와줘".to_string(),
+            skip_interview: Some(true),
+            ..Default::default()
+        })
+        .await
+    else {
+        panic!("메시지 전송 실패");
+    };
+    sleep(Duration::from_millis(80)).await;
+    // 외부 도메인 open_new_tab 강제 HITL 승인
+    let aid = h
+        .emitter
+        .hitl_approvals
+        .lock()
+        .ok()
+        .and_then(|v| v.last().map(|a| a.action_id.clone()))
+        .unwrap_or_default();
+    if !aid.is_empty() {
+        let _ = h
+            .service
+            .resolve_hitl_action(&tid, &aid, "approve", None, None)
+            .await;
+    }
+    sleep(Duration::from_millis(250)).await;
+
+    let inputs = h.llm.recorded_inputs.lock().map(|g| g.clone()).unwrap_or_default();
+    let joined: String = inputs
+        .iter()
+        .flat_map(|i| i.messages.iter().map(|m| m.content.as_str()))
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(joined.contains("원본 탭 복귀 시 go_back 대신 switch_tab"));
+    assert!(joined.contains("탭 전환 완료"));
+
+    // SecurityService 외부 도메인 파생 탭 강제 HITL 단위 검증
+    assert!(h
+        .security
+        .check_external_derived_tab_gate("click_element", true)
+        .is_some());
+    assert!(h
+        .security
+        .check_external_derived_tab_gate("read_page_text", true)
+        .is_none());
+}

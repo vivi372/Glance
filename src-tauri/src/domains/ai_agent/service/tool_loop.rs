@@ -1,3 +1,4 @@
+use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 use tokio::sync::{oneshot, watch};
 use uuid::Uuid;
@@ -6,7 +7,7 @@ use super::coordinate_mapper::CoordinateMapper;
 use super::pipeline::{find_tab_meta, wait_cancel, PipelineDeps};
 use super::{
     emit_status, AiCursorMovedEvent, AiToolStepEvent, HitlApprovalRequestedEvent,
-    HitlResolutionInput, ParsedToolCall, DOM_STABILIZE_MS,
+    HitlResolutionInput, ParsedToolCall, TabLineage, DOM_STABILIZE_MS,
 };
 use crate::clients::webview::{DomActionRequest, HitlCursorCoord, HitlPopoverRequest, RawDomElement};
 use crate::domains::security::service::ToolGateDecision;
@@ -299,13 +300,281 @@ async fn run_dom_action_with_limits(
     outcome
 }
 
+fn extract_host_lower(url_str: &str) -> String {
+    url::Url::parse(url_str)
+        .ok()
+        .and_then(|u| u.host_str().map(|h| h.to_ascii_lowercase()))
+        .unwrap_or_default()
+}
+
+async fn format_allowed_tabs_summary(
+    deps: &PipelineDeps,
+    allowed_tabs: &HashMap<String, TabLineage>,
+    active_tab_id: &str,
+) -> String {
+    let tabs = deps
+        .browser
+        .get_tabs()
+        .await
+        .map(|(tabs, _, _)| tabs)
+        .unwrap_or_default();
+    let mut items = Vec::new();
+    for (id, lineage) in allowed_tabs {
+        let title = tabs
+            .iter()
+            .find(|t| t.id == *id)
+            .map(|t| t.title.as_str())
+            .unwrap_or("(제목 없음)");
+        let active_flag = id == active_tab_id;
+        let parent_str = lineage.parent_tab_id.as_deref().unwrap_or("-");
+        items.push(format!(
+            "{{tabId: {}, title: \"{}\", isActive: {}, parentTabId: {}}}",
+            id, title, active_flag, parent_str
+        ));
+    }
+    format!(
+        "\n[허용 탭 목록]: [{}]\n[안내]: 원본 탭 복귀 시 go_back 대신 switch_tab(tabId=...)을 사용하세요.",
+        items.join(", ")
+    )
+}
+
+fn format_qa_diagnostics(
+    deps: &PipelineDeps,
+    qa: Option<&crate::clients::webview::QaDiagnostics>,
+    task_id: &str,
+) -> String {
+    let Some(diag) = qa else {
+        crate::shared::logger::log_info(
+            task_id,
+            "ai_agent::tool_loop",
+            "qa_diagnostics 완료 consoleErrors=0 hasHorizontalOverflow=false",
+        );
+        return "[qa_diagnostics]\n- consoleErrors: 0건\n- hasHorizontalOverflow: false".to_string();
+    };
+    let err_count = diag.console_errors.len();
+    crate::shared::logger::log_info(
+        task_id,
+        "ai_agent::tool_loop",
+        &format!(
+            "qa_diagnostics 완료 consoleErrors={err_count} hasHorizontalOverflow={}",
+            diag.has_horizontal_overflow
+        ),
+    );
+    let mut lines = vec![
+        "[qa_diagnostics]".to_string(),
+        format!("- consoleErrors: {err_count}건"),
+    ];
+    for (idx, err) in diag.console_errors.iter().enumerate() {
+        let msg = deps.security.sanitize_context_text(&err.message);
+        let src = err
+            .source
+            .as_deref()
+            .map(|s| format!(" ({})", deps.security.sanitize_context_text(s)))
+            .unwrap_or_default();
+        lines.push(format!("  {}. [{}] {}{}", idx + 1, err.kind, msg, src));
+    }
+    lines.push(format!(
+        "- hasHorizontalOverflow: {} (viewportWidth={}, scrollWidth={})",
+        diag.has_horizontal_overflow, diag.viewport_width, diag.scroll_width
+    ));
+    if !diag.overflow_elements.is_empty() {
+        lines.push("- overflowElements(상위 3개):".to_string());
+        for el in diag.overflow_elements.iter().take(3) {
+            let cls = deps.security.sanitize_context_text(&el.class_name);
+            lines.push(format!("  * <{}> class=\"{}\" overflowPx={}", el.tag, cls, el.overflow_px));
+        }
+    }
+    lines.join("\n")
+}
+
+const MAX_DERIVED_TABS: usize = 5;
+
+#[allow(clippy::too_many_arguments)]
+async fn handle_post_click_derived_tabs(
+    deps: &PipelineDeps,
+    task_id: &str,
+    session_id: &str,
+    current_tab_id: &mut String,
+    allowed_tabs: &mut HashMap<String, TabLineage>,
+    before_tab_ids: &HashSet<String>,
+    origin_url: Option<&str>,
+    cancel_rx: &mut watch::Receiver<bool>,
+) -> AppResult<Result<Option<String>, ToolStepOutcome>> {
+    let mut new_tabs = Vec::new();
+    for _ in 0..6 {
+        tokio::select! {
+            _ = wait_cancel(cancel_rx) => return Ok(Err(ToolStepOutcome::Aborted)),
+            _ = tokio::time::sleep(Duration::from_millis(100)) => {}
+        }
+        let current_tabs = deps
+            .browser
+            .get_tabs()
+            .await
+            .map(|(tabs, _, _)| tabs)
+            .unwrap_or_default();
+        let found: Vec<_> = current_tabs
+            .into_iter()
+            .filter(|t| !before_tab_ids.contains(&t.id) && !allowed_tabs.contains_key(&t.id))
+            .collect();
+        if !found.is_empty() {
+            new_tabs = found;
+            break;
+        }
+    }
+    if new_tabs.is_empty() {
+        return Ok(Ok(None));
+    }
+
+    let derived_count = allowed_tabs.values().filter(|l| l.is_derived).count();
+    if derived_count >= MAX_DERIVED_TABS {
+        return Ok(Ok(Some(
+            "\n[파생 탭 상한]: 태스크당 자동 편입 파생 탭은 최대 5개로 제한됩니다.".to_string(),
+        )));
+    }
+
+    let mut valid_tabs = Vec::new();
+    let mut blocked_err = None;
+    for t in new_tabs {
+        if let Err(err) = deps.security.ensure_not_blocked_domain(&t.url).await {
+            blocked_err = Some(err);
+            continue;
+        }
+        valid_tabs.push(t);
+    }
+    if valid_tabs.is_empty() {
+        if let Some(err) = blocked_err {
+            return Err(err);
+        }
+        return Ok(Ok(None));
+    }
+
+    let parent_id = current_tab_id.clone();
+    let parent_host = origin_url.map(extract_host_lower).unwrap_or_default();
+    let remain_slots = MAX_DERIVED_TABS.saturating_sub(derived_count);
+    let adopted: Vec<_> = valid_tabs.into_iter().take(remain_slots).collect();
+    for t in &adopted {
+        let host = extract_host_lower(&t.url);
+        let is_external = !parent_host.is_empty() && !host.is_empty() && parent_host != host;
+        allowed_tabs.insert(
+            t.id.clone(),
+            TabLineage {
+                parent_tab_id: Some(parent_id.clone()),
+                is_derived: true,
+                is_external_domain: is_external,
+            },
+        );
+    }
+
+    let chosen = &adopted[0];
+    let switched = deps.browser.switch_tab_for_agent(&chosen.id).await?;
+    *current_tab_id = switched.id.clone();
+    if let Ok(mut guard) = deps.controls.active_tab_by_task.lock() {
+        guard.insert(task_id.to_string(), switched.id.clone());
+    }
+
+    // about:blank 조기 수집 방지: URL 확정 + readyState === 'complete' (최대 3초) + 500ms 안정화
+    let wait_start = tokio::time::Instant::now();
+    let mut latest_url = switched.url.clone();
+    let mut latest_title = switched.title.clone();
+    while wait_start.elapsed() < Duration::from_millis(3000) {
+        if let Some(meta) = find_tab_meta(&deps.browser, current_tab_id).await? {
+            latest_url = meta.url.clone();
+            latest_title = meta.title.clone();
+            if !latest_url.is_empty() && latest_url != "about:blank" {
+                let probe = deps
+                    .context
+                    .collect_tab_context(current_tab_id, &latest_url, &latest_title, meta.is_sleeping)
+                    .await;
+                if probe.ready_state.as_deref().unwrap_or("complete") == "complete" {
+                    break;
+                }
+            }
+        }
+        tokio::select! {
+            _ = wait_cancel(cancel_rx) => return Ok(Err(ToolStepOutcome::Aborted)),
+            _ = tokio::time::sleep(Duration::from_millis(150)) => {}
+        }
+    }
+    tokio::select! {
+        _ = wait_cancel(cancel_rx) => return Ok(Err(ToolStepOutcome::Aborted)),
+        _ = tokio::time::sleep(Duration::from_millis(500)) => {}
+    }
+
+    if let Some(reason) = deps
+        .security
+        .peek_url_collection_gate(current_tab_id, &latest_url)
+        .await?
+    {
+        emit_status(
+            &deps.emitter,
+            task_id,
+            session_id,
+            current_tab_id,
+            "Protected",
+            "Idle",
+            Some(reason),
+            None,
+        );
+        return Ok(Err(ToolStepOutcome::Protected));
+    }
+    let ctx = deps
+        .context
+        .collect_tab_context(current_tab_id, &latest_url, &latest_title, false)
+        .await;
+    if let Some(reason) = deps
+        .security
+        .check_collection_gate(current_tab_id, &latest_url, ctx.has_sensitive_input)
+        .await?
+    {
+        emit_status(
+            &deps.emitter,
+            task_id,
+            session_id,
+            current_tab_id,
+            "Protected",
+            "Idle",
+            Some(reason),
+            None,
+        );
+        return Ok(Err(ToolStepOutcome::Protected));
+    }
+
+    let is_ext = allowed_tabs
+        .get(current_tab_id)
+        .map(|l| l.is_external_domain)
+        .unwrap_or(false);
+    crate::shared::logger::log_info(
+        task_id,
+        "ai_agent::tool_loop",
+        &format!(
+            "파생 탭 편입 완료 parentTab={parent_id} derivedTab={} isExternalDomain={is_ext} totalNew={}",
+            switched.id,
+            adopted.len()
+        ),
+    );
+
+    let mut note = format!(
+        "\n[새 파생 탭 자동 편입 및 전환]: {} ({})",
+        latest_title, latest_url
+    );
+    if adopted.len() > 1 {
+        let extras: Vec<String> = adopted[1..]
+            .iter()
+            .map(|t| format!("{} ({})", t.id, t.title))
+            .collect();
+        note.push_str(&format!("\n[함께 열린 추가 탭]: {}", extras.join(", ")));
+    }
+    note.push_str(&format_allowed_tabs_summary(deps, allowed_tabs, current_tab_id).await);
+    Ok(Ok(Some(note)))
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn execute_agent_tool(
     deps: &PipelineDeps,
     task_id: &str,
     session_id: &str,
     current_tab_id: &mut String,
-    allowed_tabs: &[String],
+    allowed_tabs: &mut HashMap<String, TabLineage>,
     autonomous_mode: bool,
     can_vision_fallback: bool,
     step: usize,
@@ -319,7 +588,36 @@ pub(super) async fn execute_agent_tool(
     let tool = call.tool.trim();
     let args = &call.args;
 
-    let current_tab_meta = find_tab_meta(&deps.browser, current_tab_id).await?;
+    let mut current_tab_meta = find_tab_meta(&deps.browser, current_tab_id).await?;
+    if current_tab_meta.is_none() && !matches!(tool, "switch_tab" | "open_new_tab") {
+        let closed_id = current_tab_id.clone();
+        let parent_id = allowed_tabs
+            .remove(&closed_id)
+            .and_then(|l| l.parent_tab_id);
+        let all_tabs = deps
+            .browser
+            .get_tabs()
+            .await
+            .map(|(tabs, _, _)| tabs)
+            .unwrap_or_default();
+        let fallback_id = parent_id
+            .filter(|pid| all_tabs.iter().any(|t| t.id == *pid))
+            .or_else(|| all_tabs.iter().find(|t| t.is_active).map(|t| t.id.clone()))
+            .or_else(|| all_tabs.first().map(|t| t.id.clone()));
+        if let Some(fb_id) = fallback_id {
+            let _ = deps.browser.switch_tab_for_agent(&fb_id).await;
+            *current_tab_id = fb_id.clone();
+            if let Ok(mut guard) = deps.controls.active_tab_by_task.lock() {
+                guard.insert(task_id.to_string(), fb_id.clone());
+            }
+            current_tab_meta = find_tab_meta(&deps.browser, current_tab_id).await?;
+            crate::shared::logger::log_warn(
+                task_id,
+                "ai_agent::tool_loop",
+                &format!("닫힌 탭 폴백 closedTab={closed_id} fallbackTab={fb_id}"),
+            );
+        }
+    }
     let current_page_url = current_tab_meta.as_ref().map(|t| t.url.clone());
 
     let dom_snapshot = deps.webview.collect_dom_context(current_tab_id).await.ok();
@@ -353,7 +651,8 @@ pub(super) async fn execute_agent_tool(
     let is_coord_click =
         tool == "click_element" && args.get("aiId").is_none() && args.get("x").is_some();
 
-    let gate = deps
+    let allowed_tab_ids: Vec<String> = allowed_tabs.keys().cloned().collect();
+    let mut gate = deps
         .security
         .evaluate_tool_gate(
             tool,
@@ -362,10 +661,22 @@ pub(super) async fn execute_agent_tool(
             current_page_url.as_deref(),
             is_coord_click,
             autonomous_mode,
-            allowed_tabs,
+            &allowed_tab_ids,
             target_tab_id,
         )
         .await?;
+    let is_external_derived = allowed_tabs
+        .get(current_tab_id)
+        .map(|l| l.is_external_domain)
+        .unwrap_or(false);
+    if matches!(gate, ToolGateDecision::Allowed) {
+        if let Some(forced_gate) = deps
+            .security
+            .check_external_derived_tab_gate(tool, is_external_derived)
+        {
+            gate = forced_gate;
+        }
+    }
 
     deps.emitter.emit_tool_step(AiToolStepEvent {
         task_id: task_id.to_string(),
@@ -483,8 +794,23 @@ pub(super) async fn execute_agent_tool(
             Ok(ToolStepOutcome::Continue(format!("페이지 이동 완료: {url}")))
         }
         "open_new_tab" => {
+            let prev_tab_id = current_tab_id.clone();
+            let prev_host = current_page_url
+                .as_deref()
+                .map(extract_host_lower)
+                .unwrap_or_default();
             let url = target_url.unwrap_or("https://www.google.com");
             let new_tab = deps.browser.open_new_tab_from_url(url).await?;
+            let new_host = extract_host_lower(&new_tab.url);
+            let is_external = !prev_host.is_empty() && !new_host.is_empty() && prev_host != new_host;
+            allowed_tabs.insert(
+                new_tab.id.clone(),
+                TabLineage {
+                    parent_tab_id: Some(prev_tab_id),
+                    is_derived: true,
+                    is_external_domain: is_external,
+                },
+            );
             *current_tab_id = new_tab.id.clone();
             if let Ok(mut guard) = deps.controls.active_tab_by_task.lock() {
                 guard.insert(task_id.to_string(), new_tab.id.clone());
@@ -497,9 +823,10 @@ pub(super) async fn execute_agent_tool(
                 status: "succeeded".to_string(),
                 detail: Some(new_tab.url.clone()),
             });
+            let summary = format_allowed_tabs_summary(deps, allowed_tabs, current_tab_id).await;
             Ok(ToolStepOutcome::Continue(format!(
-                "새 탭 생성 및 전환 완료: {} ({})",
-                new_tab.title, new_tab.url
+                "새 탭 생성 및 전환 완료: {} ({}){}",
+                new_tab.title, new_tab.url, summary
             )))
         }
         "switch_tab" => {
@@ -557,9 +884,100 @@ pub(super) async fn execute_agent_tool(
                 status: "succeeded".to_string(),
                 detail: Some(switched.title.clone()),
             });
+            let summary = format_allowed_tabs_summary(deps, allowed_tabs, current_tab_id).await;
             Ok(ToolStepOutcome::Continue(format!(
-                "탭 전환 완료: {} ({})",
-                switched.title, switched.url
+                "탭 전환 완료: {} ({}){}",
+                switched.title, switched.url, summary
+            )))
+        }
+        "go_back" => {
+            let prev_url = current_page_url.clone().unwrap_or_default();
+            let went_back = deps.webview.go_back_if_possible(current_tab_id).await?;
+            if !went_back {
+                deps.emitter.emit_tool_step(AiToolStepEvent {
+                    task_id: task_id.to_string(),
+                    step,
+                    max_steps,
+                    tool_name: tool.to_string(),
+                    status: "succeeded".to_string(),
+                    detail: Some("이전 페이지 히스토리가 없습니다".to_string()),
+                });
+                return Ok(ToolStepOutcome::Continue(
+                    "이전 페이지 히스토리가 없습니다".to_string(),
+                ));
+            }
+            let wait_start = tokio::time::Instant::now();
+            while wait_start.elapsed() < Duration::from_millis(2500) {
+                tokio::select! {
+                    _ = wait_cancel(cancel_rx) => return Ok(ToolStepOutcome::Aborted),
+                    _ = tokio::time::sleep(Duration::from_millis(150)) => {}
+                }
+                if let Some(meta) = find_tab_meta(&deps.browser, current_tab_id).await? {
+                    if meta.url != prev_url && !meta.url.is_empty() {
+                        break;
+                    }
+                }
+            }
+            tokio::select! {
+                _ = wait_cancel(cancel_rx) => return Ok(ToolStepOutcome::Aborted),
+                _ = tokio::time::sleep(Duration::from_millis(300)) => {}
+            }
+            let tab_meta = find_tab_meta(&deps.browser, current_tab_id).await?;
+            let (url, title, sleeping) = tab_meta
+                .map(|t| (t.url, t.title, t.is_sleeping))
+                .unwrap_or_default();
+            if let Some(reason) = deps
+                .security
+                .peek_url_collection_gate(current_tab_id, &url)
+                .await?
+            {
+                emit_status(
+                    &deps.emitter,
+                    task_id,
+                    session_id,
+                    current_tab_id,
+                    "Protected",
+                    "Idle",
+                    Some(reason),
+                    None,
+                );
+                return Ok(ToolStepOutcome::Protected);
+            }
+            let ctx = deps
+                .context
+                .collect_tab_context(current_tab_id, &url, &title, sleeping)
+                .await;
+            if let Some(reason) = deps
+                .security
+                .check_collection_gate(current_tab_id, &url, ctx.has_sensitive_input)
+                .await?
+            {
+                emit_status(
+                    &deps.emitter,
+                    task_id,
+                    session_id,
+                    current_tab_id,
+                    "Protected",
+                    "Idle",
+                    Some(reason),
+                    None,
+                );
+                return Ok(ToolStepOutcome::Protected);
+            }
+            deps.emitter.emit_tool_step(AiToolStepEvent {
+                task_id: task_id.to_string(),
+                step,
+                max_steps,
+                tool_name: tool.to_string(),
+                status: "succeeded".to_string(),
+                detail: Some(url.clone()),
+            });
+            let sanitized_body = deps.security.sanitize_context_text(
+                &ctx.body_text.chars().take(1500).collect::<String>(),
+            );
+            Ok(ToolStepOutcome::Continue(format!(
+                "뒤로가기 완료: {} ({})\n본문 요약: {}",
+                ctx.title, ctx.url, sanitized_body
             )))
         }
         "read_page_text" => {
@@ -567,6 +985,7 @@ pub(super) async fn execute_agent_tool(
             let mode = match args.get("mode").and_then(|v| v.as_str()).unwrap_or("viewport") {
                 "article" => "article",
                 "interactive_map" => "interactive_map",
+                "qa_diagnostics" => "qa_diagnostics",
                 _ => "viewport",
             };
             let tab_meta = find_tab_meta(&deps.browser, current_tab_id).await?;
@@ -631,6 +1050,9 @@ pub(super) async fn execute_agent_tool(
                     }
                 }
                 "interactive_map" => format_interactive_map(&ctx.elements),
+                "qa_diagnostics" => {
+                    format_qa_diagnostics(deps, ctx.qa_diagnostics.as_ref(), task_id)
+                }
                 _ => {
                     if ctx.viewport_text.is_empty() {
                         ctx.body_text.clone()
@@ -675,6 +1097,9 @@ pub(super) async fn execute_agent_tool(
                 delta_y: args.get("deltaY").and_then(|v| v.as_i64()).map(|v| v as i32),
                 timeout_ms: args.get("timeoutMs").and_then(|v| v.as_u64()),
                 disappear: args.get("disappear").and_then(|v| v.as_bool()),
+                edge: args.get("edge").and_then(|v| v.as_str()).map(ToString::to_string),
+                direction: args.get("direction").and_then(|v| v.as_str()).map(ToString::to_string),
+                amount: args.get("amount").and_then(|v| v.as_i64()).map(|v| v as i32),
                 ..Default::default()
             };
             let Some(res) = run_dom_action_with_limits(
@@ -701,6 +1126,20 @@ pub(super) async fn execute_agent_tool(
                 status: "succeeded".to_string(),
                 detail: None,
             });
+            if let Some(m) = res.scroll_metrics {
+                crate::shared::logger::log_info(
+                    task_id,
+                    "ai_agent::tool_loop",
+                    &format!(
+                        "scroll 완료 scrollY={} atTop={} atBottom={} docHeightBefore={} docHeightAfter={} newContentLoaded={}",
+                        m.scroll_y, m.at_top, m.at_bottom, m.doc_height_before, m.doc_height_after, m.new_content_loaded
+                    ),
+                );
+                return Ok(ToolStepOutcome::Continue(format!(
+                    "scroll 실행 완료 | scrollY={}, atTop={}, atBottom={}, docHeightBefore={}, docHeightAfter={}, newContentLoaded={}",
+                    m.scroll_y, m.at_top, m.at_bottom, m.doc_height_before, m.doc_height_after, m.new_content_loaded
+                )));
+            }
             Ok(ToolStepOutcome::Continue(format!("{tool} 실행 완료")))
         }
         _ => {
@@ -719,6 +1158,19 @@ pub(super) async fn execute_agent_tool(
                 key: args.get("key").and_then(|v| v.as_str()).map(ToString::to_string),
                 value: effective_value.clone(),
                 ..Default::default()
+            };
+
+            let before_tab_ids: HashSet<String> = if tool == "click_element" {
+                deps.browser
+                    .get_tabs()
+                    .await
+                    .map(|(tabs, _, _)| tabs)
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|t| t.id)
+                    .collect()
+            } else {
+                HashSet::new()
             };
 
             let Some(mut last_res) = run_dom_action_with_limits(
@@ -822,7 +1274,7 @@ pub(super) async fn execute_agent_tool(
                         current_page_url.as_deref(),
                         true,
                         autonomous_mode,
-                        allowed_tabs,
+                        &allowed_tab_ids,
                         None,
                     )
                     .await?;
@@ -974,6 +1426,24 @@ pub(super) async fn execute_agent_tool(
             {
                 if let Some(len) = last_res.input_length {
                     summary.push_str(&format!(" | 입력 글자 수: {len}"));
+                }
+            }
+            if tool == "click_element" {
+                match handle_post_click_derived_tabs(
+                    deps,
+                    task_id,
+                    session_id,
+                    current_tab_id,
+                    allowed_tabs,
+                    &before_tab_ids,
+                    current_page_url.as_deref(),
+                    cancel_rx,
+                )
+                .await?
+                {
+                    Ok(Some(derived_note)) => summary.push_str(&derived_note),
+                    Ok(None) => {}
+                    Err(early_outcome) => return Ok(early_outcome),
                 }
             }
             Ok(ToolStepOutcome::Continue(summary))

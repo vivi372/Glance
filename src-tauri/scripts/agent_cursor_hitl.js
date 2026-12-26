@@ -567,10 +567,94 @@
           }
         }
       } else if (tool === 'scroll') {
-        const dy = Number(action.deltaY ?? 480);
-        const dx = Number(action.deltaX ?? 0);
-        window.scrollBy({ left: dx, top: dy, behavior: 'smooth' });
-        result = { ok: true };
+        const docHeightBefore = Math.round(
+          Math.max(
+            document.documentElement?.scrollHeight || 0,
+            document.body?.scrollHeight || 0,
+          ),
+        );
+        const scrollYBefore = Math.round(window.scrollY || 0);
+        const findLargestScrollContainer = () => {
+          let best = null;
+          let bestArea = 0;
+          const all = document.querySelectorAll('*');
+          const limit = Math.min(all.length, 400);
+          for (let i = 0; i < limit; i += 1) {
+            const el = all[i];
+            if (el === document.documentElement || el === document.body) continue;
+            if (el.scrollHeight <= el.clientHeight + 2) continue;
+            const st = window.getComputedStyle(el);
+            if (!['auto', 'scroll', 'overlay'].includes(st.overflowY)) continue;
+            const r = el.getBoundingClientRect();
+            const area = r.width * r.height;
+            if (r.width > 0 && r.height > 0 && area > bestArea) {
+              best = el;
+              bestArea = area;
+            }
+          }
+          return best;
+        };
+
+        const edge = action.edge ? String(action.edge).toLowerCase() : '';
+        const dir = action.direction ? String(action.direction).toLowerCase() : '';
+        const amt = Number(action.amount ?? 480);
+        let dx = Number(action.deltaX ?? 0);
+        let dy = Number(action.deltaY ?? (dir === 'up' ? -amt : dir === 'down' ? amt : dir === 'left' || dir === 'right' ? 0 : 480));
+        if (dir === 'left' && action.deltaX == null) dx = -amt;
+        if (dir === 'right' && action.deltaX == null) dx = amt;
+
+        const targetEl = action.aiId ? findTargetElement(action.aiId) : null;
+        if (targetEl) {
+          targetEl.scrollIntoView?.({ behavior: 'instant', block: 'center', inline: 'center' });
+        } else if (edge === 'top') {
+          window.scrollTo({ left: 0, top: 0, behavior: 'instant' });
+          if (scrollYBefore === 0 && docHeightBefore <= window.innerHeight) {
+            const container = findLargestScrollContainer();
+            if (container) container.scrollTop = 0;
+          }
+        } else if (edge === 'bottom') {
+          window.scrollTo({ left: 0, top: docHeightBefore, behavior: 'instant' });
+          const afterWinY = Math.round(window.scrollY || 0);
+          if (afterWinY === scrollYBefore) {
+            const container = findLargestScrollContainer();
+            if (container) container.scrollTop = container.scrollHeight;
+          }
+        } else {
+          window.scrollBy({ left: dx, top: dy, behavior: 'instant' });
+          const afterWinY = Math.round(window.scrollY || 0);
+          if (afterWinY === scrollYBefore && dy !== 0) {
+            const container = findLargestScrollContainer();
+            if (container) {
+              container.scrollBy?.({ left: dx, top: dy, behavior: 'instant' });
+              if (typeof container.scrollBy !== 'function') {
+                container.scrollTop += dy;
+              }
+            }
+          }
+        }
+
+        await new Promise((r) => setTimeout(r, 350));
+        const docHeightAfter = Math.round(
+          Math.max(
+            document.documentElement?.scrollHeight || 0,
+            document.body?.scrollHeight || 0,
+          ),
+        );
+        const scrollY = Math.round(window.scrollY || 0);
+        const atTop = scrollY <= 1;
+        const atBottom = scrollY + Math.round(window.innerHeight || 0) >= docHeightAfter - 2;
+        const newContentLoaded = docHeightAfter > docHeightBefore + 20;
+        result = {
+          ok: true,
+          scrollMetrics: {
+            scrollY,
+            atTop,
+            atBottom,
+            docHeightBefore,
+            docHeightAfter,
+            newContentLoaded,
+          },
+        };
       } else if (tool === 'wait_for') {
         const timeoutMs = Math.min(Number(action.timeoutMs || 5000), 20000);
         const start = Date.now();

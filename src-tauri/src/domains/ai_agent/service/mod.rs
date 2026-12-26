@@ -34,9 +34,10 @@ pub(super) const STATIC_SYSTEM_PREFIX: &str = r#"당신은 Glance 브라우저�
 - type_text: 입력란/리치 에디터(`contenteditable`)에 텍스트 입력(`\n` 줄바꿈 지원). `<input>`/`<textarea>`는 기본 덮어쓰기(`replace: true`), 리치 에디터는 기본 이어쓰기(`replace: false`, 전체 교체 시 `"replace": true` 명시) | args: {"aiId": "<data-ai-id>", "text": "입력값"}
 - press_key: 키 입력 (`Enter`, `Tab`, `Escape` 등) | args: {"key": "Enter"} (선택: "aiId")
 - select_option: 드롭다운(`<select>`) 옵션 선택 | args: {"aiId": "<data-ai-id>", "value": "옵션값"}
-- scroll: 화면/요소 스크롤 | args: {"deltaY": 600} (선택: "aiId", "deltaX")
-- read_page_text: 현재 페이지 텍스트/구조 재수집 | args: {"mode": "viewport" | "article" | "interactive_map"} (생략 시 "viewport", `article`: 본문 정제 텍스트, `interactive_map`: 랜드마크별 상호작용 요소 맵)
-- wait_for: 요소/텍스트 출현 또는 소멸 대기 | args: {"aiId": "<data-ai-id>", "timeoutMs": 5000, "disappear": false} (선택: "text")"#;
+- scroll: 화면/요소/상하단 스크롤 (`aiId` → `edge` → `direction`/`amount` 우선순위) | args: {"aiId": "<data-ai-id>"} 또는 {"edge": "top" | "bottom"} 또는 {"direction": "down" | "up", "amount": 500}
+- read_page_text: 현재 페이지 텍스트·구조·QA 진단 재수집 | args: {"mode": "viewport" | "article" | "interactive_map" | "qa_diagnostics"} (생략 시 "viewport", `qa_diagnostics`: 콘솔 에러·가로 오버플로우 진단)
+- wait_for: 요소/텍스트 출현 또는 소멸 대기 | args: {"aiId": "<data-ai-id>", "timeoutMs": 5000, "disappear": false} (선택: "text")
+- go_back: 현재 탭에서 이전 페이지 히스토리로 뒤로 이동 | args: {} (파생 탭에서 원본 탭 복귀 시에는 `go_back` 대신 `switch_tab` 사용)"#;
 pub(super) const CHUNK_FLUSH_MS: u64 = 40;
 pub(super) const MAX_NORMAL_STEPS: usize = 10;
 pub(super) const NORMAL_TIMEOUT_SECS: u64 = 90;
@@ -809,6 +810,14 @@ pub(super) fn emit_error_finish(
     });
 }
 
+
+/// 태스크 내 누적 허용 탭의 계보 및 외부 도메인 여부를 추적합니다.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct TabLineage {
+    pub parent_tab_id: Option<String>,
+    pub is_derived: bool,
+    pub is_external_domain: bool,
+}
 
 pub(super) mod coordinate_mapper;
 mod pipeline;
