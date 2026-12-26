@@ -500,6 +500,14 @@ async fn handle_post_click_derived_tabs(
         _ = tokio::time::sleep(Duration::from_millis(500)) => {}
     }
 
+    // about:blank 등에서 최종 URL이 확정된 시점에 blocked_domains 및 is_external_domain을 재계산·갱신
+    deps.security.ensure_not_blocked_domain(&latest_url).await?;
+    let latest_host = extract_host_lower(&latest_url);
+    if let Some(lineage) = allowed_tabs.get_mut(&switched.id) {
+        lineage.is_external_domain =
+            !parent_host.is_empty() && !latest_host.is_empty() && parent_host != latest_host;
+    }
+
     if let Some(reason) = deps
         .security
         .peek_url_collection_gate(current_tab_id, &latest_url)
@@ -568,6 +576,28 @@ async fn handle_post_click_derived_tabs(
     Ok(Ok(Some(note)))
 }
 
+pub(super) fn resolve_closed_tab_fallback_id(
+    parent_id: Option<&str>,
+    all_tabs: &[crate::domains::browser::repository::TabDto],
+    allowed_tabs: &HashMap<String, TabLineage>,
+) -> Option<String> {
+    parent_id
+        .filter(|pid| all_tabs.iter().any(|t| t.id == *pid))
+        .map(ToString::to_string)
+        .or_else(|| {
+            all_tabs
+                .iter()
+                .find(|t| t.is_active && allowed_tabs.contains_key(&t.id))
+                .map(|t| t.id.clone())
+        })
+        .or_else(|| {
+            all_tabs
+                .iter()
+                .find(|t| allowed_tabs.contains_key(&t.id))
+                .map(|t| t.id.clone())
+        })
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn execute_agent_tool(
     deps: &PipelineDeps,
@@ -600,23 +630,24 @@ pub(super) async fn execute_agent_tool(
             .await
             .map(|(tabs, _, _)| tabs)
             .unwrap_or_default();
-        let fallback_id = parent_id
-            .filter(|pid| all_tabs.iter().any(|t| t.id == *pid))
-            .or_else(|| all_tabs.iter().find(|t| t.is_active).map(|t| t.id.clone()))
-            .or_else(|| all_tabs.first().map(|t| t.id.clone()));
-        if let Some(fb_id) = fallback_id {
-            let _ = deps.browser.switch_tab_for_agent(&fb_id).await;
-            *current_tab_id = fb_id.clone();
-            if let Ok(mut guard) = deps.controls.active_tab_by_task.lock() {
-                guard.insert(task_id.to_string(), fb_id.clone());
-            }
-            current_tab_meta = find_tab_meta(&deps.browser, current_tab_id).await?;
-            crate::shared::logger::log_warn(
-                task_id,
-                "ai_agent::tool_loop",
-                &format!("닫힌 탭 폴백 closedTab={closed_id} fallbackTab={fb_id}"),
-            );
+        let fallback_id =
+            resolve_closed_tab_fallback_id(parent_id.as_deref(), &all_tabs, allowed_tabs);
+        let Some(fb_id) = fallback_id else {
+            return Err(AppError::security_forbidden_tool(
+                "허용된 탭이 모두 닫혀 작업을 계속할 수 없습니다.",
+            ));
+        };
+        let _ = deps.browser.switch_tab_for_agent(&fb_id).await;
+        *current_tab_id = fb_id.clone();
+        if let Ok(mut guard) = deps.controls.active_tab_by_task.lock() {
+            guard.insert(task_id.to_string(), fb_id.clone());
         }
+        current_tab_meta = find_tab_meta(&deps.browser, current_tab_id).await?;
+        crate::shared::logger::log_warn(
+            task_id,
+            "ai_agent::tool_loop",
+            &format!("닫힌 탭 폴백 closedTab={closed_id} fallbackTab={fb_id}"),
+        );
     }
     let current_page_url = current_tab_meta.as_ref().map(|t| t.url.clone());
 

@@ -1999,4 +1999,40 @@ async fn allowed_tabs_계보_switch_tab_왕복_및_외부도메인_강제_hitl�
         .security
         .check_external_derived_tab_gate("read_page_text", true)
         .is_none());
+
+    // 닫힌 탭 폴백: 비허용 탭만 남아 있으면 None(차단), 허용 탭이 있으면 그쪽으로 폴백
+    let Ok(other_tab) = h
+        .browser_repo
+        .create_tab("https://unauth.example.com", "비허용 탭", true)
+        .await
+    else {
+        panic!("비허용 탭 생성 실패");
+    };
+    let only_closed_allowed = std::collections::HashMap::new();
+    let Ok((all_tabs, _, _)) = h.service.browser.get_tabs().await else {
+        panic!("탭 목록 조회 실패");
+    };
+    assert!(super::tool_loop::resolve_closed_tab_fallback_id(
+        None,
+        &all_tabs,
+        &only_closed_allowed
+    )
+    .is_none());
+
+    let mut with_origin_allowed = std::collections::HashMap::new();
+    with_origin_allowed.insert(
+        origin_tab.id.clone(),
+        super::TabLineage {
+            parent_tab_id: None,
+            is_derived: false,
+            is_external_domain: false,
+        },
+    );
+    let fb = super::tool_loop::resolve_closed_tab_fallback_id(
+        None,
+        &all_tabs,
+        &with_origin_allowed,
+    );
+    assert_eq!(fb.as_deref(), Some(origin_tab.id.as_str()));
+    assert_ne!(fb.as_deref(), Some(other_tab.id.as_str()));
 }
