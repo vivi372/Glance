@@ -185,10 +185,41 @@ impl AiEventEmitter for TauriAiEmitter {
     }
 }
 
+static APP_EXIT_STARTED: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+/// 메인 창·오버레이 창·로그 플러시를 원자적으로 정리하고 앱을 종료합니다.
+pub(crate) fn request_app_exit(app_handle: &AppHandle) {
+    if APP_EXIT_STARTED.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        return;
+    }
+    for child_label in [
+        "ai_overlay",
+        "dock",
+        "split_bar_left",
+        "split_bar_right",
+        "fx_overlay",
+    ] {
+        if let Some(child) = app_handle.get_webview_window(child_label) {
+            let _ = child.close();
+        }
+    }
+    if let Some(popup) = app_handle.get_window("ai_popup") {
+        let _ = popup.close();
+    }
+    crate::shared::logger::flush_logger();
+    app_handle.exit(0);
+}
+
 #[tauri::command]
 fn app_is_ready(state: tauri::State<'_, AppState>) -> bool {
     let _ = &*state;
     true
+}
+
+#[tauri::command]
+fn app_request_exit(app_handle: AppHandle) {
+    request_app_exit(&app_handle);
 }
 
 #[tauri::command]
@@ -638,6 +669,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             app_is_ready,
+            app_request_exit,
             app_log_frontend,
             domains::settings::controller::settings_get_all,
             domains::settings::controller::settings_update,
@@ -733,24 +765,7 @@ pub fn run() {
                 if label == "main" {
                     match event {
                         tauri::WindowEvent::CloseRequested { .. } => {
-                            for child_label in [
-                                "ai_overlay",
-                                "dock",
-                                "split_bar_left",
-                                "split_bar_right",
-                                "fx_overlay",
-                            ] {
-                                if let Some(child) =
-                                    window.app_handle().get_webview_window(child_label)
-                                {
-                                    let _ = child.close();
-                                }
-                            }
-                            if let Some(popup) = window.app_handle().get_window("ai_popup") {
-                                let _ = popup.close();
-                            }
-                            crate::shared::logger::flush_logger();
-                            window.app_handle().exit(0);
+                            request_app_exit(window.app_handle());
                             return;
                         }
                         tauri::WindowEvent::Moved(_)

@@ -271,6 +271,9 @@ pub trait WebviewRuntimeHooks: Send + Sync {
     }
     fn on_webview_crash(&self, tab_id: &str, reason: &str);
     fn should_block_request(&self, request_url: &str, page_host: &str) -> bool;
+    fn get_cosmetic_adblock_css(&self, _page_host: &str) -> Option<&'static str> {
+        None
+    }
     fn on_selection_asked(&self, tab_id: &str, selected_text: &str);
     fn on_region_captured(&self, tab_id: &str, crop_base64: &str, width: u32, height: u32);
     fn on_hitl_resolved(
@@ -356,6 +359,7 @@ pub trait WebviewController: Send + Sync {
     async fn print_page(&self, webview_id: &str) -> AppResult<()>;
     async fn clear_browsing_data(&self, clear_cookies: bool, clear_cache: bool) -> AppResult<()>;
     async fn sync_boost_scripts(&self, boosts: &[BoostScriptEntry]) -> AppResult<()>;
+    fn sync_adblock_cosmetic(&self) {}
     async fn get_page_html(&self, webview_id: &str) -> AppResult<String>;
     async fn collect_dom_context(&self, webview_id: &str) -> AppResult<RawDomContext>;
     async fn capture_screenshot_png(&self, webview_id: &str, apply_mask: bool) -> AppResult<Vec<u8>>;

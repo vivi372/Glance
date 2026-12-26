@@ -336,6 +336,7 @@ fn resolve_pending_json<T: serde::de::DeserializeOwned>(
 /// `on_web_resource_request`에서 가상 호스트 요청과 광고 차단 규칙을 처리한다.
 pub(super) fn handle_web_resource_request(
     req_url: &str,
+    is_top_level_document: bool,
     resp: &mut tauri::http::Response<std::borrow::Cow<'static, [u8]>>,
     nav_ctx: &NavCmdContext,
     hosts_lock: &Arc<RwLock<HashMap<String, String>>>,
@@ -420,6 +421,10 @@ pub(super) fn handle_web_resource_request(
         }
         *resp.status_mut() = tauri::http::StatusCode::NO_CONTENT;
         *resp.body_mut() = std::borrow::Cow::Borrowed(&[]);
+        return;
+    }
+    // 최상위 문서 네비게이션은 403으로 깨지지 않도록 차단 대상에서 제외한다.
+    if is_top_level_document {
         return;
     }
     let current_host = hosts_lock
