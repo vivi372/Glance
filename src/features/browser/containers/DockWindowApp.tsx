@@ -97,8 +97,12 @@ export function DockWindowApp() {
 
   const addressInputRef = useRef<HTMLInputElement | null>(null);
   const dockMeasureRef = useRef<HTMLDivElement | null>(null);
+  const dockBarRef = useRef<HTMLDivElement | null>(null);
   const lastDockSyncRef = useRef<{ w: number; h: number; visible: boolean } | null>(null);
   const lastOverlayHiddenAtRef = useRef<number>(0);
+  const [dockBarWidth, setDockBarWidth] = useState<number>(320);
+  const dockBarWidthRef = useRef<number>(320);
+  dockBarWidthRef.current = dockBarWidth;
 
   // ··· 더보기 메뉴와 주소창 복수 자동완성 상호 배타 규칙
   const setDockExpanded = useCallback((next: boolean | ((prev: boolean) => boolean)) => {
@@ -432,6 +436,28 @@ export function DockWindowApp() {
     return { list: mapped.slice(0, 5), ghostSuffix };
   }, [addressDraft, remoteAutocomplete]);
 
+  useEffect(() => {
+    const barEl = dockBarRef.current;
+    if (!barEl || typeof ResizeObserver === 'undefined') return;
+    const updateBarWidth = () => {
+      const w = Math.round(barEl.getBoundingClientRect().width);
+      if (w >= 160) {
+        setDockBarWidth((prev) => (prev === w ? prev : w));
+      }
+    };
+    updateBarWidth();
+    const ro = new ResizeObserver(updateBarWidth);
+    ro.observe(barEl);
+    return () => ro.disconnect();
+  }, []);
+
+  const [toastPhase, setToastPhase] = useState<'parked' | 'entering' | 'morphing' | 'exiting'>(
+    'parked',
+  );
+  const toastActiveForSync = toastPhase !== 'parked';
+  const toastActiveRef = useRef(toastActiveForSync);
+  toastActiveRef.current = toastActiveForSync;
+
   // 독/드롭다운/토스트 실제 크기 측정 -> 백엔드 고정 캔버스 SetWindowRgn 동기화 (rAF + 중복 억제)
   useEffect(() => {
     const el = dockMeasureRef.current;
@@ -440,7 +466,7 @@ export function DockWindowApp() {
     let rafId: number | null = null;
     const sync = () => {
       const rect = el.getBoundingClientRect();
-      const hasToasts = Boolean(dockState.toasts && dockState.toasts.length > 0);
+      const hasToasts = toastActiveRef.current;
       const visible = dockState.dockVisible || dockExpanded || dockMoreOpen || findBarOpen || hasToasts;
       const effectiveVisible = visible || dockState.dockAutoHide;
       const w = Math.max(300, Math.ceil(rect.width + 96));
@@ -492,6 +518,7 @@ export function DockWindowApp() {
     findBarOpen,
     autocompleteData.list.length,
     dockState.toasts?.length,
+    toastActiveForSync,
   ]);
 
   const activeTabIdRef = useRef(dockState.activeTabId);
@@ -734,57 +761,95 @@ export function DockWindowApp() {
     }
   }, [dockState.dockAutoHide, dockState.dockVisible, dockExpanded, dockMoreOpen, findBarOpen, sendMainCommand]);
 
-  const prevToastsRef = useRef<DockToastItem[]>([]);
-  const [exitingToasts, setExitingToasts] = useState<DockToastItem[]>([]);
-  const exitTimersRef = useRef<Map<string, number>>(new Map());
+  const activeToasts = dockState.toasts ?? [];
+  const latestToast = activeToasts.length > 0 ? activeToasts[activeToasts.length - 1] : null;
+  const [displayedToast, setDisplayedToast] = useState<DockToastItem | null>(null);
+  const [pillWidth, setPillWidth] = useState<number>(dockBarWidth);
+  const measureSpanRef = useRef<HTMLSpanElement | null>(null);
+  const toastPhaseRef = useRef(toastPhase);
+  toastPhaseRef.current = toastPhase;
+  const toastDwellTimerRef = useRef<number | null>(null);
+  const toastExitTimerRef = useRef<number | null>(null);
+  const lastToastKeyRef = useRef<string | null>(null);
 
   useEffect(() => {
-    const timers = exitTimersRef.current;
-    return () => {
-      timers.forEach((id) => window.clearTimeout(id));
-      timers.clear();
-    };
+    if (toastPhase === 'parked') {
+      setPillWidth(dockBarWidth);
+    }
+  }, [dockBarWidth, toastPhase]);
+
+  const clearToastTimers = useCallback(() => {
+    if (toastDwellTimerRef.current !== null) {
+      window.clearTimeout(toastDwellTimerRef.current);
+      toastDwellTimerRef.current = null;
+    }
+    if (toastExitTimerRef.current !== null) {
+      window.clearTimeout(toastExitTimerRef.current);
+      toastExitTimerRef.current = null;
+    }
   }, []);
 
-  useEffect(() => {
-    const curr = dockState.toasts ?? [];
-    const currIds = new Set(curr.map((t) => t.id));
-    // 다시 활성화된 토스트가 있으면 퇴장 목록/타이머에서 제거
-    curr.forEach((t) => {
-      const tid = exitTimersRef.current.get(t.id);
-      if (tid !== undefined) {
-        window.clearTimeout(tid);
-        exitTimersRef.current.delete(t.id);
-      }
-    });
-    const removed = prevToastsRef.current.filter((t) => !currIds.has(t.id));
-    prevToastsRef.current = curr;
-    if (removed.length === 0) return;
+  const beginToastExit = useCallback(() => {
+    clearToastTimers();
+    if (toastPhaseRef.current === 'parked' || toastPhaseRef.current === 'exiting') return;
+    setToastPhase('exiting');
+    setPillWidth(dockBarWidthRef.current);
+    toastExitTimerRef.current = window.setTimeout(() => {
+      toastExitTimerRef.current = null;
+      setToastPhase('parked');
+      setDisplayedToast(null);
+      lastToastKeyRef.current = null;
+    }, 450);
+  }, [clearToastTimers]);
 
-    setExitingToasts((prev) => {
-      const existingIds = new Set(prev.map((t) => t.id));
-      return [...prev, ...removed.filter((t) => !existingIds.has(t.id))];
-    });
-    for (const item of removed) {
-      if (exitTimersRef.current.has(item.id)) continue;
-      const timerId = window.setTimeout(() => {
-        exitTimersRef.current.delete(item.id);
-        setExitingToasts((prev) => prev.filter((t) => t.id !== item.id));
-      }, 180);
-      exitTimersRef.current.set(item.id, timerId);
+  useEffect(() => {
+    return () => clearToastTimers();
+  }, [clearToastTimers]);
+
+  useEffect(() => {
+    if (!latestToast) {
+      if (toastPhaseRef.current === 'entering' || toastPhaseRef.current === 'morphing') {
+        beginToastExit();
+      }
+      return;
     }
-  }, [dockState.toasts]);
+    const toastKey = `${latestToast.id}:${latestToast.message}:${latestToast.actionLabel ?? ''}`;
+    if (lastToastKeyRef.current === toastKey && (toastPhaseRef.current === 'entering' || toastPhaseRef.current === 'morphing')) {
+      return;
+    }
+    lastToastKeyRef.current = toastKey;
+    clearToastTimers();
+    setDisplayedToast(latestToast);
+
+    // 숨겨진 측정용 span에서 1회 텍스트 폭 측정 후 [148, 520] 범위로 클램프
+    const span = measureSpanRef.current;
+    const textWidth = span ? Math.ceil(span.scrollWidth) : latestToast.message.length * 12;
+    const chromeWidth = 32 + 34 + (latestToast.actionLabel ? 72 : 0);
+    const targetWidth = Math.max(148, Math.min(520, textWidth + chromeWidth));
+    setPillWidth(targetWidth);
+
+    const isAlreadyUp =
+      toastPhaseRef.current === 'entering' || toastPhaseRef.current === 'morphing';
+    setToastPhase(isAlreadyUp ? 'morphing' : 'entering');
+
+    const dwellMs = latestToast.actionLabel ? 5000 : 3000;
+    toastDwellTimerRef.current = window.setTimeout(() => {
+      toastDwellTimerRef.current = null;
+      beginToastExit();
+    }, dwellMs);
+  }, [latestToast, clearToastTimers, beginToastExit]);
+
+  const handleDismissActiveToast = useCallback(() => {
+    const target = displayedToast;
+    beginToastExit();
+    if (target) {
+      sendMainCommand('dismissToast', { id: target.id, source: target.source });
+    }
+  }, [beginToastExit, displayedToast, sendMainCommand]);
 
   const themeVars = getThemeVars(dockState.darkMode);
-  const activeToasts = dockState.toasts ?? [];
-  const renderedToasts = [
-    ...activeToasts.map((t) => ({ item: t, exiting: false })),
-    ...exitingToasts
-      .filter((t) => !activeToasts.some((a) => a.id === t.id))
-      .map((t) => ({ item: t, exiting: true })),
-  ];
   const dockBarShown = dockState.dockVisible || dockExpanded || dockMoreOpen || findBarOpen;
-  const toastStackReservePx = renderedToasts.length > 0 ? renderedToasts.length * 46 + 12 : 8;
+  const toastStackReservePx = toastActiveForSync ? 54 : 8;
 
   return (
     <div
@@ -798,58 +863,73 @@ export function DockWindowApp() {
         dockState.darkMode ? 'dark' : ''
       }`}
     >
+      {/* 1회 텍스트 폭 측정용 숨김 span (중간 애니메이션 프레임 흔들림 차단) */}
+      <span
+        ref={measureSpanRef}
+        aria-hidden="true"
+        className="fixed left-[-9999px] top-[-9999px] invisible whitespace-nowrap text-[12px] font-medium pointer-events-none"
+      >
+        {latestToast?.message ?? ''}
+      </span>
       <div
         ref={dockMeasureRef}
         data-dock-ready={dockReady ? 'true' : 'false'}
         style={{ paddingTop: toastStackReservePx }}
         className="relative w-fit max-w-[536px] flex flex-col items-center pointer-events-none"
       >
-        {renderedToasts.length > 0 && (
+        {/* 상시 마운트 독 뒤 캡슐 모핑 토스트 (z-0, 독 본체 z-10 바로 뒤 동일 위치 대기) */}
+        <div
+          role="status"
+          aria-live="polite"
+          style={{ bottom: 0 }}
+          className="pointer-events-none absolute left-1/2 -translate-x-1/2 z-0 flex justify-center w-max max-w-[536px]"
+        >
           <div
-            role="status"
-            aria-live="polite"
-            style={{ bottom: dockBarShown ? 48 : 8 }}
-            className="pointer-events-auto absolute left-1/2 -translate-x-1/2 z-0 flex flex-col items-center gap-1.5 w-max max-w-[520px] transition-[bottom] duration-200 ease-out"
+            data-testid="dock-micro-toast"
+            data-phase={toastPhase}
+            style={
+              {
+                width: `${pillWidth}px`,
+                '--toast-lift': dockBarShown ? '-48px' : '-8px',
+                '--toast-exit-opacity': dockBarShown ? '1' : '0',
+              } as React.CSSProperties
+            }
+            className={`glance-dock-toast-pill h-9 max-w-[520px] px-4 rounded-full text-[12px] font-medium flex items-center justify-between gap-2.5 pointer-events-auto ${
+              dockState.darkMode ? 'glance-glass-smoke' : 'glance-glass-dock-light'
+            }`}
           >
-            {renderedToasts.map(({ item, exiting }) => {
-              const animClass = dockBarShown
-                ? exiting
-                  ? 'glance-toast-dock-exit pointer-events-none'
-                  : 'glance-toast-dock-enter'
-                : exiting
-                  ? 'glance-toast-autohide-exit pointer-events-none'
-                  : 'glance-toast-autohide-enter';
-              return (
-                <div
-                  key={item.id}
-                  data-testid="dock-micro-toast"
-                  className={`min-h-9 max-w-[520px] px-4 py-1.5 rounded-2xl text-[12px] font-medium flex items-center gap-3 ${
-                    dockState.darkMode ? 'glance-glass-smoke' : 'glance-glass-dock-light'
-                  } ${animClass}`}
-                >
-                  <span className="break-words min-w-0 leading-snug">{item.message}</span>
-                  {item.actionLabel && (
-                    <button
-                      type="button"
-                      onClick={() => sendMainCommand('toastAction', { id: item.id, source: item.source })}
-                      className="shrink-0 underline opacity-90 hover:opacity-100"
-                    >
-                      {item.actionLabel}
-                    </button>
-                  )}
+            <div className="glance-dock-toast-content flex items-center justify-between gap-2.5 w-full min-w-0">
+              <span className="truncate min-w-0 leading-snug whitespace-nowrap">
+                {displayedToast?.message ?? ''}
+              </span>
+              <div className="flex items-center gap-2 shrink-0">
+                {displayedToast?.actionLabel && (
                   <button
                     type="button"
-                    onClick={() => sendMainCommand('dismissToast', { id: item.id, source: item.source })}
-                    className="shrink-0 text-[11px] opacity-75 hover:opacity-100"
+                    onClick={() =>
+                      sendMainCommand('toastAction', {
+                        id: displayedToast.id,
+                        source: displayedToast.source,
+                      })
+                    }
+                    className="shrink-0 underline opacity-90 hover:opacity-100 whitespace-nowrap"
                   >
-                    닫기
+                    {displayedToast.actionLabel}
                   </button>
-                </div>
-              );
-            })}
+                )}
+                <button
+                  type="button"
+                  onClick={handleDismissActiveToast}
+                  className="shrink-0 text-[11px] opacity-75 hover:opacity-100 whitespace-nowrap"
+                >
+                  닫기
+                </button>
+              </div>
+            </div>
           </div>
-        )}
+        </div>
         <div
+          ref={dockBarRef}
           style={{
             transform: dockBarShown ? 'translateY(0)' : 'translateY(calc(100% + 16px))',
             opacity: dockBarShown ? 1 : 0,

@@ -61,6 +61,8 @@ export function AiOverlayWindowApp() {
     })),
   );
   const lastAppliedSizeRef = useRef<{ w: number; h: number } | null>(null);
+  const prevWindowStageRef = useRef<string>('closed');
+  const shrinkDeferUntilRef = useRef<number>(0);
   const aiCommandBar = useAiCommandBar();
   const aiPlanAndInterview = useAiPlanAndInterview();
 
@@ -691,6 +693,20 @@ export function AiOverlayWindowApp() {
   });
 
   useEffect(() => {
+    const prevStage = prevWindowStageRef.current;
+    prevWindowStageRef.current = aiStage;
+    const wasExpanded =
+      prevStage === 'command' ||
+      prevStage === 'result' ||
+      prevStage === 'plan' ||
+      prevStage === 'interview';
+    if (wasExpanded && aiStage === 'status') {
+      // 커맨드바 -> status_bar 수축 애니메이션(440ms) 동안 OS 창이 먼저 줄어들어 잘리지 않도록 축소 방향만 490ms 유예한다.
+      shrinkDeferUntilRef.current = performance.now() + 490;
+    } else if (aiStage !== 'status') {
+      shrinkDeferUntilRef.current = 0;
+    }
+
     const el = aiContainerRef.current;
     if (!el || typeof ResizeObserver === 'undefined' || aiStage === 'closed') {
       // 창이 숨겨질 때 직전 크기 캐시를 초기화해 재오픈 시 크기 동기화가 누락되지 않도록 보장한다.
@@ -709,6 +725,15 @@ export function AiOverlayWindowApp() {
       const targetH = Math.min(Math.ceil(rect.height + 112), maxScreenH);
       const prev = lastAppliedSizeRef.current;
       if (prev && prev.w === targetW && prev.h === targetH) return;
+      const isShrinkingOnly = Boolean(
+        prev &&
+          (targetW < prev.w || targetH < prev.h) &&
+          targetW <= prev.w &&
+          targetH <= prev.h,
+      );
+      if (isShrinkingOnly && performance.now() < shrinkDeferUntilRef.current) {
+        return;
+      }
       lastAppliedSizeRef.current = { w: targetW, h: targetH };
       const seq = ++sizeSeq;
       void getCurrentWindow()
@@ -738,7 +763,7 @@ export function AiOverlayWindowApp() {
     applyMeasuredSize();
     const t1 = window.setTimeout(scheduleSyncSize, 80);
     const t2 = window.setTimeout(scheduleSyncSize, 220);
-    const t3 = window.setTimeout(scheduleSyncSize, 340);
+    const t3 = window.setTimeout(scheduleSyncSize, 495);
     const observer = new ResizeObserver(scheduleSyncSize);
     observer.observe(el);
     return () => {

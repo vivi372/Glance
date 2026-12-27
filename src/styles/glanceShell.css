@@ -294,36 +294,70 @@
   transition: transform 180ms var(--ease-fluid-settle), filter 180ms ease-out, opacity 180ms ease-out;
 }
 
-/* 하단 독 연동 마이크로 토스트 (독 본체 z-10 뒤에서 z-0로 완전히 가려진 채 상승/재흡수) */
-@keyframes glanceToastDockRise {
-  0% { opacity: 0; transform: translateY(48px) scale(0.55, 0.82); }
-  25% { opacity: 1; }
-  100% { opacity: 1; transform: translateY(0) scale(1, 1); }
+/* 하단 독 상시 대기 캡슐 모핑 토스트 (독 본체 z-10 뒤 z-0 상시 고정, 실제 독 폭 기준 물리 출입) */
+.glance-dock-toast-pill {
+  will-change: transform, width, opacity;
+  overflow: hidden;
 }
-@keyframes glanceToastDockReabsorb {
-  0% { opacity: 1; transform: translateY(0) scale(1, 1); }
-  75% { opacity: 1; }
-  100% { opacity: 0; transform: translateY(48px) scale(0.55, 0.82); }
+.glance-dock-toast-pill[data-phase='parked'] {
+  transform: translateY(0);
+  opacity: 1;
+  visibility: hidden;
+  pointer-events: none;
 }
-@keyframes glanceToastAutoHideEnter {
-  0% { opacity: 0; transform: translateY(20px) scale(0.94); }
-  100% { opacity: 1; transform: translateY(0) scale(1); }
+.glance-dock-toast-pill[data-phase='entering'] {
+  transform: translateY(var(--toast-lift, -48px));
+  opacity: 1;
+  visibility: visible;
+  transition:
+    transform 480ms cubic-bezier(0.22, 1.1, 0.36, 1),
+    width 480ms cubic-bezier(0.22, 1.1, 0.36, 1);
 }
-@keyframes glanceToastAutoHideExit {
-  0% { opacity: 1; transform: translateY(0) scale(1); }
-  100% { opacity: 0; transform: translateY(14px) scale(0.92); }
+.glance-dock-toast-pill[data-phase='morphing'] {
+  transform: translateY(var(--toast-lift, -48px));
+  opacity: 1;
+  visibility: visible;
+  transition:
+    width 320ms cubic-bezier(0.22, 1.1, 0.36, 1),
+    transform 240ms ease-out;
 }
-.glance-toast-dock-enter {
-  animation: glanceToastDockRise 240ms var(--ease-spring-out) forwards;
+.glance-dock-toast-pill[data-phase='exiting'] {
+  transform: translateY(0);
+  opacity: var(--toast-exit-opacity, 1);
+  visibility: visible;
+  pointer-events: none;
+  transition:
+    transform 440ms cubic-bezier(0.4, 0, 0.2, 1),
+    width 440ms cubic-bezier(0.4, 0, 0.2, 1),
+    opacity 220ms ease-out 180ms;
 }
-.glance-toast-dock-exit {
-  animation: glanceToastDockReabsorb 180ms var(--ease-fluid-settle) forwards;
+
+.glance-dock-toast-content {
+  opacity: 0;
 }
-.glance-toast-autohide-enter {
-  animation: glanceToastAutoHideEnter 220ms var(--ease-spring-out) forwards;
+.glance-dock-toast-pill[data-phase='entering'] .glance-dock-toast-content,
+.glance-dock-toast-pill[data-phase='morphing'] .glance-dock-toast-content {
+  opacity: 1;
+  transition: opacity 220ms ease-out 110ms;
 }
-.glance-toast-autohide-exit {
-  animation: glanceToastAutoHideExit 160ms var(--ease-fluid-settle) forwards;
+.glance-dock-toast-pill[data-phase='exiting'] .glance-dock-toast-content {
+  opacity: 0;
+  transition: opacity 140ms ease-out;
+}
+
+/* 커맨드바 -> status_bar 전환 시 내부 상태바 콘텐츠 크로스페이드 안착 */
+@keyframes glanceStatusMorphIn {
+  0% {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+.glance-status-morph-content {
+  animation: glanceStatusMorphIn 240ms cubic-bezier(0.22, 1, 0.36, 1) 110ms both;
 }
 
 /* 접근성: 저모션 환경에서는 120ms 짧은 크로스페이드로 대체 */
@@ -470,8 +504,10 @@
 
 @media (prefers-reduced-motion: reduce) {
   .glance-island-expand,
-  .glance-island-expand[data-closing='true'] {
-    transition: none;
+  .glance-island-expand[data-closing='true'],
+  .glance-dock-toast-pill,
+  .glance-dock-toast-content {
+    transition: opacity 120ms ease !important;
   }
   .glance-island-stagger-1,
   .glance-island-stagger-2,
@@ -479,7 +515,8 @@
   .glance-risk-pulse-blue,
   .glance-risk-pulse-amber,
   .glance-risk-pulse-red,
-  .glance-ai-popup-ring-active {
+  .glance-ai-popup-ring-active,
+  .glance-status-morph-content {
     animation: none;
   }
 }

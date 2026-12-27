@@ -173,26 +173,38 @@ pub(super) async fn wait_for_hitl_approval(
             coord.x, coord.y
         ),
     );
-    let _ = deps
-        .webview
-        .show_ai_cursor_with_glow(
-            tab_id,
-            coord.x,
-            coord.y,
-            "move",
-            Some(target_label),
-            target_bounds,
-            plan_badge,
-        )
-        .await;
-    deps.emitter.emit_cursor_moved(AiCursorMovedEvent {
-        task_id: task_id.to_string(),
-        tab_id: tab_id.to_string(),
-        x: coord.x,
-        y: coord.y,
-        action_type: "move".to_string(),
-        target_label: Some(target_label.to_string()),
-    });
+    let is_dom_target_tool = matches!(
+        tool,
+        "click_element" | "type_text" | "select_option" | "press_key" | "scroll"
+    );
+    let has_valid_dom_target = target_bounds
+        .as_ref()
+        .is_some_and(|b| b.width > 0 && b.height > 0);
+    let route_to_overlay =
+        tab_id.starts_with("ai-popup-") || !is_dom_target_tool || !has_valid_dom_target;
+
+    if !route_to_overlay {
+        let _ = deps
+            .webview
+            .show_ai_cursor_with_glow(
+                tab_id,
+                coord.x,
+                coord.y,
+                "move",
+                Some(target_label),
+                target_bounds,
+                plan_badge,
+            )
+            .await;
+        deps.emitter.emit_cursor_moved(AiCursorMovedEvent {
+            task_id: task_id.to_string(),
+            tab_id: tab_id.to_string(),
+            x: coord.x,
+            y: coord.y,
+            action_type: "move".to_string(),
+            target_label: Some(target_label.to_string()),
+        });
+    }
     emit_status(
         &deps.emitter,
         task_id,
@@ -204,7 +216,6 @@ pub(super) async fn wait_for_hitl_approval(
         None,
     );
 
-    let route_to_overlay = tab_id.starts_with("ai-popup-");
     let tier_label = match risk_tier {
         RiskTier::SafeRead => "tier1",
         RiskTier::ReversibleWrite => "tier2",
