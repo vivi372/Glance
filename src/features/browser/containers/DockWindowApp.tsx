@@ -593,7 +593,7 @@ export function DockWindowApp() {
           setFindBarOpen((prev) => !prev);
           return;
         }
-        if (['k', 't', 'w', 'j', 'r', 'd', 'tab'].includes(lower)) {
+        if (['k', 't', 'w', 'j', 'r', 'd', 'tab', 's'].includes(lower)) {
           e.preventDefault();
           void emitTo('main', 'browser:shortcut_forwarded', {
             key: lower === 'tab' ? 'Tab' : lower,
@@ -601,6 +601,20 @@ export function DockWindowApp() {
             shiftKey: e.shiftKey,
           }).catch(() => {});
         }
+      } else if (
+        e.altKey &&
+        !e.ctrlKey &&
+        !e.metaKey &&
+        !e.shiftKey &&
+        (e.code === 'KeyX' || e.key.toLowerCase() === 'x')
+      ) {
+        e.preventDefault();
+        void emitTo('main', 'browser:shortcut_forwarded', {
+          key: 'x',
+          ctrlKey: false,
+          shiftKey: false,
+          altKey: true,
+        }).catch(() => {});
       }
     };
     window.addEventListener('keydown', onKeyDown, true);

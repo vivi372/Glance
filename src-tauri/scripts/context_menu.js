@@ -142,7 +142,7 @@
     ],
     [
       { action: 'ask_ai', label: 'AI에게 묻기', icon: 'messageSquare', requiresSelection: true },
-      { action: 'region_capture', label: '영역 캡처해서 AI에게 묻기', icon: 'crop' },
+      { action: 'region_capture', label: '영역 캡처', icon: 'crop', shortcut: 'Alt+X' },
       { action: 'translate', label: '페이지 번역', icon: 'languages', isTranslateItem: true },
     ],
     [
@@ -299,6 +299,16 @@
   function dispatchAction(action, linkUrl, imageUrl, selectedText, originX, originY) {
     removeMenu();
     if (action === 'region_capture') {
+      if (
+        window.chrome &&
+        window.chrome.webview &&
+        typeof window.chrome.webview.postMessage === 'function'
+      ) {
+        window.chrome.webview.postMessage(
+          JSON.stringify({ type: 'glance-start-region-capture', token: CTX_TOKEN }),
+        );
+        return;
+      }
       if (window.__GLANCE_COLLECT_API__ && window.__GLANCE_COLLECT_API__.startRegionCapture) {
         window.__GLANCE_COLLECT_API__.startRegionCapture();
       }

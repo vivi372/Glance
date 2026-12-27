@@ -203,6 +203,12 @@ export function useAiLauncher({
               }).catch(() => {});
               break;
             }
+            case 'region_capture': {
+              await launcherApi.startRegionCapture(activeTabId || undefined, {
+                suppressAutoFeedback: true,
+              });
+              break;
+            }
             case 'print': {
               if (!activeTabId) break;
               await launcherApi.printPage(activeTabId, { suppressAutoFeedback: true });

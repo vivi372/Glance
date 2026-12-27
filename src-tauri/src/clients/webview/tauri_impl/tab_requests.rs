@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 use std::sync::{Arc, RwLock};
-use tauri::{AppHandle, Emitter, Url};
+use tauri::{AppHandle, Emitter, Manager, Url};
 
 use super::capture::{capture_webview_png_with_mask, crop_region_to_base64};
 use crate::clients::webview::{
@@ -157,25 +157,37 @@ pub(super) fn handle_glance_cmd_navigation(nav_url: &Url, ctx: &NavCmdContext) {
             let mut key: Option<String> = None;
             let mut ctrl_key = false;
             let mut shift_key = false;
+            let mut alt_key = false;
             for (k, v) in nav_url.query_pairs() {
                 match k.as_ref() {
                     "token" => token = Some(v.into_owned()),
                     "key" => key = Some(v.into_owned()),
                     "ctrl" => ctrl_key = v == "true",
                     "shift" => shift_key = v == "true",
+                    "alt" => alt_key = v == "true",
                     _ => {}
                 }
             }
             if token.as_deref() == Some(ctx.ctx_token.as_str()) {
                 if let Some(k) = key {
-                    let _ = ctx.app.emit(
-                        "browser:shortcut_forwarded",
-                        serde_json::json!({
-                            "key": k,
-                            "ctrlKey": ctrl_key,
-                            "shiftKey": shift_key,
-                        }),
-                    );
+                    if k.eq_ignore_ascii_case("x") && alt_key && !ctrl_key && !shift_key {
+                        let app_c = ctx.app.clone();
+                        let tab_c = ctx.tab_id.clone();
+                        tauri::async_runtime::spawn(async move {
+                            let state = app_c.state::<crate::AppState>();
+                            let _ = state.browser.start_region_capture(Some(tab_c)).await;
+                        });
+                    } else {
+                        let _ = ctx.app.emit(
+                            "browser:shortcut_forwarded",
+                            serde_json::json!({
+                                "key": k,
+                                "ctrlKey": ctrl_key,
+                                "shiftKey": shift_key,
+                                "altKey": alt_key,
+                            }),
+                        );
+                    }
                 }
             }
         }

@@ -6,6 +6,8 @@ mod tab_controls;
 mod tab_requests;
 mod tab_webview;
 
+pub(crate) use capture::reveal_captured_file_in_explorer;
+
 #[cfg(windows)]
 pub(crate) use self::overlay_windows::apply_dock_rgn_for_scale;
 #[cfg(test)]
@@ -224,6 +226,7 @@ impl WebviewController for TauriWebviewController {
     }
 
     async fn destroy_webview(&self, webview_id: &str) -> AppResult<()> {
+        capture::clear_freeze_buffer(webview_id);
         self.destroy_webview_impl(webview_id).await
     }
 
@@ -544,11 +547,19 @@ impl WebviewController for TauriWebviewController {
                 "영역 캡처를 시작할 활성 웹뷰를 찾을 수 없습니다.",
             ));
         };
+        let trace_id = uuid::Uuid::new_v4().to_string();
+        let freeze_data_url =
+            capture::prepare_freeze_frame_data_url(&self.app_handle, webview_id, &trace_id)
+                .await
+                .unwrap_or_default();
+        let freeze_json = serde_json::to_string(&freeze_data_url)
+            .unwrap_or_else(|_| "\"\"".to_string());
         let _ = wv.set_focus();
-        wv.eval("window.__GLANCE_COLLECT_API__?.startRegionCapture?.();")
+        let script = format!("window.__GLANCE_COLLECT_API__?.startRegionCapture?.({freeze_json});");
+        wv.eval(&script)
             .map_err(|_| AppError::internal_toast("영역 캡처 오버레이를 실행할 수 없습니다."))?;
         crate::shared::logger::log_info(
-            "capture",
+            &trace_id,
             "clients::webview",
             &format!("영역 캡처 오버레이 시작 webviewId={webview_id}"),
         );

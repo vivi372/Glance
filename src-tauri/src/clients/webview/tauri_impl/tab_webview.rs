@@ -3,7 +3,10 @@ use tauri::webview::PageLoadEvent;
 use tauri::{Emitter, LogicalPosition, LogicalSize, Manager, Url, WebviewBuilder, WebviewUrl};
 use uuid::Uuid;
 
-use super::capture::capture_region_jpeg_base64_with_mask;
+use super::capture::{
+    capture_region_jpeg_base64_with_mask, clear_freeze_buffer, prepare_freeze_frame_data_url,
+    resolve_region_capture_action, RegionCaptureResolveResult,
+};
 use super::scripts::{
     build_adblock_cosmetic_script, build_boost_injection_script, AGENT_CURSOR_HITL_SCRIPT_TEMPLATE,
     CONTEXT_COLLECT_SCRIPT_TEMPLATE, CONTEXT_MENU_SCRIPT_TEMPLATE,
@@ -152,6 +155,7 @@ impl TauriWebviewController {
                     return false;
                 }
 
+                clear_freeze_buffer(&nav_ctx.tab_id);
                 if let Ok(mut hosts) = hosts_for_nav.write() {
                     hosts.insert(
                         nav_ctx.tab_id.clone(),
@@ -436,6 +440,140 @@ impl TauriWebviewController {
                                                         }
                                                     }
                                                 }
+                                            }
+                                            Some("glance-start-region-capture") => {
+                                                let app_clone = app_for_wm.clone();
+                                                let tab_clone = tab_for_wm.clone();
+                                                let capture_trace_id =
+                                                    uuid::Uuid::new_v4().to_string();
+                                                tauri::async_runtime::spawn(async move {
+                                                    tokio::time::sleep(
+                                                        std::time::Duration::from_millis(24),
+                                                    )
+                                                    .await;
+                                                    let freeze_url =
+                                                        prepare_freeze_frame_data_url(
+                                                            &app_clone,
+                                                            &tab_clone,
+                                                            &capture_trace_id,
+                                                        )
+                                                        .await
+                                                        .unwrap_or_default();
+                                                    let freeze_json =
+                                                        serde_json::to_string(&freeze_url)
+                                                            .unwrap_or_else(|_| "\"\"".to_string());
+                                                    if let Some(wv) =
+                                                        app_clone.get_webview(&tab_clone)
+                                                    {
+                                                        let _ = wv.set_focus();
+                                                        let script = format!(
+                                                            "window.__GLANCE_COLLECT_API__?.startRegionCapture?.({freeze_json});"
+                                                        );
+                                                        let _ = wv.eval(&script);
+                                                    }
+                                                });
+                                            }
+                                            Some("glance-region-action") => {
+                                                let action = v
+                                                    .get("action")
+                                                    .and_then(|s| s.as_str())
+                                                    .unwrap_or("cancel")
+                                                    .to_string();
+                                                let x = v
+                                                    .get("x")
+                                                    .and_then(|n| n.as_u64())
+                                                    .unwrap_or(0)
+                                                    as u32;
+                                                let y = v
+                                                    .get("y")
+                                                    .and_then(|n| n.as_u64())
+                                                    .unwrap_or(0)
+                                                    as u32;
+                                                let width = v
+                                                    .get("width")
+                                                    .and_then(|n| n.as_u64())
+                                                    .unwrap_or(0)
+                                                    as u32;
+                                                let height = v
+                                                    .get("height")
+                                                    .and_then(|n| n.as_u64())
+                                                    .unwrap_or(0)
+                                                    as u32;
+                                                let css_w = v
+                                                    .get("cssWidth")
+                                                    .and_then(|n| n.as_u64())
+                                                    .unwrap_or(width as u64)
+                                                    as u32;
+                                                let css_h = v
+                                                    .get("cssHeight")
+                                                    .and_then(|n| n.as_u64())
+                                                    .unwrap_or(height as u64)
+                                                    as u32;
+                                                let capture_trace_id =
+                                                    uuid::Uuid::new_v4().to_string();
+                                                let app_clone = app_for_wm.clone();
+                                                let tab_clone = tab_for_wm.clone();
+                                                let hooks_clone = Arc::clone(&hooks_for_wm);
+                                                tauri::async_runtime::spawn(async move {
+                                                    match resolve_region_capture_action(
+                                                        &app_clone,
+                                                        &tab_clone,
+                                                        &capture_trace_id,
+                                                        &action,
+                                                        x,
+                                                        y,
+                                                        width,
+                                                        height,
+                                                    )
+                                                    .await
+                                                    {
+                                                        Ok(RegionCaptureResolveResult::Cancelled) => {}
+                                                        Ok(RegionCaptureResolveResult::Copied) => {
+                                                            let _ = app_clone.emit(
+                                                                "browser:region_capture_feedback",
+                                                                serde_json::json!({
+                                                                    "kind": "copied",
+                                                                    "width": css_w,
+                                                                    "height": css_h,
+                                                                }),
+                                                            );
+                                                        }
+                                                        Ok(RegionCaptureResolveResult::Saved {
+                                                            file_path,
+                                                            ..
+                                                        }) => {
+                                                            let _ = app_clone.emit(
+                                                                "browser:region_capture_feedback",
+                                                                serde_json::json!({
+                                                                    "kind": "saved",
+                                                                    "width": css_w,
+                                                                    "height": css_h,
+                                                                    "filePath": file_path,
+                                                                }),
+                                                            );
+                                                        }
+                                                        Ok(RegionCaptureResolveResult::Ai {
+                                                            base64,
+                                                            width: out_w,
+                                                            height: out_h,
+                                                        }) => {
+                                                            if let Ok(guard) = hooks_clone.read() {
+                                                                if let Some(hooks) = guard.as_ref() {
+                                                                    hooks.on_region_captured(
+                                                                        &tab_clone, &base64, out_w, out_h,
+                                                                    );
+                                                                }
+                                                            }
+                                                        }
+                                                        Err(err) => {
+                                                            crate::shared::logger::log_warn(
+                                                                &capture_trace_id,
+                                                                "clients::webview",
+                                                                &format!("영역 캡처 액션 처리 실패 action={action} reason={}", err.message),
+                                                            );
+                                                        }
+                                                    }
+                                                });
                                             }
                                             Some("glance-region-captured") => {
                                                 let x = v

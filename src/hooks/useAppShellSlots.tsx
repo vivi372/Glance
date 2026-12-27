@@ -310,6 +310,13 @@ export function useAppShellSlots(
       onChangeSearchEngine={(engine) => {
         void bindings?.onUpdateSettings?.({ defaultSearchEngine: engine });
       }}
+      newTabMode={settings.newTabMode ?? 'glance'}
+      newTabCustomUrl={settings.newTabCustomUrl ?? ''}
+      onChangeNewTabSetting={(newTabMode, newTabCustomUrl) => {
+        void bindings?.onUpdateSettings?.(
+          newTabCustomUrl !== undefined ? { newTabMode, newTabCustomUrl } : { newTabMode },
+        );
+      }}
       defaultProvider={defaultProvider}
       visionProvider={visionProvider}
       primaryProvider={primaryProvider}

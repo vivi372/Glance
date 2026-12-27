@@ -164,3 +164,46 @@ async fn 도메인별_os_권한_예외_저장_및_필터_조회가_동작한다(
         .await;
     assert_eq!(filtered.map(|v| v.len()), Ok(1));
 }
+
+#[tokio::test]
+async fn 새_탭_기본_페이지_설정_하위_호환_및_스킴_자동_보정이_동작한다() {
+    let Some(service) = create_test_service(OsTheme::Light, true, StorageBackend::CredentialManager).await else {
+        panic!("테스트 서비스 생성 실패");
+    };
+
+    // 초기 상태: 누락 시 기본값 'glance' 및 None 반환
+    let initial = service.get_all().await;
+    assert!(initial.is_ok());
+    if let Ok(all) = initial {
+        assert_eq!(all.settings.new_tab_mode, "glance");
+        assert_eq!(all.settings.new_tab_custom_url, "");
+    }
+    assert_eq!(service.resolve_new_tab_url().await, None);
+
+    // 프리셋 네이버 선택
+    let naver_res = service
+        .update(AppSettingsPatch {
+            new_tab_mode: Some("naver".to_string()),
+            ..Default::default()
+        })
+        .await;
+    assert!(naver_res.is_ok());
+    assert_eq!(
+        service.resolve_new_tab_url().await.as_deref(),
+        Some("https://www.naver.com/")
+    );
+
+    // 직접 입력 시 스킴 누락이면 https:// 자동 보정
+    let custom_res = service
+        .update(AppSettingsPatch {
+            new_tab_mode: Some("custom".to_string()),
+            new_tab_custom_url: Some("news.ycombinator.com".to_string()),
+            ..Default::default()
+        })
+        .await;
+    assert!(custom_res.is_ok());
+    assert_eq!(
+        service.resolve_new_tab_url().await.as_deref(),
+        Some("https://news.ycombinator.com/")
+    );
+}

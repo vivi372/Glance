@@ -742,22 +742,156 @@
     }, 180);
   }
 
-  function startRegionCapture() {
+  function startRegionCapture(freezeDataUrl) {
     clearCapturedRegionHighlight();
     if (activeCaptureHost && activeCaptureHost.parentNode) {
       activeCaptureHost.parentNode.removeChild(activeCaptureHost);
     }
     const host = document.createElement('div');
     activeCaptureHost = host;
+    host.tabIndex = -1;
     host.style.position = 'fixed';
     host.style.inset = '0';
     host.style.zIndex = '2147483647';
+    host.style.outline = 'none';
+    host.style.opacity = '1';
+    host.style.transition = 'opacity 150ms ease-out';
     const shadow = host.attachShadow({ mode: 'open' });
 
+    const styleEl = document.createElement('style');
+    styleEl.textContent = `
+      .glance-cap-backdrop {
+        position: fixed;
+        inset: 0;
+        user-select: none;
+        overflow: hidden;
+      }
+      .glance-cap-freeze-img {
+        position: fixed;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        object-fit: fill;
+        pointer-events: none;
+      }
+      .glance-cap-dim {
+        position: fixed;
+        inset: 0;
+        background: rgba(10, 12, 18, 0.44);
+        pointer-events: none;
+      }
+      .glance-cap-box {
+        position: fixed;
+        display: none;
+        border-radius: 14px;
+        border: none;
+        box-shadow:
+          0 0 22px rgba(56, 189, 248, 0.42),
+          0 0 8px rgba(255, 255, 255, 0.35),
+          0 0 0 9999px rgba(10, 12, 18, 0.44);
+        background: transparent;
+        cursor: move;
+        box-sizing: border-box;
+      }
+      .glance-cap-size-badge {
+        position: fixed;
+        display: none;
+        padding: 3px 8px;
+        border-radius: 8px;
+        background: rgba(14, 14, 17, 0.88);
+        backdrop-filter: blur(16px);
+        -webkit-backdrop-filter: blur(16px);
+        border: 1px solid rgba(255, 255, 255, 0.11);
+        color: #f4f4f5;
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-size: 11px;
+        font-weight: 500;
+        line-height: 1.2;
+        pointer-events: none;
+        white-space: nowrap;
+      }
+      .glance-cap-corner {
+        position: absolute;
+        width: 28px;
+        height: 28px;
+        filter: drop-shadow(0 1px 4px rgba(0, 0, 0, 0.45));
+        transition: transform 120ms ease, filter 120ms ease;
+      }
+      .glance-cap-corner:hover {
+        transform: scale(1.08);
+        filter: drop-shadow(0 2px 6px rgba(56, 189, 248, 0.45));
+      }
+      .glance-cap-edge {
+        position: absolute;
+        background: transparent;
+      }
+      .glance-cap-toolbar {
+        position: fixed;
+        display: none;
+        align-items: center;
+        gap: 4px;
+        height: 36px;
+        padding: 0 6px;
+        border-radius: 12px;
+        background: rgba(14, 14, 17, 0.88);
+        backdrop-filter: blur(20px);
+        -webkit-backdrop-filter: blur(20px);
+        border: 1px solid rgba(255, 255, 255, 0.11);
+        box-shadow: 0 12px 32px rgba(0, 0, 0, 0.44), inset 0 1px 0 rgba(255, 255, 255, 0.1);
+        font-family: system-ui, -apple-system, sans-serif;
+        z-index: 2;
+      }
+      .glance-cap-btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 6px;
+        height: 26px;
+        padding: 0 10px;
+        border-radius: 8px;
+        border: none;
+        background: rgba(255, 255, 255, 0.08);
+        color: #f4f4f5;
+        font-size: 12px;
+        font-weight: 500;
+        line-height: 1;
+        cursor: pointer;
+        white-space: nowrap;
+        transition: background-color 140ms ease;
+      }
+      .glance-cap-btn:hover {
+        background: rgba(255, 255, 255, 0.16);
+      }
+      .glance-cap-btn-ai {
+        background: #f4f4f5;
+        color: #141413;
+        font-weight: 600;
+      }
+      .glance-cap-btn-ai:hover {
+        background: #ffffff;
+      }
+      .glance-cap-btn-close {
+        width: 26px;
+        padding: 0;
+        background: transparent;
+        color: rgba(244, 244, 245, 0.68);
+      }
+      .glance-cap-btn-close:hover {
+        background: rgba(255, 255, 255, 0.12);
+        color: #ffffff;
+      }
+      .glance-cap-sep {
+        width: 1px;
+        height: 16px;
+        background: rgba(255, 255, 255, 0.12);
+        margin: 0 2px;
+        flex-shrink: 0;
+      }
+    `;
+    shadow.appendChild(styleEl);
+
     const backdrop = document.createElement('div');
-    backdrop.style.position = 'fixed';
-    backdrop.style.inset = '0';
-    backdrop.style.background = 'rgba(15, 23, 42, 0.28)';
+    backdrop.className = 'glance-cap-backdrop';
     const cursorSvg =
       "<svg xmlns='http://www.w3.org/2000/svg' width='28' height='28' viewBox='0 0 28 28'>" +
       "<path d='M14 2v8M14 18v8M2 14h8M18 14h8' stroke='%230f172a' stroke-width='4' stroke-linecap='round'/>" +
@@ -767,76 +901,411 @@
       '</svg>';
     backdrop.style.cursor = `url("data:image/svg+xml,${cursorSvg}") 14 14, crosshair`;
 
+    if (typeof freezeDataUrl === 'string' && freezeDataUrl.startsWith('data:image/')) {
+      const img = document.createElement('img');
+      img.className = 'glance-cap-freeze-img';
+      img.src = freezeDataUrl;
+      img.draggable = false;
+      backdrop.appendChild(img);
+    }
+
+    const initialDim = document.createElement('div');
+    initialDim.className = 'glance-cap-dim';
+    backdrop.appendChild(initialDim);
+
     const box = document.createElement('div');
-    box.style.position = 'fixed';
-    box.style.borderRadius = '14px';
-    box.style.border = '2px solid rgba(56, 189, 248, 0.95)';
-    box.style.background = 'rgba(56, 189, 248, 0.08)';
-    box.style.boxShadow =
-      '0 0 0 1px rgba(59, 130, 246, 0.6), 0 0 22px rgba(56, 189, 248, 0.55), 0 0 0 9999px rgba(15, 23, 42, 0.36)';
-    box.style.display = 'none';
+    box.className = 'glance-cap-box';
+
+    const CORNERS = [
+      {
+        id: 'nw',
+        cursor: 'nwse-resize',
+        style: 'left:-6px;top:-6px;',
+        d: 'M 3 23 L 3 17 A 14 14 0 0 1 17 3 L 23 3',
+      },
+      {
+        id: 'ne',
+        cursor: 'nesw-resize',
+        style: 'right:-6px;top:-6px;',
+        d: 'M 5 3 L 11 3 A 14 14 0 0 1 25 17 L 25 23',
+      },
+      {
+        id: 'se',
+        cursor: 'nwse-resize',
+        style: 'right:-6px;bottom:-6px;',
+        d: 'M 25 5 L 25 11 A 14 14 0 0 1 11 25 L 5 25',
+      },
+      {
+        id: 'sw',
+        cursor: 'nesw-resize',
+        style: 'left:-6px;bottom:-6px;',
+        d: 'M 23 25 L 17 25 A 14 14 0 0 1 3 11 L 3 5',
+      },
+    ];
+    for (const cDef of CORNERS) {
+      const cEl = document.createElement('div');
+      cEl.className = 'glance-cap-corner';
+      cEl.setAttribute('data-handle', cDef.id);
+      cEl.style.cssText = cDef.style;
+      cEl.style.cursor = cDef.cursor;
+      const gradId = `glance-arc-${cDef.id}`;
+      cEl.innerHTML =
+        `<svg width="28" height="28" viewBox="0 0 28 28" fill="none" style="display:block;pointer-events:none;">` +
+        `<defs><linearGradient id="${gradId}" x1="0%" y1="0%" x2="100%" y2="100%">` +
+        `<stop offset="0%" stop-color="#60a5fa"/><stop offset="52%" stop-color="#38bdf8"/><stop offset="100%" stop-color="#34d399"/>` +
+        `</linearGradient></defs>` +
+        `<path d="${cDef.d}" stroke="url(#${gradId})" stroke-width="4" stroke-linecap="round"/></svg>`;
+      box.appendChild(cEl);
+    }
+
+    const EDGES = [
+      { id: 'n', cursor: 'ns-resize', style: 'left:24px;right:24px;top:-5px;height:10px;' },
+      { id: 's', cursor: 'ns-resize', style: 'left:24px;right:24px;bottom:-5px;height:10px;' },
+      { id: 'w', cursor: 'ew-resize', style: 'top:24px;bottom:24px;left:-5px;width:10px;' },
+      { id: 'e', cursor: 'ew-resize', style: 'top:24px;bottom:24px;right:-5px;width:10px;' },
+    ];
+    for (const eDef of EDGES) {
+      const eEl = document.createElement('div');
+      eEl.className = 'glance-cap-edge';
+      eEl.setAttribute('data-handle', eDef.id);
+      eEl.style.cssText = eDef.style;
+      eEl.style.cursor = eDef.cursor;
+      box.appendChild(eEl);
+    }
+
+    const sizeBadge = document.createElement('div');
+    sizeBadge.className = 'glance-cap-size-badge';
+
+    const toolbar = document.createElement('div');
+    toolbar.className = 'glance-cap-toolbar';
+
+    const makeSvg = (pathsHtml) => {
+      const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+      svg.setAttribute('width', '14');
+      svg.setAttribute('height', '14');
+      svg.setAttribute('viewBox', '0 0 24 24');
+      svg.setAttribute('fill', 'none');
+      svg.setAttribute('stroke', 'currentColor');
+      svg.setAttribute('stroke-width', '2');
+      svg.setAttribute('stroke-linecap', 'round');
+      svg.setAttribute('stroke-linejoin', 'round');
+      svg.style.display = 'block';
+      svg.style.flexShrink = '0';
+      svg.innerHTML = pathsHtml;
+      return svg;
+    };
+
+    const makeBtn = (className, pathsHtml, labelText) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = className;
+      btn.appendChild(makeSvg(pathsHtml));
+      if (labelText) {
+        const sp = document.createElement('span');
+        sp.style.display = 'inline-flex';
+        sp.style.alignItems = 'center';
+        sp.style.lineHeight = '1';
+        sp.textContent = labelText;
+        btn.appendChild(sp);
+      }
+      return btn;
+    };
+
+    const copyBtn = makeBtn(
+      'glance-cap-btn',
+      '<rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>',
+      '복사',
+    );
+    const saveBtn = makeBtn(
+      'glance-cap-btn',
+      '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/>',
+      '저장',
+    );
+    const sep = document.createElement('div');
+    sep.className = 'glance-cap-sep';
+    const aiBtn = makeBtn(
+      'glance-cap-btn glance-cap-btn-ai',
+      '<path d="M12 3L14.1 9.9L21 12L14.1 14.1L12 21L9.9 14.1L3 12L9.9 9.9Z"/>',
+      'AI',
+    );
+    const closeBtn = makeBtn(
+      'glance-cap-btn glance-cap-btn-close',
+      '<line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>',
+      '',
+    );
+
+    toolbar.appendChild(copyBtn);
+    toolbar.appendChild(saveBtn);
+    toolbar.appendChild(sep);
+    toolbar.appendChild(aiBtn);
+    toolbar.appendChild(closeBtn);
+
     backdrop.appendChild(box);
+    backdrop.appendChild(sizeBadge);
+    backdrop.appendChild(toolbar);
     shadow.appendChild(backdrop);
 
-    let startX = 0;
-    let startY = 0;
-    let dragging = false;
+    let selRect = null; // { x, y, w, h }
+    let dragMode = null; // 'draw' | 'move' | 'nw'|'n'|'ne'|'e'|'se'|'s'|'sw'|'w'
+    let dragOrigin = { mx: 0, my: 0, x: 0, y: 0, w: 0, h: 0 };
+    let pendingDrawOrigin = null;
+    let closed = false;
 
-    backdrop.addEventListener('mousedown', (e) => {
-      if (!e.isTrusted) return;
-      dragging = true;
-      startX = e.clientX;
-      startY = e.clientY;
-      backdrop.style.background = 'transparent';
-      box.style.left = `${startX}px`;
-      box.style.top = `${startY}px`;
-      box.style.width = '0px';
-      box.style.height = '0px';
+    const lockWheel = (e) => {
+      e.preventDefault();
+    };
+    window.addEventListener('wheel', lockWheel, { passive: false, capture: true });
+
+    function clampRect(r) {
+      const vw = window.innerWidth || 1280;
+      const vh = window.innerHeight || 800;
+      const w = Math.max(8, Math.min(Math.round(r.w), vw));
+      const h = Math.max(8, Math.min(Math.round(r.h), vh));
+      const x = Math.max(0, Math.min(Math.round(r.x), vw - w));
+      const y = Math.max(0, Math.min(Math.round(r.y), vh - h));
+      return { x, y, w, h };
+    }
+
+    function renderSelection(showToolbar) {
+      if (!selRect || selRect.w < 8 || selRect.h < 8) {
+        box.style.display = 'none';
+        sizeBadge.style.display = 'none';
+        toolbar.style.display = 'none';
+        initialDim.style.display = 'block';
+        return;
+      }
+      initialDim.style.display = 'none';
       box.style.display = 'block';
-    });
+      box.style.left = `${selRect.x}px`;
+      box.style.top = `${selRect.y}px`;
+      box.style.width = `${selRect.w}px`;
+      box.style.height = `${selRect.h}px`;
 
-    backdrop.addEventListener('mousemove', (e) => {
-      if (!dragging) return;
-      const x = Math.min(startX, e.clientX);
-      const y = Math.min(startY, e.clientY);
-      const w = Math.abs(e.clientX - startX);
-      const h = Math.abs(e.clientY - startY);
-      box.style.left = `${x}px`;
-      box.style.top = `${y}px`;
-      box.style.width = `${w}px`;
-      box.style.height = `${h}px`;
-    });
+      sizeBadge.style.display = 'block';
+      sizeBadge.textContent = `${selRect.w} × ${selRect.h}`;
+      const badgeTop = selRect.y >= 30 ? selRect.y - 26 : selRect.y + 6;
+      sizeBadge.style.left = `${Math.max(8, Math.min(selRect.x, (window.innerWidth || 1280) - 96))}px`;
+      sizeBadge.style.top = `${badgeTop}px`;
 
-    backdrop.addEventListener('mouseup', (e) => {
-      if (!dragging) return;
-      dragging = false;
-      const x = Math.round(Math.min(startX, e.clientX));
-      const y = Math.round(Math.min(startY, e.clientY));
-      const width = Math.round(Math.abs(e.clientX - startX));
-      const height = Math.round(Math.abs(e.clientY - startY));
-      if (host.parentNode) host.parentNode.removeChild(host);
-      if (activeCaptureHost === host) activeCaptureHost = null;
-      if (width >= 8 && height >= 8) {
+      if (!showToolbar) {
+        toolbar.style.display = 'none';
+        return;
+      }
+      toolbar.style.display = 'inline-flex';
+      const vw = window.innerWidth || 1280;
+      const vh = window.innerHeight || 800;
+      const tbW = toolbar.offsetWidth || 246;
+      const tbH = 36;
+      const gap = 10;
+      let left = Math.round(selRect.x + (selRect.w - tbW) / 2);
+      left = Math.max(8, Math.min(left, vw - tbW - 8));
+      let top = selRect.y + selRect.h + gap;
+      if (top + tbH > vh - 8) {
+        if (selRect.y - gap - tbH >= 8) {
+          top = selRect.y - gap - tbH;
+        } else {
+          left = Math.max(8, Math.min(selRect.x + selRect.w - tbW - 8, vw - tbW - 8));
+          top = Math.max(8, Math.min(selRect.y + selRect.h - tbH - 8, vh - tbH - 8));
+        }
+      }
+      toolbar.style.left = `${left}px`;
+      toolbar.style.top = `${top}px`;
+    }
+
+    function finishWithAction(action) {
+      if (closed) return;
+      closed = true;
+      window.removeEventListener('wheel', lockWheel, { capture: true });
+      window.removeEventListener('keydown', onKeyDown, true);
+      window.removeEventListener('mousemove', onMouseMove, true);
+      window.removeEventListener('mouseup', onMouseUp, true);
+
+      if (action !== 'cancel' && selRect && selRect.w >= 8 && selRect.h >= 8) {
         const dpr = window.devicePixelRatio || 1;
-        const docLeft = Math.round(x + window.scrollX);
-        const docTop = Math.round(y + window.scrollY);
+        const docLeft = Math.round(selRect.x + window.scrollX);
+        const docTop = Math.round(selRect.y + window.scrollY);
         window.chrome?.webview?.postMessage?.(
           JSON.stringify({
-            type: 'glance-region-captured',
+            type: 'glance-region-action',
             token: CTX_TOKEN,
-            x: Math.round(x * dpr),
-            y: Math.round(y * dpr),
-            width: Math.round(width * dpr),
-            height: Math.round(height * dpr),
+            action,
+            x: Math.round(selRect.x * dpr),
+            y: Math.round(selRect.y * dpr),
+            width: Math.round(selRect.w * dpr),
+            height: Math.round(selRect.h * dpr),
+            cssWidth: selRect.w,
+            cssHeight: selRect.h,
           }),
         );
-        setTimeout(() => {
-          showCapturedRegionHighlight(docLeft, docTop, width, height);
-        }, 80);
+        if (action === 'ai') {
+          setTimeout(() => {
+            showCapturedRegionHighlight(docLeft, docTop, selRect.w, selRect.h);
+          }, 80);
+        }
+      } else {
+        window.chrome?.webview?.postMessage?.(
+          JSON.stringify({
+            type: 'glance-region-action',
+            token: CTX_TOKEN,
+            action: 'cancel',
+            x: 0,
+            y: 0,
+            width: 0,
+            height: 0,
+          }),
+        );
       }
+
+      host.style.pointerEvents = 'none';
+      host.style.opacity = '0';
+      setTimeout(() => {
+        if (host.parentNode) host.parentNode.removeChild(host);
+        if (activeCaptureHost === host) activeCaptureHost = null;
+      }, 150);
+    }
+
+    function onKeyDown(e) {
+      if (closed) return;
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        finishWithAction('cancel');
+        return;
+      }
+      if (!selRect || selRect.w < 8 || selRect.h < 8) return;
+      const lower = (e.key || '').toLowerCase();
+      if ((e.ctrlKey || e.metaKey) && lower === 'c') {
+        e.preventDefault();
+        e.stopPropagation();
+        finishWithAction('copy');
+      } else if ((e.ctrlKey || e.metaKey) && lower === 's') {
+        e.preventDefault();
+        e.stopPropagation();
+        finishWithAction('save');
+      } else if (e.key === 'Enter') {
+        e.preventDefault();
+        e.stopPropagation();
+        finishWithAction('ai');
+      }
+    }
+
+    function onMouseMove(e) {
+      if (closed) return;
+      if (pendingDrawOrigin && !dragMode) {
+        const dist = Math.hypot(e.clientX - pendingDrawOrigin.mx, e.clientY - pendingDrawOrigin.my);
+        if (dist < 8) return;
+        dragMode = 'draw';
+        dragOrigin = {
+          mx: pendingDrawOrigin.mx,
+          my: pendingDrawOrigin.my,
+          x: pendingDrawOrigin.mx,
+          y: pendingDrawOrigin.my,
+          w: 0,
+          h: 0,
+        };
+        pendingDrawOrigin = null;
+      }
+      if (!dragMode) return;
+      const dx = e.clientX - dragOrigin.mx;
+      const dy = e.clientY - dragOrigin.my;
+      if (dragMode === 'draw') {
+        const x = Math.min(dragOrigin.mx, e.clientX);
+        const y = Math.min(dragOrigin.my, e.clientY);
+        const w = Math.abs(e.clientX - dragOrigin.mx);
+        const h = Math.abs(e.clientY - dragOrigin.my);
+        selRect = { x: Math.round(x), y: Math.round(y), w: Math.round(w), h: Math.round(h) };
+        renderSelection(false);
+        return;
+      }
+      if (dragMode === 'move') {
+        selRect = clampRect({
+          x: dragOrigin.x + dx,
+          y: dragOrigin.y + dy,
+          w: dragOrigin.w,
+          h: dragOrigin.h,
+        });
+        renderSelection(false);
+        return;
+      }
+      let { x, y, w, h } = dragOrigin;
+      if (dragMode.includes('e')) w = Math.max(8, dragOrigin.w + dx);
+      if (dragMode.includes('s')) h = Math.max(8, dragOrigin.h + dy);
+      if (dragMode.includes('w')) {
+        const nextW = Math.max(8, dragOrigin.w - dx);
+        x = dragOrigin.x + (dragOrigin.w - nextW);
+        w = nextW;
+      }
+      if (dragMode.includes('n')) {
+        const nextH = Math.max(8, dragOrigin.h - dy);
+        y = dragOrigin.y + (dragOrigin.h - nextH);
+        h = nextH;
+      }
+      selRect = clampRect({ x, y, w, h });
+      renderSelection(false);
+    }
+
+    function onMouseUp() {
+      if (closed) return;
+      if (pendingDrawOrigin && !dragMode) {
+        pendingDrawOrigin = null;
+        finishWithAction('cancel');
+        return;
+      }
+      if (!dragMode) return;
+      dragMode = null;
+      if (!selRect || selRect.w < 8 || selRect.h < 8) {
+        selRect = null;
+        renderSelection(false);
+        return;
+      }
+      renderSelection(true);
+    }
+
+    backdrop.addEventListener('mousedown', (e) => {
+      if (!e.isTrusted || e.button !== 0 || closed) return;
+      const path = typeof e.composedPath === 'function' ? e.composedPath() : [];
+      if (path.includes(toolbar)) return;
+
+      const handleEl = path.find(
+        (n) => n instanceof HTMLElement && n.hasAttribute && n.hasAttribute('data-handle'),
+      );
+      if (handleEl && selRect) {
+        dragMode = handleEl.getAttribute('data-handle');
+        dragOrigin = { mx: e.clientX, my: e.clientY, ...selRect };
+        renderSelection(false);
+        return;
+      }
+      if (path.includes(box) && selRect) {
+        dragMode = 'move';
+        dragOrigin = { mx: e.clientX, my: e.clientY, ...selRect };
+        renderSelection(false);
+        return;
+      }
+      pendingDrawOrigin = { mx: e.clientX, my: e.clientY };
     });
 
+    copyBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      finishWithAction('copy');
+    });
+    saveBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      finishWithAction('save');
+    });
+    aiBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      finishWithAction('ai');
+    });
+    closeBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      finishWithAction('cancel');
+    });
+
+    window.addEventListener('mousemove', onMouseMove, true);
+    window.addEventListener('mouseup', onMouseUp, true);
+    window.addEventListener('keydown', onKeyDown, true);
     document.documentElement.appendChild(host);
+    host.focus();
   }
 
   function sendDomToHost(requestId) {

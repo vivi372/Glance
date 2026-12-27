@@ -336,6 +336,32 @@ export function useBrowserEvents(): void {
         },
       );
 
+      const u12 = await listenEvent<{
+        kind: 'copied' | 'saved';
+        width: number;
+        height: number;
+        filePath?: string;
+      }>('browser:region_capture_feedback', (payload) => {
+        if (!payload) return;
+        const sizeLabel = `${payload.width}×${payload.height}`;
+        if (payload.kind === 'copied') {
+          useFeedbackStore.getState().showShellToast(`${sizeLabel} 캡처를 복사했습니다`);
+        } else if (payload.kind === 'saved') {
+          const targetPath = payload.filePath;
+          useFeedbackStore.getState().showShellToast(
+            `${sizeLabel} 캡처를 저장했습니다`,
+            targetPath ? '폴더 열기' : null,
+            targetPath
+              ? () => {
+                  void browserApi
+                    .revealCapturedFile(targetPath, { suppressAutoFeedback: true })
+                    .catch(() => {});
+                }
+              : null,
+          );
+        }
+      });
+
       if (disposed) {
         u1();
         u2();
@@ -348,9 +374,10 @@ export function useBrowserEvents(): void {
         u9();
         u10();
         u11();
+        u12();
         return;
       }
-      unlisteners.push(u1, u2, u3, u4, u5, u6, u7, u8, u9, u10, u11);
+      unlisteners.push(u1, u2, u3, u4, u5, u6, u7, u8, u9, u10, u11, u12);
     };
 
     void register();

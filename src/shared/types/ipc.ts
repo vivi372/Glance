@@ -48,6 +48,8 @@ export interface BrowserImportResult {
 /** 자격 증명 저장 백엔드 */
 export type StorageBackend = 'credential_manager' | 'encrypted_file';
 
+export type NewTabMode = 'glance' | 'naver' | 'google' | 'custom';
+
 /** 앱 설정 DTO */
 export interface AppSettingsDto {
   theme: ThemePreference;
@@ -57,6 +59,8 @@ export interface AppSettingsDto {
   autoSwitchVision: boolean;
   visionUseSameAsDefault: boolean;
   defaultSearchEngine: string;
+  newTabMode: NewTabMode;
+  newTabCustomUrl: string;
   activeProvider: ProviderType;
   activeModel: string;
   autonomousDefault: boolean;
