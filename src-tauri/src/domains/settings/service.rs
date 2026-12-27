@@ -26,6 +26,8 @@ pub struct AppSettingsDto {
     pub auto_switch_vision: bool,
     pub vision_use_same_as_default: bool,
     pub default_search_engine: String,
+    pub new_tab_mode: String,
+    pub new_tab_custom_url: String,
     pub active_provider: ProviderType,
     pub active_model: String,
     pub autonomous_default: bool,
@@ -43,6 +45,8 @@ pub struct AppSettingsPatch {
     pub auto_switch_vision: Option<bool>,
     pub vision_use_same_as_default: Option<bool>,
     pub default_search_engine: Option<String>,
+    pub new_tab_mode: Option<String>,
+    pub new_tab_custom_url: Option<String>,
     pub active_provider: Option<ProviderType>,
     pub active_model: Option<String>,
     pub autonomous_default: Option<bool>,
@@ -135,6 +139,11 @@ impl SettingsService {
     pub async fn get_all(&self) -> AppResult<SettingsGetAllResult> {
         let map = self.repo.get_all_settings_map().await?;
         let settings = build_settings_dto(&map);
+        if settings.new_tab_mode == "custom" && settings.new_tab_custom_url.trim().is_empty() {
+            return Err(AppError::validation_failed(
+                "직접 입력 모드에서는 새 탭 URL을 입력해 주세요.",
+            ));
+        }
         let resolved_theme = self.resolve_theme(&settings.theme).await;
         let default_provider = self
             .load_slot_dto(&map, &settings, ProviderRole::Default)
@@ -219,6 +228,24 @@ impl SettingsService {
         if let Some(ref val) = patch.default_search_engine {
             self.upsert_json("default_search_engine", val).await?;
         }
+        if let Some(ref val) = patch.new_tab_mode {
+            let trimmed = val.trim();
+            if !matches!(trimmed, "glance" | "naver" | "google" | "custom") {
+                return Err(AppError::validation_failed(
+                    "새 탭 기본 페이지 모드가 올바르지 않습니다.",
+                ));
+            }
+            self.upsert_json("new_tab_mode", &trimmed.to_string()).await?;
+        }
+        if let Some(ref val) = patch.new_tab_custom_url {
+            let trimmed = val.trim();
+            if trimmed.is_empty() {
+                self.upsert_json("new_tab_custom_url", &String::new()).await?;
+            } else {
+                let normalized = normalize_custom_new_tab_url(trimmed)?;
+                self.upsert_json("new_tab_custom_url", &normalized).await?;
+            }
+        }
         if let Some(val) = patch.active_provider {
             self.upsert_json("active_provider", &val).await?;
         }
@@ -237,6 +264,11 @@ impl SettingsService {
 
         let map = self.repo.get_all_settings_map().await?;
         let settings = build_settings_dto(&map);
+        if settings.new_tab_mode == "custom" && settings.new_tab_custom_url.trim().is_empty() {
+            return Err(AppError::validation_failed(
+                "직접 입력 모드에서는 새 탭 URL을 입력해 주세요.",
+            ));
+        }
         let resolved_theme = self.resolve_theme(&settings.theme).await;
 
         if let Some(ref hook) = self.on_adblock_changed {
@@ -388,6 +420,20 @@ impl SettingsService {
         self.keyring.check_availability().await
     }
 
+    /// 새 탭 열기 시 적용할 기본 URL을 반환합니다(`None`이면 `about:blank` Glance 홈).
+    pub async fn resolve_new_tab_url(&self) -> Option<String> {
+        let Ok(map) = self.repo.get_all_settings_map().await else {
+            return None;
+        };
+        let settings = build_settings_dto(&map);
+        match settings.new_tab_mode.as_str() {
+            "naver" => Some("https://www.naver.com/".to_string()),
+            "google" => Some("https://www.google.com/".to_string()),
+            "custom" => normalize_custom_new_tab_url(&settings.new_tab_custom_url).ok(),
+            _ => None,
+        }
+    }
+
     async fn resolve_theme(&self, pref: &str) -> OsTheme {
         match pref {
             "dark" => OsTheme::Dark,
@@ -474,6 +520,30 @@ fn parse_or_default<T: for<'de> Deserialize<'de>>(
         .unwrap_or(default)
 }
 
+fn normalize_custom_new_tab_url(raw: &str) -> AppResult<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err(AppError::validation_failed(
+            "새 탭에서 열 URL을 입력해 주세요.",
+        ));
+    }
+    let with_scheme = if trimmed.to_ascii_lowercase().starts_with("http://")
+        || trimmed.to_ascii_lowercase().starts_with("https://")
+    {
+        trimmed.to_string()
+    } else {
+        format!("https://{trimmed}")
+    };
+    let parsed = url::Url::parse(&with_scheme)
+        .map_err(|_| AppError::validation_failed("올바른 http:// 또는 https:// 주소를 입력해 주세요."))?;
+    if !matches!(parsed.scheme(), "http" | "https") || parsed.host_str().is_none() {
+        return Err(AppError::validation_failed(
+            "올바른 http:// 또는 https:// 주소를 입력해 주세요.",
+        ));
+    }
+    Ok(parsed.to_string())
+}
+
 fn build_settings_dto(map: &HashMap<String, String>) -> AppSettingsDto {
     AppSettingsDto {
         theme: parse_or_default(map, "theme", "system".to_string()),
@@ -483,6 +553,8 @@ fn build_settings_dto(map: &HashMap<String, String>) -> AppSettingsDto {
         auto_switch_vision: parse_or_default(map, "auto_switch_vision", true),
         vision_use_same_as_default: parse_or_default(map, "vision_use_same_as_default", true),
         default_search_engine: parse_or_default(map, "default_search_engine", "google".to_string()),
+        new_tab_mode: parse_or_default(map, "new_tab_mode", "glance".to_string()),
+        new_tab_custom_url: parse_or_default(map, "new_tab_custom_url", String::new()),
         active_provider: parse_or_default(map, "active_provider", ProviderType::Google),
         active_model: parse_or_default(map, "active_model", String::new()),
         autonomous_default: parse_or_default(map, "autonomous_default", false),

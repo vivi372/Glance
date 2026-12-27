@@ -5,6 +5,7 @@ import { useAiOverlayStore } from '../store/aiOverlayStore';
 export type LauncherActionId =
   | 'reader'
   | 'bookmark'
+  | 'region_capture'
   | 'print'
   | 'save_page'
   | 'open_external'
@@ -122,6 +123,13 @@ export function buildLauncherSearchItems({
       label: isBookmarked ? '북마크 해제' : '북마크 추가',
       sub: activeDomain || '현재 페이지 북마크 토글',
       keywords: 'bookmark 북마크 즐겨찾기 추가 해제',
+      visible: !isInternal,
+    },
+    {
+      id: 'region_capture',
+      label: '영역 캡처',
+      sub: '화면 영역을 선택해 복사 · 저장 · AI 질문',
+      keywords: 'region capture crop area 영역 캡처 스크린샷 복사 저장',
       visible: !isInternal,
     },
     {

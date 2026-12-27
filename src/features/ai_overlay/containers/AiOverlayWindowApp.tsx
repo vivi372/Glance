@@ -178,6 +178,16 @@ export function AiOverlayWindowApp() {
     timersRef.current = [];
   }, []);
 
+  const closeOverlayImmediately = useCallback(() => {
+    closeMentionMenuRef.current?.();
+    cancelCaptureOnClose();
+    aiOverlayState.setOverlayFocused(true);
+    aiOverlayState.setOverlayState('Idle');
+    void aiOverlayApi
+      .setOverlayWindow({ mode: 'hidden', opacity: 0 }, { suppressAutoFeedback: true })
+      .catch(() => {});
+  }, [aiOverlayState, cancelCaptureOnClose]);
+
   const refreshPageProtection = useCallback(async (tabId: string, url: string) => {
     if (!tabId || !url || url === 'about:blank' || url.startsWith('glance://')) {
       setPageProtection({
@@ -361,13 +371,7 @@ export function AiOverlayWindowApp() {
 
     const closeOverlayFromExternal = () => {
       if (cancelled || aiStageRef.current === 'closed' || aiStageRef.current === 'status') return;
-      closeMentionMenuRef.current?.();
-      cancelCaptureOnClose();
-      aiOverlayState.setOverlayFocused(true);
-      aiOverlayState.setOverlayState('Idle');
-      void aiOverlayApi
-        .setOverlayWindow({ mode: 'hidden', opacity: 0 }, { suppressAutoFeedback: true })
-        .catch(() => {});
+      closeOverlayImmediately();
     };
 
     void listenEvent<{ key?: string; ctrlKey?: boolean; shiftKey?: boolean; altKey?: boolean }>(
@@ -423,18 +427,12 @@ export function AiOverlayWindowApp() {
       if (e.key === 'Escape' || isCtrlK) {
         e.preventDefault();
         e.stopPropagation();
-        closeMentionMenuRef.current?.();
-        cancelCaptureOnClose();
-        aiOverlayState.setOverlayFocused(true);
-        aiOverlayState.setOverlayState('Idle');
-        void aiOverlayApi
-          .setOverlayWindow({ mode: 'hidden', opacity: 0 }, { suppressAutoFeedback: true })
-          .catch(() => {});
+        closeOverlayImmediately();
       }
     };
     window.addEventListener('keydown', onKeyDown, true);
     return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [aiOverlayState]);
+  }, [aiOverlayState, closeOverlayImmediately]);
 
   useEffect(() => {
     if (aiStage === 'closed') return;
@@ -445,6 +443,7 @@ export function AiOverlayWindowApp() {
       ) as HTMLElement | null;
       inputEl?.focus();
     };
+    applyFocus();
     const raf = requestAnimationFrame(applyFocus);
     const t1 = window.setTimeout(applyFocus, 40);
     const t2 = window.setTimeout(applyFocus, 110);
@@ -608,14 +607,10 @@ export function AiOverlayWindowApp() {
         onOpenSettings: () => void launcher.openInternalTab('settings'),
         onSetOverlayState: (state) => {
           if (state === 'Idle') {
-            cancelCaptureOnClose();
+            closeOverlayImmediately();
+            return;
           }
           aiOverlayState.setOverlayState(state);
-          if (state === 'Idle') {
-            void aiOverlayApi
-              .setOverlayWindow({ mode: 'hidden', opacity: 0 }, { suppressAutoFeedback: true })
-              .catch(() => {});
-          }
         },
         onSetOverlayFocused: (focused) => aiOverlayState.setOverlayFocused(focused),
       },

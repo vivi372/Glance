@@ -3,6 +3,7 @@ import { X } from 'lucide-react';
 import { GlanceLogo } from '../../../shared/ui/GlanceLogo';
 import type {
   BlockedDomainDto,
+  NewTabMode,
   ProviderConfigDto,
   ProviderRole,
   ProviderType,
@@ -35,6 +36,9 @@ interface SettingsInternalPageProps {
   setPinned: (val: boolean) => void;
   defaultSearchEngine?: string;
   onChangeSearchEngine?: (engine: string) => void;
+  newTabMode?: NewTabMode;
+  newTabCustomUrl?: string;
+  onChangeNewTabSetting?: (mode: NewTabMode, customUrl?: string) => void;
   defaultProvider?: ProviderConfigDto;
   visionProvider?: ProviderConfigDto;
   primaryProvider?: string;
@@ -120,6 +124,9 @@ export function SettingsInternalPage({
   setPinned,
   defaultSearchEngine = 'google',
   onChangeSearchEngine,
+  newTabMode = 'glance',
+  newTabCustomUrl = '',
+  onChangeNewTabSetting,
   defaultProvider = FALLBACK_DEFAULT_SLOT,
   visionProvider = FALLBACK_VISION_SLOT,
   visionAutoSwitch,
@@ -240,6 +247,11 @@ export function SettingsInternalPage({
               onChangeAlwaysOnTop={setPinned}
               defaultSearchEngine={defaultSearchEngine}
               onChangeSearchEngine={(engine) => onChangeSearchEngine?.(engine)}
+              newTabMode={newTabMode}
+              newTabCustomUrl={newTabCustomUrl}
+              onChangeNewTabSetting={(mode, customUrl) =>
+                onChangeNewTabSetting?.(mode, customUrl)
+              }
               isDefaultBrowser={isDefaultBrowser}
               onOpenDefaultBrowser={() => setIsDefaultBrowser(true)}
               onClearBrowsingData={(targets) => onClearBrowsingData?.(targets)}

@@ -422,4 +422,8 @@ export const browserApi = {
       options,
     );
   },
+
+  revealCapturedFile(filePath: string, options?: InvokeOptions<boolean>) {
+    return invokeCommand<boolean>('browser_reveal_captured_file', { filePath }, options);
+  },
 };

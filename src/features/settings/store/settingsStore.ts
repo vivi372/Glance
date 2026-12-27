@@ -55,6 +55,8 @@ export const DEFAULT_APP_SETTINGS: AppSettingsDto = {
   autoSwitchVision: true,
   visionUseSameAsDefault: true,
   defaultSearchEngine: 'google',
+  newTabMode: 'glance',
+  newTabCustomUrl: '',
   activeProvider: 'google',
   activeModel: 'gemini-2.5-flash',
   autonomousDefault: false,

@@ -207,7 +207,7 @@ export function useBrowserShellActions({
 
       if (remaining.length === 0) {
         if (bindings?.isTauri && bindings?.onCreateTab) {
-          void bindings.onCreateTab('about:blank');
+          void bindings.onCreateTab(undefined);
           setSplitTabId(null);
           setFocusedPane('left');
           return;

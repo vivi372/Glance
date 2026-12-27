@@ -707,6 +707,7 @@ pub fn run() {
             domains::browser::controller::browser_set_split_bars_visible,
             domains::browser::controller::browser_start_region_capture,
             domains::browser::controller::browser_clear_captured_region_highlight,
+            domains::browser::controller::browser_reveal_captured_file,
             domains::browser::controller::browser_open_ai_popup,
             domains::browser::controller::browser_close_ai_popup,
             domains::browser::controller::browser_promote_ai_popup,

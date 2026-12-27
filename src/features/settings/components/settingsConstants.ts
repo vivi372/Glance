@@ -53,6 +53,7 @@ export const SHORTCUT_GROUPS = [
       { label: '미니 팝업 프리뷰로 열기', keys: ['Shift', 'Click'] },
       { label: '페이지 새로고침', keys: ['Ctrl', 'R'] },
       { label: '북마크 추가 / 해제', keys: ['Ctrl', 'D'] },
+      { label: '영역 캡처 (복사 · 저장 · AI)', keys: ['Alt', 'X'] },
     ],
   },
   {

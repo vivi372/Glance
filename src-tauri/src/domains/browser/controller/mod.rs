@@ -155,10 +155,14 @@ pub async fn browser_create_tab(
 ) -> AppResult<ActivateTabResponse> {
     let trace_id = Uuid::new_v4().to_string();
     let started = Instant::now();
+    let effective_url = match url.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        Some(raw) => Some(raw.to_string()),
+        None => state.settings.resolve_new_tab_url().await,
+    };
     let params = format!(
-        "url={url:?},groupId={group_id:?},activate={activate:?},openerTabId={opener_tab_id:?},deferReveal={defer_reveal:?}"
+        "url={effective_url:?},groupId={group_id:?},activate={activate:?},openerTabId={opener_tab_id:?},deferReveal={defer_reveal:?}"
     );
-    match state.browser.create_tab(url, group_id, activate).await {
+    match state.browser.create_tab(effective_url, group_id, activate).await {
         Ok(tab) => {
             if let Some(ref opener_id) = opener_tab_id {
                 state.browser.record_opener_tab(&tab.id, opener_id);
@@ -919,6 +923,30 @@ pub async fn browser_clear_captured_region_highlight(
         }
         Err(err) => {
             log_ipc_err(&trace_id, "browser::controller", "browser_clear_captured_region_highlight", &params, &err, started.elapsed().as_millis());
+            Err(err)
+        }
+    }
+}
+
+/// 다운로드 폴더에 저장된 캡처 PNG 파일을 OS 탐색기에서 선택하여 엽니다.
+#[tauri::command]
+pub async fn browser_reveal_captured_file(
+    state: State<'_, AppState>,
+    file_path: String,
+) -> AppResult<bool> {
+    let trace_id = Uuid::new_v4().to_string();
+    let started = Instant::now();
+    let params = format!("filePath={file_path}");
+    match crate::clients::webview::reveal_captured_file_in_explorer(
+        &state.path_guard,
+        &file_path,
+    ) {
+        Ok(ok) => {
+            log_ipc_ok(&trace_id, "browser::controller", "browser_reveal_captured_file", &params, &format!("ok={ok}"), started.elapsed().as_millis());
+            Ok(ok)
+        }
+        Err(err) => {
+            log_ipc_err(&trace_id, "browser::controller", "browser_reveal_captured_file", &params, &err, started.elapsed().as_millis());
             Err(err)
         }
     }

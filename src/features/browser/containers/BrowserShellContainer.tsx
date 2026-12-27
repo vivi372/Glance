@@ -46,7 +46,7 @@ export function useBrowserShellLifecycle({
           }
         } else {
           const created = await browserApi.createTab(
-            { url: 'about:blank', activate: true },
+            { activate: true },
             { suppressAutoFeedback: true },
           );
           if (!cancelled) {

@@ -217,8 +217,9 @@ pub(super) const SHORTCUT_FORWARD_SCRIPT_TEMPLATE: &str = r#"(() => {
     const mappedKey = CODE_TO_KEY[e.code] || "";
     const key = FORWARDED_CTRL_KEYS.has(rawKey) ? rawKey : mappedKey.toLowerCase();
     const isCtrlShortcut = (e.ctrlKey || e.metaKey) && FORWARDED_CTRL_KEYS.has(key);
+    const isAltCapture = e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && (rawKey === "x" || e.code === "KeyX");
     const isSingleShortcut = !e.ctrlKey && !e.metaKey && !e.altKey && (e.key === "F5" || e.key === "Escape");
-    if (!isCtrlShortcut && !isSingleShortcut) return;
+    if (!isCtrlShortcut && !isAltCapture && !isSingleShortcut) return;
     if (e.key === "Escape" && window.__GLANCE_CONSUME_ESCAPE__()) {
       e.preventDefault();
       e.stopPropagation();
@@ -228,9 +229,10 @@ pub(super) const SHORTCUT_FORWARD_SCRIPT_TEMPLATE: &str = r#"(() => {
     e.stopPropagation();
     const q = new URLSearchParams({
       token: TOKEN,
-      key: mappedKey || e.key,
+      key: isAltCapture ? "x" : (mappedKey || e.key),
       ctrl: String(Boolean(e.ctrlKey || e.metaKey)),
       shift: String(Boolean(e.shiftKey)),
+      alt: String(Boolean(e.altKey)),
     });
     emitGlanceCmd("shortcut?" + q.toString());
   };

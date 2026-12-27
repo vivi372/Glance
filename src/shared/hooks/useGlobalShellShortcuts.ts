@@ -200,9 +200,10 @@ export function useGlobalShellShortcuts(opts: UseGlobalShellShortcutsOptions): v
           return;
         }
         if (bindings?.isTauri && bindings?.aiOverlay && useAiOverlayStore.getState().overlayState !== 'Idle') {
-          bindings.aiOverlay.onSetOverlayState('Idle');
           if (isTauriRuntime()) {
             void emitTo('ai_overlay', 'ai:close_overlay', {}).catch(() => {});
+          } else {
+            bindings.aiOverlay.onSetOverlayState('Idle');
           }
           return;
         }
@@ -257,9 +258,14 @@ export function useGlobalShellShortcuts(opts: UseGlobalShellShortcutsOptions): v
         if (key === 'k') {
           e.preventDefault();
           if (bindings?.isTauri && bindings?.aiOverlay) {
-            const nextState =
-              useAiOverlayStore.getState().overlayState === 'Idle' ? 'Launcher' : 'Idle';
-            bindings.aiOverlay.onSetOverlayState(nextState);
+            const isIdle = useAiOverlayStore.getState().overlayState === 'Idle';
+            if (isIdle) {
+              bindings.aiOverlay.onSetOverlayState('Launcher');
+            } else if (isTauriRuntime()) {
+              void emitTo('ai_overlay', 'ai:close_overlay', {}).catch(() => {});
+            } else {
+              bindings.aiOverlay.onSetOverlayState('Idle');
+            }
             return;
           }
           if (aiStage === 'command') {
@@ -361,6 +367,17 @@ export function useGlobalShellShortcuts(opts: UseGlobalShellShortcutsOptions): v
       } else if (e.altKey && e.key === 'ArrowRight') {
         e.preventDefault();
         void bindings?.onHistoryAction?.(activeTabId, 'forward');
+      } else if (
+        e.altKey &&
+        !e.ctrlKey &&
+        !e.metaKey &&
+        !e.shiftKey &&
+        (e.code === 'KeyX' || e.key.toLowerCase() === 'x')
+      ) {
+        e.preventDefault();
+        void launcherApi
+          .startRegionCapture(activeTabId || undefined, { suppressAutoFeedback: true })
+          .catch(() => {});
       }
     };
     const handleMouseNav = (dir: 'back' | 'forward') => {
@@ -405,17 +422,30 @@ export function useGlobalShellShortcuts(opts: UseGlobalShellShortcutsOptions): v
     let unlistenShortcut: (() => void) | undefined;
     let cancelled = false;
     if (bindings?.isTauri) {
-      void listenEvent<{ key: string; ctrlKey: boolean; shiftKey: boolean }>(
+      void listenEvent<{ key: string; ctrlKey: boolean; shiftKey: boolean; altKey?: boolean }>(
         'browser:shortcut_forwarded',
         (payload) => {
           if (cancelled || !payload?.key) return;
+          if (payload.key.toLowerCase() === 'x' && payload.altKey && !payload.ctrlKey) {
+            void launcherApi
+              .startRegionCapture(activeTabId || undefined, { suppressAutoFeedback: true })
+              .catch(() => {});
+            return;
+          }
           if (isTauriRuntime()) {
             void getCurrentWindow().setFocus().catch(() => {});
           }
           window.focus();
+          const normalizedCode =
+            payload.key.length === 1 && /[a-z]/i.test(payload.key)
+              ? `Key${payload.key.toUpperCase()}`
+              : payload.key === 'Tab'
+                ? 'Tab'
+                : payload.key;
           window.dispatchEvent(
             new KeyboardEvent('keydown', {
               key: payload.key,
+              code: normalizedCode,
               ctrlKey: Boolean(payload.ctrlKey),
               shiftKey: Boolean(payload.shiftKey),
               bubbles: true,

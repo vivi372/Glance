@@ -4,6 +4,7 @@ import { launcherApi } from '../../../shared/api/launcherApi';
 import type {
   BrowserImportResult,
   ImportSourceDto,
+  NewTabMode,
   ThemePreference,
 } from '../../../shared/types/ipc';
 import { SEARCH_ENGINE_OPTIONS } from './settingsConstants';
@@ -24,6 +25,9 @@ interface SettingsGeneralSectionProps {
   onChangeAlwaysOnTop: (val: boolean) => void;
   defaultSearchEngine: string;
   onChangeSearchEngine: (engine: string) => void;
+  newTabMode?: NewTabMode;
+  newTabCustomUrl?: string;
+  onChangeNewTabSetting?: (mode: NewTabMode, customUrl?: string) => void;
   isDefaultBrowser: boolean;
   onOpenDefaultBrowser: () => void;
   onClearBrowsingData: (targets: {
@@ -46,6 +50,9 @@ export function SettingsGeneralSection({
   onChangeAlwaysOnTop,
   defaultSearchEngine,
   onChangeSearchEngine,
+  newTabMode = 'glance',
+  newTabCustomUrl = '',
+  onChangeNewTabSetting,
   isDefaultBrowser,
   onOpenDefaultBrowser,
   onClearBrowsingData,
@@ -63,6 +70,73 @@ export function SettingsGeneralSection({
   const [importingData, setImportingData] = useState(false);
   const [importResult, setImportResult] = useState<BrowserImportResult | null>(null);
   const [importError, setImportError] = useState<string | null>(null);
+  const [isEditingCustomUrl, setIsEditingCustomUrl] = useState(false);
+  const [customUrlDraft, setCustomUrlDraft] = useState<string | null>(null);
+  const [customUrlError, setCustomUrlError] = useState<string | null>(null);
+
+  const displayedCustomUrl = customUrlDraft ?? newTabCustomUrl;
+  const isCustomModeActive = newTabMode === 'custom' || isEditingCustomUrl;
+
+  const handleSelectNewTabMode = (nextMode: NewTabMode) => {
+    setCustomUrlError(null);
+    if (nextMode !== 'custom') {
+      setIsEditingCustomUrl(false);
+      setCustomUrlDraft(null);
+      onChangeNewTabSetting?.(nextMode);
+      return;
+    }
+    setIsEditingCustomUrl(true);
+    const trimmed = displayedCustomUrl.trim();
+    if (trimmed) {
+      const candidate = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+      try {
+        const parsed = new URL(candidate);
+        if (parsed.hostname) {
+          setCustomUrlDraft(null);
+          setIsEditingCustomUrl(false);
+          onChangeNewTabSetting?.('custom', parsed.toString());
+          return;
+        }
+      } catch {
+        // 직접 입력창에서 수정하도록 대기
+      }
+    }
+  };
+
+  const handleSaveCustomNewTabUrl = () => {
+    const raw = displayedCustomUrl.trim();
+    if (!raw) {
+      setCustomUrlError('새 탭에서 열 URL을 입력해 주세요.');
+      return;
+    }
+    const withScheme = /^https?:\/\//i.test(raw) ? raw : `https://${raw}`;
+    try {
+      const parsed = new URL(withScheme);
+      if (!['http:', 'https:'].includes(parsed.protocol) || !parsed.hostname) {
+        setCustomUrlError('올바른 http:// 또는 https:// 주소를 입력해 주세요.');
+        return;
+      }
+      const normalized = parsed.toString();
+      setCustomUrlError(null);
+      setCustomUrlDraft(null);
+      setIsEditingCustomUrl(false);
+      onChangeNewTabSetting?.('custom', normalized);
+    } catch {
+      setCustomUrlError('올바른 웹 주소를 입력해 주세요. (예: naver.com)');
+    }
+  };
+
+  const handleCustomUrlChange = (value: string) => {
+    setCustomUrlDraft(value);
+    if (customUrlError) setCustomUrlError(null);
+  };
+
+  const handleCustomUrlKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      handleSaveCustomNewTabUrl();
+    }
+  };
 
   const selectedSource =
     importSources.find((s) => `${s.browserId}:${s.profileDir}` === selectedSourceKey) ?? null;
@@ -212,6 +286,54 @@ export function SettingsGeneralSection({
             options={SEARCH_ENGINE_OPTIONS}
             widthClass="w-40"
           />
+        </div>
+
+        <div className="mx-4 h-px bg-[var(--ring-subtle)]" />
+
+        <div className="px-4 py-3.5 space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <p className="text-[13.5px] font-medium">새 탭 기본 페이지</p>
+              <p className="text-[12px] text-[var(--text-muted)] mt-0.5">
+                새 탭을 열 때 바로 이동할 기본 사이트를 선택합니다.
+              </p>
+            </div>
+            <SlidingSegmentedControl
+              variant="tray"
+              value={isCustomModeActive ? 'custom' : newTabMode}
+              onChange={(next) => handleSelectNewTabMode(next as NewTabMode)}
+              options={[
+                { value: 'glance', label: 'Glance 홈' },
+                { value: 'naver', label: '네이버' },
+                { value: 'google', label: '구글' },
+                { value: 'custom', label: '직접 입력' },
+              ]}
+            />
+          </div>
+          {isCustomModeActive && (
+            <div className="space-y-1.5">
+              <div className="flex items-center gap-2">
+                <input
+                  type="text"
+                  value={displayedCustomUrl}
+                  onChange={(e) => handleCustomUrlChange(e.target.value)}
+                  onKeyDown={handleCustomUrlKeyDown}
+                  placeholder="https://example.com"
+                  className="flex-1 h-8 px-3 rounded-[10px] bg-[var(--bg-subtle)] text-[12.5px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:ring-1 focus:ring-[var(--ring-strong)]"
+                />
+                <button
+                  type="button"
+                  onClick={handleSaveCustomNewTabUrl}
+                  className="h-8 px-3.5 rounded-[10px] bg-[var(--bg-dock)] text-[var(--text-on-dock)] text-[12px] font-medium hover:opacity-90 active:scale-[0.98] transition-all cursor-pointer shrink-0"
+                >
+                  적용
+                </button>
+              </div>
+              {customUrlError && (
+                <p className="text-[11.5px] text-[var(--status-danger)]">{customUrlError}</p>
+              )}
+            </div>
+          )}
         </div>
       </div>
 

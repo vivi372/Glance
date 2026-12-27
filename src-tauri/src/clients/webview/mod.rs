@@ -425,7 +425,9 @@ mod tauri_impl;
 pub use tauri_impl::is_overlay_active;
 #[cfg(windows)]
 pub(crate) use tauri_impl::apply_dock_rgn_for_scale;
-pub(crate) use tauri_impl::AI_OVERLAY_ATTACH_STATE;
+pub(crate) use tauri_impl::{
+    reveal_captured_file_in_explorer, AI_OVERLAY_ATTACH_STATE,
+};
 
 pub use mock::{MockWebviewController, MockWebviewEntry};
 pub use tauri_impl::{crop_region_to_base64, TauriWebviewController};
