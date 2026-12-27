@@ -1,0 +1,569 @@
+@import "tailwindcss";
+
+/* 전역 커스텀 스크롤바(화살표 제거) + 인라인 칩 스타일 + 튜닝된 6종 애니메이션 */
+.glance-root * {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(113, 113, 110, 0.32) transparent;
+}
+.glance-root *::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+.glance-root *::-webkit-scrollbar-button {
+  display: none;
+  width: 0;
+  height: 0;
+}
+.glance-root *::-webkit-scrollbar-track {
+  background: transparent;
+}
+.glance-root *::-webkit-scrollbar-thumb {
+  background-color: rgba(113, 113, 110, 0.28);
+  border-radius: 9999px;
+}
+/* 인라인 칩 (contentEditable 내부) */
+.glance-inline-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 7px;
+  margin: 1px 2px;
+  border-radius: 9999px;
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 1;
+  vertical-align: middle;
+  user-select: none;
+  background: var(--bg-subtle);
+  color: var(--text-primary);
+  box-shadow: inset 0 0 0 1px var(--ring-subtle);
+}
+.glance-chip-plan {
+  background: rgba(37, 99, 235, 0.14);
+  color: var(--accent-signal);
+  box-shadow: inset 0 0 0 1px rgba(37, 99, 235, 0.32);
+}
+.glance-chip-capture {
+  background: rgba(37, 99, 235, 0.1);
+  color: var(--accent-signal);
+  box-shadow: inset 0 0 0 1px rgba(37, 99, 235, 0.28);
+}
+.glance-chip-remove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  border-radius: 9999px;
+  font-size: 12px;
+  opacity: 0.65;
+  cursor: pointer;
+  transition: opacity 120ms, background 120ms;
+}
+.glance-chip-remove:hover {
+  opacity: 1;
+  background: rgba(0, 0, 0, 0.08);
+}
+.glance-optical-frame {
+  position: relative;
+  border-radius: 10px;
+  border: 1.5px solid rgba(37, 99, 235, 0.88);
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.45),
+    0 0 14px 1px rgba(37, 99, 235, 0.24),
+    0 0 26px 4px rgba(37, 99, 235, 0.12);
+}
+@keyframes glanceLockOn {
+  0% { transform: scale(1.03); opacity: 0.55; }
+  100% { transform: scale(1); opacity: 1; }
+}
+.glance-lock-on {
+  animation: glanceLockOn 280ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+@keyframes glanceOpticalPulse {
+  0%, 100% { border-color: rgba(37, 99, 235, 0.78); }
+  50% { border-color: rgba(37, 99, 235, 0.98); }
+}
+.glance-optical-pulse {
+  animation: glanceOpticalPulse 2.4s ease-in-out infinite;
+}
+/* 800ms 광학 엣지 스윕 + 300ms 잔광 페이드 */
+@keyframes glanceSweep {
+  0% { transform: rotate(0deg); opacity: 1; }
+  73% { transform: rotate(360deg); opacity: 0.95; }
+  100% { transform: rotate(360deg); opacity: 0; }
+}
+.glance-perimeter-sweep {
+  padding: 1.5px;
+  -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+  mask-composite: exclude;
+}
+.glance-perimeter-sweep::before {
+  content: "";
+  position: absolute;
+  inset: -120%;
+  background: conic-gradient(from 0deg, transparent 0deg, transparent 265deg, #2563EB 340deg, rgba(255,255,255,0.92) 360deg);
+  animation: glanceSweep 1100ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  pointer-events: none;
+}
+@keyframes glanceShimmer {
+  0% { transform: translateX(-100%); }
+  100% { transform: translateX(200%); }
+}
+.glance-top-shimmer {
+  animation: glanceShimmer 1.8s linear infinite;
+}
+/* 340ms 수직 롤링 티커 */
+@keyframes glanceTickerIn {
+  0% { transform: translateY(12px); opacity: 0; }
+  100% { transform: translateY(0); opacity: 1; }
+}
+.glance-ticker-in {
+  animation: glanceTickerIn 340ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+/* 60ms 간격 칩 캐스케이드 */
+@keyframes glanceChipCascade {
+  0% { transform: translateY(8px); opacity: 0; }
+  100% { transform: translateY(0); opacity: 1; }
+}
+.glance-chip-cascade {
+  opacity: 0;
+  animation: glanceChipCascade 280ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+/* 550ms 2겹 코발트 클릭 파동 */
+@keyframes glanceRipple {
+  0% { transform: translate(-50%, -50%) scale(0.25); opacity: 0.95; }
+  100% { transform: translate(-50%, -50%) scale(2.6); opacity: 0; }
+}
+.glance-ripple-1 {
+  animation: glanceRipple 550ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+.glance-ripple-2 {
+  animation: glanceRipple 620ms cubic-bezier(0.22, 1, 0.36, 1) 110ms forwards;
+}
+/* 320ms 커서 도킹 스냅 */
+@keyframes glancePopoverSnap {
+  0% { transform: scale(0.9); opacity: 0; }
+  100% { transform: scale(1); opacity: 1; }
+}
+.glance-popover-snap {
+  transform-origin: top left;
+  animation: glancePopoverSnap 320ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+/* 280ms 광학 페이드 스트리밍 */
+@keyframes glanceSoftStream {
+  0% { filter: blur(2px); opacity: 0; transform: translateY(4px); }
+  100% { filter: blur(0px); opacity: 1; transform: translateY(0); }
+}
+.glance-soft-stream {
+  opacity: 0;
+  animation: glanceSoftStream 280ms ease-out forwards;
+}
+/* 200ms 새 탭 전환 커튼 좌->우 슬라이드 */
+@keyframes curtainIn {
+  0% { transform: translateX(-100%); }
+  100% { transform: translateX(0); }
+}
+
+/* ============================================================================
+ * Glance 3층 광학 글래스 시스템 & 공통 물리 모션 토큰 (REQ-12 ~ REQ-20)
+ * ============================================================================ */
+:root {
+  --ease-spring-out: cubic-bezier(0.34, 1.4, 0.64, 1);
+  --ease-fluid-settle: cubic-bezier(0.22, 1, 0.36, 1);
+  --duration-press: 100ms;
+}
+
+/* 독립 Overlay Window: 하단 컨트롤 독 & 연동 토스트 (고밀도 스모크 다크 글래스, DWM 블러 미사용) */
+.glance-glass-smoke {
+  background: rgba(20, 20, 19, 0.90);
+  color: #F4F4F2;
+  border-top: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: 0 18px 44px rgba(0, 0, 0, 0.36), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+/* 하단 독·토스트 라이트 모드 고밀도 프로스트 (흰색 웹페이지 위 경계 유지용 외곽 1px 잉크 림 + 상단 하이라이트) */
+.glance-glass-dock-light {
+  background: rgba(246, 246, 244, 0.92);
+  color: #141413;
+  border-top: 1px solid rgba(255, 255, 255, 0.85);
+  box-shadow: 0 18px 44px rgba(20, 20, 19, 0.16), inset 0 0 0 1px rgba(20, 20, 19, 0.10), inset 0 1px 0 rgba(255, 255, 255, 0.72);
+}
+
+/* 독립 Overlay Window: Ctrl+K 커맨드 바 & AI 결과 오버레이 (고밀도 프로스트 글래스) */
+.glance-glass-frost {
+  background: rgba(246, 246, 244, 0.92);
+  box-shadow: 0 20px 48px rgba(20, 20, 19, 0.18), inset 0 0 0 1px rgba(20, 20, 19, 0.08);
+}
+.dark .glance-glass-frost,
+[data-theme="dark"] .glance-glass-frost {
+  background: rgba(20, 20, 19, 0.91);
+  box-shadow: 0 22px 52px rgba(0, 0, 0, 0.55), inset 0 0 0 1px rgba(255, 255, 255, 0.10);
+}
+
+/* Shell UI: 스냅샷 기반 리얼 글래스 전환 커튼 */
+.glance-curtain-glass {
+  backdrop-filter: blur(28px) saturate(185%);
+  -webkit-backdrop-filter: blur(28px) saturate(185%);
+}
+/* 커튼 사선 광택 레이어 */
+.glance-curtain-sheen {
+  background: linear-gradient(
+    115deg,
+    transparent 20%,
+    rgba(255, 255, 255, 0.22) 45%,
+    rgba(255, 255, 255, 0.06) 58%,
+    transparent 78%
+  );
+}
+/* 공통 촉각 프레스 (100ms scale 0.95) */
+.glance-tactile-btn,
+.glance-tactile-card {
+  transition: transform var(--duration-press) ease;
+}
+.glance-tactile-btn:active {
+  transform: scale(0.95);
+}
+/* 하단 독 탭 카운터 세로 슬롯 롤링 */
+@keyframes glanceTabSlotRoll {
+  0% { opacity: 0.35; transform: translateY(6px); }
+  100% { opacity: 1; transform: translateY(0); }
+}
+.glance-tab-slot-roll {
+  animation: glanceTabSlotRoll 180ms var(--ease-spring-out) forwards;
+}
+/* 다운로드 완료 버튼 유체 진입 */
+@keyframes glanceDownloadBtnEnter {
+  0% { opacity: 0; transform: scale(0.88); }
+  100% { opacity: 1; transform: scale(1); }
+}
+.glance-download-btn-enter {
+  animation: glanceDownloadBtnEnter 220ms var(--ease-spring-out) forwards;
+}
+
+/* 1.5px 코발트 광학 글로우 플래시 (저장 성공 / 다운로드 완료) */
+@keyframes glanceOpticalGlowFlash {
+  0% { box-shadow: 0 0 0 1.5px rgba(37, 99, 235, 0.9), 0 0 18px rgba(37, 99, 235, 0.32); }
+  100% { box-shadow: 0 0 0 1.5px rgba(37, 99, 235, 0), 0 0 0 rgba(37, 99, 235, 0); }
+}
+.glance-optical-glow-flash {
+  animation: glanceOpticalGlowFlash 900ms var(--ease-fluid-settle) forwards;
+}
+
+/* 미니 프리뷰 Origin-Aware 스프링 등장 */
+@keyframes glancePreviewPop {
+  0% { opacity: 0; transform: scale(0.92) translateY(8px); }
+  100% { opacity: 1; transform: scale(1) translateY(0); }
+}
+.glance-preview-pop {
+  animation: glancePreviewPop 220ms var(--ease-spring-out) forwards;
+}
+
+/* 미니 프리뷰 정식 탭 승격 유체 모핑(220ms, DOMRect -> 풀 블리드, border-radius 16px -> 0px) */
+@keyframes glancePreviewPromoteMorph {
+  0% {
+    left: var(--morph-left, 11vw);
+    top: var(--morph-top, 10vh);
+    width: var(--morph-width, 78vw);
+    height: var(--morph-height, 78vh);
+    border-radius: 16px;
+    opacity: 0.96;
+  }
+  100% {
+    left: 0px;
+    top: 28px;
+    width: 100vw;
+    height: calc(100vh - 28px);
+    border-radius: 0px;
+    opacity: 0;
+  }
+}
+.glance-preview-morph {
+  backdrop-filter: blur(20px) saturate(160%);
+  -webkit-backdrop-filter: blur(20px) saturate(160%);
+  animation: glancePreviewPromoteMorph 220ms var(--ease-fluid-settle) forwards;
+}
+
+/* 탭 스위처 카드 닫기 자석 수축 */
+.glance-switcher-closing {
+  transform: scale(0.92) !important;
+  filter: blur(3px);
+  opacity: 0;
+  transition: transform 180ms var(--ease-fluid-settle), filter 180ms ease-out, opacity 180ms ease-out;
+}
+
+/* 하단 독 상시 대기 캡슐 모핑 토스트 (독 본체 z-10 뒤 z-0 상시 고정, 실제 독 폭 기준 물리 출입) */
+.glance-dock-toast-pill {
+  will-change: transform, width, opacity;
+  overflow: hidden;
+}
+.glance-dock-toast-pill[data-phase='parked'] {
+  transform: translateY(0);
+  opacity: 1;
+  visibility: hidden;
+  pointer-events: none;
+}
+.glance-dock-toast-pill[data-phase='entering'] {
+  transform: translateY(var(--toast-lift, -48px));
+  opacity: 1;
+  visibility: visible;
+  transition:
+    transform 480ms cubic-bezier(0.22, 1.1, 0.36, 1),
+    width 480ms cubic-bezier(0.22, 1.1, 0.36, 1);
+}
+.glance-dock-toast-pill[data-phase='morphing'] {
+  transform: translateY(var(--toast-lift, -48px));
+  opacity: 1;
+  visibility: visible;
+  transition:
+    width 320ms cubic-bezier(0.22, 1.1, 0.36, 1),
+    transform 240ms ease-out;
+}
+.glance-dock-toast-pill[data-phase='exiting'] {
+  transform: translateY(0);
+  opacity: var(--toast-exit-opacity, 1);
+  visibility: visible;
+  pointer-events: none;
+  transition:
+    transform 440ms cubic-bezier(0.4, 0, 0.2, 1),
+    width 440ms cubic-bezier(0.4, 0, 0.2, 1),
+    opacity 220ms ease-out 180ms;
+}
+
+.glance-dock-toast-content {
+  opacity: 0;
+}
+.glance-dock-toast-pill[data-phase='entering'] .glance-dock-toast-content,
+.glance-dock-toast-pill[data-phase='morphing'] .glance-dock-toast-content {
+  opacity: 1;
+  transition: opacity 220ms ease-out 110ms;
+}
+.glance-dock-toast-pill[data-phase='exiting'] .glance-dock-toast-content {
+  opacity: 0;
+  transition: opacity 140ms ease-out;
+}
+
+/* 커맨드바 -> status_bar 전환 시 내부 상태바 콘텐츠 크로스페이드 안착 */
+@keyframes glanceStatusMorphIn {
+  0% {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+.glance-status-morph-content {
+  animation: glanceStatusMorphIn 240ms cubic-bezier(0.22, 1, 0.36, 1) 110ms both;
+}
+
+/* 일반 모드 커맨드바: 글래스 드롭 + 1회 은빛 하이라이트 스윕 */
+@keyframes glanceCmdGlassDrop {
+  0% {
+    opacity: 0;
+    transform: translateY(-12px) scale(0.965);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+.glance-cmd-glass-drop {
+  transform-origin: center top;
+  animation: glanceCmdGlassDrop 400ms cubic-bezier(0.22, 1.06, 0.36, 1) both;
+}
+@keyframes glanceCmdSilverSweep {
+  0% {
+    transform: translateX(-110%);
+    opacity: 0;
+  }
+  18% {
+    opacity: 1;
+  }
+  82% {
+    opacity: 1;
+  }
+  100% {
+    transform: translateX(110%);
+    opacity: 0;
+  }
+}
+.glance-cmd-silver-sweep::after {
+  content: '';
+  position: absolute;
+  inset: 0 -30%;
+  background: linear-gradient(
+    112deg,
+    transparent 0%,
+    rgba(255, 255, 255, 0.06) 50%,
+    transparent 100%
+  );
+  transform: translateX(-110%);
+  animation: glanceCmdSilverSweep 700ms ease-out forwards;
+}
+
+/* 접근성: 저모션 환경에서는 120ms 짧은 크로스페이드로 대체 */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 120ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 120ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+.adaptive-hdr-btn:hover {
+  background-color: var(--hdr-hover);
+  opacity: 1 !important;
+}
+
+.adaptive-hdr-close-btn:hover {
+  background-color: #E5484D !important;
+  color: #FFFFFF !important;
+  opacity: 1 !important;
+}
+
+.glance-reader-curtain-enter {
+  animation: glancePaperCurtain 110ms var(--ease-liquid) forwards;
+}
+
+.glance-reader-curtain-exit {
+  animation: none;
+  opacity: 0;
+  transform: translateY(-100%);
+  transition: opacity 220ms var(--ease-fluid-settle), transform 260ms var(--ease-liquid);
+}
+
+@keyframes glancePaperCurtain {
+  0% {
+    opacity: 0.96;
+    transform: translateY(-8%);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes glanceReaderRise {
+  0% {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.glance-reader-rise {
+  animation: glanceReaderRise 260ms var(--ease-liquid) forwards;
+}
+
+/* Dynamic Island 스타일 status_bar 통합 승인 카드 확장/접힘 모션 */
+.glance-island-expand {
+  display: grid;
+  grid-template-rows: 0fr;
+  transition: grid-template-rows 300ms cubic-bezier(0.34, 1.25, 0.64, 1);
+}
+.glance-island-expand[data-open='true'] {
+  grid-template-rows: 1fr;
+}
+.glance-island-expand[data-closing='true'] {
+  grid-template-rows: 0fr;
+  transition: grid-template-rows 190ms cubic-bezier(0.4, 0, 1, 1);
+}
+.glance-island-expand-inner {
+  overflow: hidden;
+  min-height: 0;
+}
+
+@keyframes glanceIslandStaggerIn {
+  0% {
+    opacity: 0;
+    transform: translateY(-8px) scale(0.98);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+.glance-island-stagger-1 {
+  animation: glanceIslandStaggerIn 240ms cubic-bezier(0.34, 1.25, 0.64, 1) 40ms both;
+}
+.glance-island-stagger-2 {
+  animation: glanceIslandStaggerIn 240ms cubic-bezier(0.34, 1.25, 0.64, 1) 85ms both;
+}
+.glance-island-stagger-3 {
+  animation: glanceIslandStaggerIn 240ms cubic-bezier(0.34, 1.25, 0.64, 1) 130ms both;
+}
+
+@keyframes glanceRiskPulseBlue {
+  0% { box-shadow: 0 0 0 1.5px rgba(59, 130, 246, 0.85), 0 0 18px rgba(59, 130, 246, 0.36); }
+  100% { box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.14), 0 12px 32px rgba(0, 0, 0, 0.36); }
+}
+@keyframes glanceRiskPulseAmber {
+  0% { box-shadow: 0 0 0 1.5px rgba(245, 158, 11, 0.9), 0 0 20px rgba(245, 158, 11, 0.4); }
+  100% { box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.14), 0 12px 32px rgba(0, 0, 0, 0.36); }
+}
+@keyframes glanceRiskPulseRed {
+  0% { box-shadow: 0 0 0 1.5px rgba(239, 68, 68, 0.92), 0 0 22px rgba(239, 68, 68, 0.42); }
+  100% { box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.14), 0 12px 32px rgba(0, 0, 0, 0.36); }
+}
+.glance-risk-pulse-blue {
+  animation: glanceRiskPulseBlue 900ms var(--ease-fluid-settle) forwards;
+}
+.glance-risk-pulse-amber {
+  animation: glanceRiskPulseAmber 900ms var(--ease-fluid-settle) forwards;
+}
+.glance-risk-pulse-red {
+  animation: glanceRiskPulseRed 900ms var(--ease-fluid-settle) forwards;
+}
+
+/* ai_popup 4면 일체형 AI 작동 그라데이션 글로우 링 */
+@keyframes glanceAiPopupGlow {
+  0%, 100% {
+    opacity: 0.72;
+    filter: saturate(1) brightness(1);
+  }
+  50% {
+    opacity: 1;
+    filter: saturate(1.18) brightness(1.12);
+  }
+}
+.glance-ai-popup-ring-active {
+  background: linear-gradient(
+    135deg,
+    rgba(56, 189, 248, 0.85) 0%,
+    rgba(99, 102, 241, 0.82) 50%,
+    rgba(34, 211, 238, 0.85) 100%
+  );
+  animation: glanceAiPopupGlow 2.4s ease-in-out infinite;
+}
+.glance-ai-popup-header-glow {
+  box-shadow: inset 0 1px 10px rgba(56, 189, 248, 0.24);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .glance-island-expand,
+  .glance-island-expand[data-closing='true'],
+  .glance-dock-toast-pill,
+  .glance-dock-toast-content {
+    transition: opacity 120ms ease !important;
+  }
+  .glance-island-stagger-1,
+  .glance-island-stagger-2,
+  .glance-island-stagger-3,
+  .glance-risk-pulse-blue,
+  .glance-risk-pulse-amber,
+  .glance-risk-pulse-red,
+  .glance-ai-popup-ring-active,
+  .glance-status-morph-content,
+  .glance-cmd-glass-drop,
+  .glance-cmd-silver-sweep::after {
+    animation: none;
+  }
+}

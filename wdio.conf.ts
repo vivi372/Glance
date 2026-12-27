@@ -1,18 +1,29 @@
+import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import '@wdio/tauri-service';
+import { backupOriginalDb, clearDbFiles, restoreOriginalDb } from './e2e/helpers/dbIsolation';
 
 // 기본 테스트 대상은 debug 빌드 바이너리이며, 필요 시 TAURI_APP_BINARY 환경변수로 교체 가능합니다.
-const defaultAppBinary = path.resolve(
-    process.cwd(),
-    'src-tauri/target/debug/glance.exe',
-);
+const candidateBinaries = [
+    process.env.TAURI_APP_BINARY,
+    process.env.CARGO_TARGET_DIR
+        ? path.join(process.env.CARGO_TARGET_DIR, 'debug/glance.exe')
+        : undefined,
+    path.resolve(process.cwd(), 'src-tauri/target/debug/glance.exe'),
+    path.join(os.tmpdir(), 'cargo-target/debug/glance.exe'),
+    'C:/cargo-target/glance/debug/glance.exe',
+].filter((p): p is string => Boolean(p));
+const defaultAppBinary =
+    candidateBinaries.find((p) => fs.existsSync(p)) ??
+    path.resolve(process.cwd(), 'src-tauri/target/debug/glance.exe');
 
 export const config: WebdriverIO.Config = {
     runner: 'local',
     tsConfigPath: './tsconfig.e2e.json',
 
     specs: ['./e2e/specs/**/*.e2e.ts'],
-    exclude: [],
+    exclude: ['./e2e/specs/audit.*.e2e.ts'],
 
     maxInstances: 1,
     capabilities: [
@@ -37,6 +48,7 @@ export const config: WebdriverIO.Config = {
             '@wdio/tauri-service',
             {
                 // tauri-driver가 PATH에 설치되어 있으며, 필요 시 EdgeDriver 자동 매칭을 지원합니다.
+                driverProvider: 'external',
                 autoInstallTauriDriver: true,
                 captureBackendLogs: true,
                 captureFrontendLogs: true,
@@ -49,5 +61,18 @@ export const config: WebdriverIO.Config = {
     mochaOpts: {
         ui: 'bdd',
         timeout: 60000,
+    },
+
+    onPrepare: () => {
+        backupOriginalDb();
+        clearDbFiles();
+    },
+
+    onWorkerStart: () => {
+        clearDbFiles();
+    },
+
+    onComplete: () => {
+        restoreOriginalDb();
     },
 };

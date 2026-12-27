@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <title>리치 에디터 픽스처</title>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 780px; margin: 28px auto; padding: 0 16px; color: #0f172a; }
+    .toolbar { display: flex; gap: 8px; margin-bottom: 10px; }
+    .toolbar button { padding: 6px 10px; border: 1px solid #cbd5e1; border-radius: 6px; background: #fff; cursor: pointer; font-weight: 600; }
+    #editor { min-height: 180px; border: 1px solid #94a3b8; border-radius: 10px; padding: 14px; background: #fff; outline: none; line-height: 1.6; }
+    .metrics { margin-top: 12px; display: flex; gap: 16px; font-size: 13px; color: #334155; background: #f1f5f9; padding: 10px 14px; border-radius: 8px; }
+  </style>
+</head>
+<body>
+  <h1>2. contenteditable 리치 에디터</h1>
+  <div class="toolbar">
+    <button type="button" id="btn-bold">굵게(Bold)</button>
+    <button type="button" id="btn-h2">제목(H2)</button>
+    <button type="button" id="btn-reset">초기 샘플 복원</button>
+  </div>
+  <div id="editor" contenteditable="true" role="textbox" aria-label="리치 텍스트 에디터"><h2>기존 회의 제목</h2><p>기존 <strong>본문</strong> 내용입니다.</p></div>
+  <div class="metrics">
+    <span>글자 수: <strong id="char-count">0</strong></span>
+    <span>줄 수: <strong id="line-count">0</strong></span>
+    <span>서식 태그 유지: <strong id="format-state">없음</strong></span>
+  </div>
+  <script>
+    const editor = document.getElementById('editor');
+    const charEl = document.getElementById('char-count');
+    const lineEl = document.getElementById('line-count');
+    const fmtEl = document.getElementById('format-state');
+
+    function updateMetrics() {
+      const text = (editor.innerText || '').replace(/\r/g, '');
+      const trimmed = text.trim();
+      charEl.textContent = String(trimmed.length);
+      lineEl.textContent = trimmed ? String(trimmed.split(/\n+/).filter(Boolean).length) : '0';
+      const hasFormat = Boolean(editor.querySelector('h1,h2,h3,strong,b,em'));
+      fmtEl.textContent = hasFormat ? '유지됨' : '일반 텍스트';
+    }
+
+    editor.addEventListener('input', updateMetrics);
+    document.getElementById('btn-bold').addEventListener('click', () => {
+      document.execCommand('bold');
+      updateMetrics();
+    });
+    document.getElementById('btn-h2').addEventListener('click', () => {
+      document.execCommand('formatBlock', false, 'h2');
+      updateMetrics();
+    });
+    document.getElementById('btn-reset').addEventListener('click', () => {
+      editor.innerHTML = '<h2>기존 회의 제목</h2><p>기존 <strong>본문</strong> 내용입니다.</p>';
+      updateMetrics();
+    });
+    updateMetrics();
+  </script>
+</body>
+</html>

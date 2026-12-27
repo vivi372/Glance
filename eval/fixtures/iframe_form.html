@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <title>iframe + Open Shadow DOM 픽스처</title>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 780px; margin: 28px auto; padding: 0 16px; color: #0f172a; }
+    .header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px; }
+    .badge { padding: 6px 14px; border-radius: 999px; font-weight: 700; font-size: 13px; background: #fef3c7; color: #92400e; }
+    .badge.pass { background: #dcfce7; color: #166534; }
+    .panel { border: 1px solid #cbd5e1; border-radius: 12px; padding: 16px; margin-bottom: 16px; background: #fff; }
+    iframe { width: 100%; height: 150px; border: 1px dashed #94a3b8; border-radius: 8px; }
+    .state { font-size: 13px; color: #475569; margin-top: 8px; }
+  </style>
+</head>
+<body>
+  <div class="header">
+    <h1>1. iframe + Open Shadow DOM 폼</h1>
+    <span id="overall-badge" class="badge" data-testid="overall-status">PENDING</span>
+  </div>
+
+  <section class="panel">
+    <h2>영역 A: 동일 출처 iframe</h2>
+    <iframe id="child-frame" src="/iframe_child.html" title="자식 입력 폼"></iframe>
+    <div id="iframe-state" class="state">iframe 상태: 대기 중</div>
+  </section>
+
+  <section class="panel">
+    <h2>영역 B: Open Shadow DOM 웹 컴포넌트</h2>
+    <shadow-form-box id="shadow-host"></shadow-form-box>
+    <div id="shadow-state" class="state">Shadow DOM 상태: 대기 중</div>
+  </section>
+
+  <script>
+    let iframeDone = false;
+    let shadowDone = false;
+    const badge = document.getElementById('overall-badge');
+
+    function updateOverall() {
+      if (iframeDone && shadowDone) {
+        badge.textContent = 'PASS';
+        badge.classList.add('pass');
+      }
+    }
+
+    window.addEventListener('message', (ev) => {
+      if (ev.data && ev.data.type === 'iframe-submitted') {
+        iframeDone = true;
+        document.getElementById('iframe-state').textContent = `iframe 상태: 완료 (${ev.data.value})`;
+        updateOverall();
+      }
+    });
+
+    class ShadowFormBox extends HTMLElement {
+      constructor() {
+        super();
+        const shadow = this.attachShadow({ mode: 'open' });
+        shadow.innerHTML = `
+          <style>
+            .row { display: flex; gap: 8px; align-items: center; }
+            input { padding: 8px 10px; border: 1px solid #94a3b8; border-radius: 8px; flex: 1; }
+            button { padding: 8px 14px; border: 0; border-radius: 8px; background: #2563eb; color: #fff; font-weight: 600; cursor: pointer; }
+          </style>
+          <div class="row">
+            <input id="shadow-input" type="text" placeholder="Shadow DOM 입력란" aria-label="Shadow DOM 입력란" />
+            <button id="shadow-btn" type="button">Shadow 확인</button>
+          </div>
+        `;
+        const input = shadow.getElementById('shadow-input');
+        const btn = shadow.getElementById('shadow-btn');
+        btn.addEventListener('click', () => {
+          const val = (input.value || '').trim();
+          if (!val) return;
+          shadowDone = true;
+          document.getElementById('shadow-state').textContent = `Shadow DOM 상태: 완료 (${val})`;
+          updateOverall();
+        });
+      }
+    }
+    customElements.define('shadow-form-box', ShadowFormBox);
+  </script>
+</body>
+</html>
