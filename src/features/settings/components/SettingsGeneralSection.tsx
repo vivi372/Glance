@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { ArrowUpRight, Check, Download } from 'lucide-react';
 import { launcherApi } from '../../../shared/api/launcherApi';
 import type {
@@ -70,35 +70,30 @@ export function SettingsGeneralSection({
   const [importingData, setImportingData] = useState(false);
   const [importResult, setImportResult] = useState<BrowserImportResult | null>(null);
   const [importError, setImportError] = useState<string | null>(null);
-  const [customInputOpen, setCustomInputOpen] = useState(newTabMode === 'custom');
-  const [customUrlDraft, setCustomUrlDraft] = useState(newTabCustomUrl);
+  const [isEditingCustomUrl, setIsEditingCustomUrl] = useState(false);
+  const [customUrlDraft, setCustomUrlDraft] = useState<string | null>(null);
   const [customUrlError, setCustomUrlError] = useState<string | null>(null);
 
-  useEffect(() => {
-    setCustomUrlDraft(newTabCustomUrl);
-  }, [newTabCustomUrl]);
-
-  useEffect(() => {
-    if (newTabMode === 'custom') {
-      setCustomInputOpen(true);
-    }
-  }, [newTabMode]);
+  const displayedCustomUrl = customUrlDraft ?? newTabCustomUrl;
+  const isCustomModeActive = newTabMode === 'custom' || isEditingCustomUrl;
 
   const handleSelectNewTabMode = (nextMode: NewTabMode) => {
     setCustomUrlError(null);
     if (nextMode !== 'custom') {
-      setCustomInputOpen(false);
+      setIsEditingCustomUrl(false);
+      setCustomUrlDraft(null);
       onChangeNewTabSetting?.(nextMode);
       return;
     }
-    setCustomInputOpen(true);
-    const trimmed = customUrlDraft.trim();
+    setIsEditingCustomUrl(true);
+    const trimmed = displayedCustomUrl.trim();
     if (trimmed) {
       const candidate = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
       try {
         const parsed = new URL(candidate);
         if (parsed.hostname) {
-          setCustomUrlDraft(parsed.toString());
+          setCustomUrlDraft(null);
+          setIsEditingCustomUrl(false);
           onChangeNewTabSetting?.('custom', parsed.toString());
           return;
         }
@@ -109,7 +104,7 @@ export function SettingsGeneralSection({
   };
 
   const handleSaveCustomNewTabUrl = () => {
-    const raw = customUrlDraft.trim();
+    const raw = displayedCustomUrl.trim();
     if (!raw) {
       setCustomUrlError('새 탭에서 열 URL을 입력해 주세요.');
       return;
@@ -123,10 +118,23 @@ export function SettingsGeneralSection({
       }
       const normalized = parsed.toString();
       setCustomUrlError(null);
-      setCustomUrlDraft(normalized);
+      setCustomUrlDraft(null);
+      setIsEditingCustomUrl(false);
       onChangeNewTabSetting?.('custom', normalized);
     } catch {
       setCustomUrlError('올바른 웹 주소를 입력해 주세요. (예: naver.com)');
+    }
+  };
+
+  const handleCustomUrlChange = (value: string) => {
+    setCustomUrlDraft(value);
+    if (customUrlError) setCustomUrlError(null);
+  };
+
+  const handleCustomUrlKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      handleSaveCustomNewTabUrl();
     }
   };
 
@@ -292,7 +300,7 @@ export function SettingsGeneralSection({
             </div>
             <SlidingSegmentedControl
               variant="tray"
-              value={customInputOpen ? 'custom' : newTabMode}
+              value={isCustomModeActive ? 'custom' : newTabMode}
               onChange={(next) => handleSelectNewTabMode(next as NewTabMode)}
               options={[
                 { value: 'glance', label: 'Glance 홈' },
@@ -302,22 +310,14 @@ export function SettingsGeneralSection({
               ]}
             />
           </div>
-          {(customInputOpen || newTabMode === 'custom') && (
+          {isCustomModeActive && (
             <div className="space-y-1.5">
               <div className="flex items-center gap-2">
                 <input
                   type="text"
-                  value={customUrlDraft}
-                  onChange={(e) => {
-                    setCustomUrlDraft(e.target.value);
-                    if (customUrlError) setCustomUrlError(null);
-                  }}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') {
-                      e.preventDefault();
-                      handleSaveCustomNewTabUrl();
-                    }
-                  }}
+                  value={displayedCustomUrl}
+                  onChange={(e) => handleCustomUrlChange(e.target.value)}
+                  onKeyDown={handleCustomUrlKeyDown}
                   placeholder="https://example.com"
                   className="flex-1 h-8 px-3 rounded-[10px] bg-[var(--bg-subtle)] text-[12.5px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:ring-1 focus:ring-[var(--ring-strong)]"
                 />

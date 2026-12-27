@@ -120,6 +120,13 @@ export function FloatingDock({
     }
   };
 
+  const visibilityClass = dockVisible
+    ? 'translate-y-0 opacity-100 pointer-events-auto'
+    : 'translate-y-[calc(100%+24px)] opacity-0 pointer-events-none';
+  const dockContainerClass = floatingWindowMode
+    ? 'relative flex flex-col items-center'
+    : `absolute bottom-4 left-1/2 -translate-x-1/2 z-30 flex flex-col items-center ${visibilityClass}`;
+
   return (
         <div
           onMouseEnter={floatingWindowMode ? undefined : revealDockNow}
@@ -131,17 +138,7 @@ export function FloatingDock({
                   transition: 'transform 200ms cubic-bezier(0.22, 1, 0.36, 1), opacity 180ms ease-out',
                 }
           }
-          className={`${
-            floatingWindowMode
-              ? 'relative flex flex-col items-center'
-              : 'absolute bottom-4 left-1/2 -translate-x-1/2 z-30 flex flex-col items-center'
-          } ${
-            floatingWindowMode
-              ? ''
-              : dockVisible
-                ? 'translate-y-0 opacity-100 pointer-events-auto'
-                : 'translate-y-[calc(100%+24px)] opacity-0 pointer-events-none'
-          }`}
+          className={dockContainerClass}
         >
           {/* 1-A: 반전 다크 상향 추천 리스트 */}
           {dockExpanded && autocompleteData.list.length > 0 && (
