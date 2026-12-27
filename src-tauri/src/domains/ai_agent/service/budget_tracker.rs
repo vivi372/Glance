@@ -2,10 +2,12 @@ use std::time::{Duration, Instant};
 
 pub(super) const EXECUTION_BUDGET: Duration = Duration::from_secs(120);
 pub(super) const WAIT_BUDGET: Duration = Duration::from_secs(90);
+#[allow(dead_code)]
 pub(super) const HITL_SINGLE_WAIT_CAP: Duration = Duration::from_secs(300);
 pub(super) const WALL_CLOCK_CAP: Duration = Duration::from_secs(420);
 
 /// 실행(`execution_budget`), 대기(`wait_budget`), HITL 일시정지(`hitl_pause`), 전체 상한(`wall_clock_cap`)을 독립 추적합니다.
+#[allow(dead_code)]
 #[derive(Debug, Clone)]
 pub(super) struct TaskBudgetTracker {
     started_at: Instant,
@@ -84,6 +86,7 @@ impl TaskBudgetTracker {
         self.last_exec_tick = now;
     }
 
+    #[allow(dead_code)]
     pub fn is_exec_exhausted(&mut self) -> bool {
         self.flush_exec();
         self.exec_used >= self.exec_budget
@@ -105,11 +108,13 @@ impl TaskBudgetTracker {
         self.wait_budget.saturating_sub(self.wait_used + extra)
     }
 
+    #[allow(dead_code)]
     pub fn remaining_exec(&mut self) -> Duration {
         self.flush_exec();
         self.exec_budget.saturating_sub(self.exec_used)
     }
 
+    #[allow(dead_code)]
     pub fn is_wall_cap_exceeded(&self) -> bool {
         self.started_at.elapsed() >= self.wall_cap
     }

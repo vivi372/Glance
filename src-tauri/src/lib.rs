@@ -179,6 +179,27 @@ impl AiEventEmitter for TauriAiEmitter {
     ) {
         let _ = self.app_handle.emit("hitl:aborted_by_user", payload);
     }
+
+    fn emit_reader_refine_chunk(
+        &self,
+        payload: crate::domains::ai_agent::service::ReaderRefineChunkEvent,
+    ) {
+        let _ = self.app_handle.emit_to("main", "reader:refine_chunk", payload);
+    }
+
+    fn emit_reader_refine_done(
+        &self,
+        payload: crate::domains::ai_agent::service::ReaderRefineDoneEvent,
+    ) {
+        let _ = self.app_handle.emit_to("main", "reader:refine_done", payload);
+    }
+
+    fn emit_reader_refine_error(
+        &self,
+        payload: crate::domains::ai_agent::service::ReaderRefineErrorEvent,
+    ) {
+        let _ = self.app_handle.emit_to("main", "reader:refine_error", payload);
+    }
 }
 
 #[tauri::command]
@@ -724,6 +745,8 @@ pub fn run() {
             domains::ai_agent::controller::hitl_resolve_action,
             domains::ai_agent::controller::ai_resolve_skill_save,
             domains::ai_agent::controller::ai_translate_page_batch,
+            domains::ai_agent::controller::ai_refine_reader_content,
+            domains::ai_agent::controller::ai_cancel_reader_refine,
             domains::skills::controller::list_skills,
             domains::skills::controller::upsert_skill,
             domains::skills::controller::delete_skill,

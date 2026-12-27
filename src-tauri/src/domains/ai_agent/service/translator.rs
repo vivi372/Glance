@@ -88,10 +88,11 @@ pub fn parse_translate_batch_json(
         .collect()
 }
 
-pub(super) async fn ensure_tab_translatable(
+pub(super) async fn ensure_tab_web_and_safe(
     browser: &BrowserService,
     security: &SecurityService,
     tab_id: &str,
+    feature_label: &str,
 ) -> AppResult<String> {
     let tab = browser
         .get_tab_by_id(tab_id)
@@ -99,17 +100,25 @@ pub(super) async fn ensure_tab_translatable(
         .ok_or_else(|| AppError::browser_validation_failed("요청한 탭을 찾을 수 없습니다."))?;
     let lower = tab.url.trim().to_ascii_lowercase();
     if !lower.starts_with("http://") && !lower.starts_with("https://") {
-        return Err(AppError::browser_invalid_url(
-            "일반 웹 페이지에서만 페이지 번역을 사용할 수 있습니다.",
-        ));
+        return Err(AppError::browser_invalid_url(format!(
+            "일반 웹 페이지에서만 {feature_label}을(를) 사용할 수 있습니다."
+        )));
     }
     match security.peek_url_collection_gate(tab_id, &tab.url).await {
         Ok(Some(reason)) => Err(AppError::validation_failed(format!(
-            "보안 보호 페이지에서는 번역할 수 없습니다: {reason}"
+            "보안 보호 페이지에서는 {feature_label}을(를) 사용할 수 없습니다: {reason}"
         ))),
         Ok(None) => Ok(tab.url),
         Err(err) => Err(err),
     }
+}
+
+pub(super) async fn ensure_tab_translatable(
+    browser: &BrowserService,
+    security: &SecurityService,
+    tab_id: &str,
+) -> AppResult<String> {
+    ensure_tab_web_and_safe(browser, security, tab_id, "페이지 번역").await
 }
 
 pub(super) async fn execute_translate_batch(

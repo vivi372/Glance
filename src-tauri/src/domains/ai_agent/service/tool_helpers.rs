@@ -3,7 +3,7 @@ use std::time::Duration;
 use tokio::sync::{oneshot, watch};
 use uuid::Uuid;
 
-use super::budget_tracker::{TaskBudgetTracker, HITL_SINGLE_WAIT_CAP};
+use super::budget_tracker::TaskBudgetTracker;
 #[cfg(test)]
 use super::coordinate_mapper::CoordinateMapper;
 use super::pipeline::{find_tab_meta, wait_cancel, PipelineDeps};
@@ -265,7 +265,6 @@ pub(super) async fn wait_for_hitl_approval(
 
     let result = tokio::select! {
         _ = wait_cancel(cancel_rx) => None,
-        _ = tokio::time::sleep(HITL_SINGLE_WAIT_CAP) => None,
         res = hrx => res.ok(),
     };
     budget.exit_hitl();

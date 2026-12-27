@@ -443,6 +443,23 @@ export interface ReaderContentDto {
   siteName?: string;
 }
 
+export interface RefineReaderRequest {
+  tabId: string;
+  requestId: string;
+  title: string;
+  byline?: string;
+  siteName?: string;
+  contentHtml: string;
+}
+
+export interface RefineReaderResponse {
+  refinedTitle: string;
+  refinedContentHtml: string;
+  removedCount: number;
+  usedFallback: boolean;
+  notice?: string;
+}
+
 export interface CursorPageResponse<T> {
   items: T[];
   hasMore: boolean;

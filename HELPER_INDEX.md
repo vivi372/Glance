@@ -49,3 +49,6 @@
 | `features/ai_overlay/helpers/launcherHelpers.ts` | `buildLauncherSearchItems`, `extractHostname`, `isInternalBrowserUrl` | `Ctrl+K` 일반 모드(런처) 열린 탭·방문기록·북마크 검색 필터링 및 브라우저 액션 6종 가시성·라벨 계산 |
 | `src-tauri/src/domains/skills/service.rs` | `SkillService` (`list_skills`, `upsert_skill`, `delete_skill`, `get_by_slug`, `build_lightweight_toc`) | `app_data_dir/skills.json` 기반 스킬 SSOT CRUD, `@slug` 정규화·예약어·중복·`blocked_domains` 검증 및 경량 목차 생성 |
 | `shared/api/skillsApi.ts` | `skillsApi` (`listSkills`, `upsertSkill`, `deleteSkill`) | `ai_overlay`·`settings`가 feature 격리를 유지하며 스킬 CRUD IPC를 호출하기 위한 공용 어댑터 |
+| `domains::ai_agent::service::translator` | `resolve_lightweight_translate_model`, `ensure_tab_web_and_safe` | 프로바이더별 경량 모델 매핑(`gemini-3.1-flash-lite` / `claude-haiku-5-5` / `k-exaone`) 및 페이지 번역·리더 AI 보정 공용 웹/보안 검증 |
+| `shared/ui/MarkdownReport.tsx` | `MarkdownReport` | `overlay`·`reader` 공용 안전 마크다운 렌더러(`h1..h4`, `ul/ol`, `blockquote`, `pre/code`, `table`, 인라인 링크·강조) |
+| `features/browser/helpers/readerStreamParser.ts` | `parseReaderRefineStream` | 리더모드 스트리밍 섹션(`<<<TITLE>>>`·`<<<SUMMARY>>>`·`<<<BODY>>>`) 실시간 분리 파서 |

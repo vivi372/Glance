@@ -18,6 +18,8 @@ import type {
   HistoryActionType,
   HistoryDto,
   ReaderContentDto,
+  RefineReaderRequest,
+  RefineReaderResponse,
   SiteBoostDto,
   SplitStateDto,
   TabDto,
@@ -277,6 +279,17 @@ export const browserApi = {
 
   getReaderContent(tabId: string, options?: InvokeOptions<ReaderContentDto>) {
     return invokeCommand<ReaderContentDto>('browser_get_reader_content', { tabId }, options);
+  },
+
+  refineReaderContent(
+    input: RefineReaderRequest,
+    options?: InvokeOptions<RefineReaderResponse>,
+  ) {
+    return invokeCommand<RefineReaderResponse>('ai_refine_reader_content', { input }, options);
+  },
+
+  cancelReaderRefine(tabId: string, options?: InvokeOptions<boolean>) {
+    return invokeCommand<boolean>('ai_cancel_reader_refine', { tabId }, options);
   },
 
   getTabThumbnails(options?: InvokeOptions<{ thumbnails: Record<string, string> }>) {

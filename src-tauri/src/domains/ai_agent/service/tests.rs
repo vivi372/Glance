@@ -25,18 +25,20 @@ use std::sync::Arc;
 use tokio::sync::watch;
 use tokio::time::{sleep, Duration};
 
-struct TestAiHarness {
-    service: AiAgentService,
-    repo: Arc<AiAgentRepository>,
-    browser_repo: BrowserRepository,
-    security: Arc<SecurityService>,
-    skills: Arc<SkillService>,
-    llm: Arc<MockLlmClient>,
-    emitter: Arc<MockAiEventEmitter>,
-    webview: Arc<MockWebviewController>,
+pub(super) struct TestAiHarness {
+    pub(super) service: AiAgentService,
+    pub(super) repo: Arc<AiAgentRepository>,
+    pub(super) browser_repo: BrowserRepository,
+    pub(super) security: Arc<SecurityService>,
+    pub(super) skills: Arc<SkillService>,
+    pub(super) llm: Arc<MockLlmClient>,
+    pub(super) emitter: Arc<MockAiEventEmitter>,
+    pub(super) webview: Arc<MockWebviewController>,
+    pub(super) browser: Arc<BrowserService>,
+    pub(super) settings: Arc<SettingsService>,
 }
 
-async fn setup_ai_harness(delay_ms: u64) -> Option<TestAiHarness> {
+pub(super) async fn setup_ai_harness(delay_ms: u64) -> Option<TestAiHarness> {
     let pool = init_in_memory_pool().await.ok()?;
     let repo = Arc::new(AiAgentRepository::new(pool.clone()));
     let browser_repo = BrowserRepository::new(pool.clone());
@@ -75,8 +77,8 @@ async fn setup_ai_harness(delay_ms: u64) -> Option<TestAiHarness> {
 
     let service = AiAgentService::new_with_deps(
         Arc::clone(&repo),
-        browser,
-        settings,
+        Arc::clone(&browser),
+        Arc::clone(&settings),
         context,
         Arc::clone(&security),
         Arc::clone(&skills),
@@ -95,6 +97,8 @@ async fn setup_ai_harness(delay_ms: u64) -> Option<TestAiHarness> {
         llm,
         emitter,
         webview,
+        browser,
+        settings,
     })
 }
 

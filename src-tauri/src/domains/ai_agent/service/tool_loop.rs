@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 use tokio::sync::{oneshot, watch};
 
-use super::budget_tracker::{TaskBudgetTracker, HITL_SINGLE_WAIT_CAP};
+use super::budget_tracker::TaskBudgetTracker;
 use super::coordinate_mapper::CoordinateMapper;
 use super::pipeline::{find_tab_meta, wait_cancel, PipelineDeps};
 use super::{
@@ -564,7 +564,6 @@ pub(super) async fn execute_agent_tool(
 
             let approved_opt = tokio::select! {
                 _ = wait_cancel(cancel_rx) => None,
-                _ = tokio::time::sleep(HITL_SINGLE_WAIT_CAP) => Some(false),
                 res = srx => Some(res.unwrap_or(false)),
             };
             budget.exit_hitl();
@@ -856,7 +855,7 @@ pub(super) async fn execute_agent_tool(
             let action_limit = if tool == "wait_for" {
                 budget.remaining_wait()
             } else {
-                budget.remaining_exec()
+                Duration::from_secs(60)
             };
             let res_opt = run_dom_action_with_limits(
                 deps,
@@ -955,7 +954,7 @@ pub(super) async fn execute_agent_tool(
                 )
                 .await;
 
-            let rem = budget.remaining_exec();
+            let rem = Duration::from_secs(60);
             let Some(mut last_res) = run_dom_action_with_limits(
                 deps,
                 current_tab_id,
@@ -999,7 +998,7 @@ pub(super) async fn execute_agent_tool(
                                 ai_id: Some(aid.clone()),
                                 ..Default::default()
                             };
-                            let rem_s = budget.remaining_exec();
+                            let rem_s = Duration::from_secs(60);
                             let _ = run_dom_action_with_limits(
                                 deps,
                                 current_tab_id,
@@ -1028,7 +1027,7 @@ pub(super) async fn execute_agent_tool(
                     }
                 }
 
-                let rem_next = budget.remaining_exec();
+                let rem_next = Duration::from_secs(60);
                 let Some(next_res) = run_dom_action_with_limits(
                     deps,
                     current_tab_id,
@@ -1186,7 +1185,7 @@ pub(super) async fn execute_agent_tool(
                     y: Some(coord.y),
                     ..Default::default()
                 };
-                let rem_fb = budget.remaining_exec();
+                let rem_fb = Duration::from_secs(60);
                 let Some(fb_res) = run_dom_action_with_limits(
                     deps,
                     current_tab_id,
