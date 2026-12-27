@@ -1,16 +1,57 @@
 import { useEffect, useRef, useState } from 'react';
+import { ChevronDown, ChevronUp, Loader2 } from 'lucide-react';
+import { MarkdownReport } from '../../../shared/ui/MarkdownReport';
 import { useBrowserStore } from '../store/browserStore';
+import { useReaderAiRefine } from '../hooks/useReaderAiRefine';
 
 export const ReaderViewOverlay = ({ tab, remoteContent, onExit }: any) => {
   const [serif, setSerif] = useState(false);
   const [sepia, setSepia] = useState(false);
   const [curtainSettled, setCurtainSettled] = useState(false);
+  const [summaryExpanded, setSummaryExpanded] = useState(true);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mountedAtRef = useRef<number>(typeof performance !== 'undefined' ? performance.now() : Date.now());
   const snapshotUrl = useBrowserStore((s) => (tab?.id ? s.thumbnailDataByTab[tab.id] : undefined));
-  const displayTitle = remoteContent?.title || tab.title;
+  const {
+    status: refineStatus,
+    viewMode: refineViewMode,
+    parsedStream,
+    errorMessage: refineError,
+    isRefinedView,
+    startRefine,
+    cancelRefine,
+    toggleViewMode,
+  } = useReaderAiRefine(tab?.id, remoteContent);
+
+  const displayTitle = isRefinedView
+    ? parsedStream.title || remoteContent?.title || tab.title
+    : remoteContent?.title || tab.title;
   const displaySite = remoteContent?.siteName || tab.domain;
   const displayByline = remoteContent?.byline || '';
+
+  const handleRefineButtonClick = () => {
+    if (refineStatus === 'refining') {
+      cancelRefine();
+      return;
+    }
+    if (refineStatus === 'refined') {
+      toggleViewMode();
+      return;
+    }
+    void startRefine();
+  };
+
+  const refineActiveStyle =
+    refineStatus === 'refining' || (refineStatus === 'refined' && refineViewMode === 'refined')
+      ? 'bg-[var(--bg-dock)] text-[var(--text-on-dock)]'
+      : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]';
+
+  let refineTooltip = 'AI로 메뉴·노이즈 제거 및 가독성 정돈';
+  if (refineStatus === 'refined') {
+    refineTooltip = '원본 / AI 보정 전환';
+  } else if (refineStatus === 'refining') {
+    refineTooltip = '클릭하여 보정 취소';
+  }
 
   useEffect(() => {
     // Rust MoveFocus(PROGRAMMATIC)로 전달된 WebView2 포커스를 뺏지 않도록 Tauri setFocus() 호출 없이 DOM 포커스만 부여
@@ -103,6 +144,38 @@ export const ReaderViewOverlay = ({ tab, remoteContent, onExit }: any) => {
           >
             {sepia ? '세피아 해제' : '세피아'}
           </button>
+          {remoteContent?.contentHtml && (
+            <button
+              type="button"
+              data-testid="reader-ai-refine-btn"
+              onClick={handleRefineButtonClick}
+              title={refineTooltip}
+              className={`h-7 px-2.5 rounded-full transition-colors inline-flex items-center gap-1.5 leading-none cursor-pointer ${refineActiveStyle}`}
+            >
+              {refineStatus === 'refining' ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" strokeWidth={2} />
+              ) : (
+                <svg
+                  width="14"
+                  height="14"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  className="block shrink-0"
+                >
+                  <path d="M12 3L14.1 9.9L21 12L14.1 14.1L12 21L9.9 14.1L3 12L9.9 9.9Z" />
+                </svg>
+              )}
+              {refineStatus === 'refining' && <span>보정 중</span>}
+              {refineStatus === 'refined' && (
+                <span>{refineViewMode === 'refined' ? 'AI 보정' : '원본'}</span>
+              )}
+              {refineStatus === 'idle' && <span>AI 보정</span>}
+            </button>
+          )}
           <span className="w-px h-4 bg-[var(--ring-subtle)] mx-0.5" />
           <button
             onClick={onExit}
@@ -130,15 +203,84 @@ export const ReaderViewOverlay = ({ tab, remoteContent, onExit }: any) => {
               {displayByline}
             </div>
           )}
+          {refineError && (
+            <div className="text-[12px] text-[var(--text-muted)] bg-[var(--bg-subtle)]/70 px-3 py-1.5 rounded-lg">
+              {refineError}
+            </div>
+          )}
         </header>
 
-        {remoteContent?.contentHtml ? (
+        {isRefinedView && (
+          <div data-testid="reader-refined-content" className="space-y-6">
+            {parsedStream.summaryItems.length > 0 && (
+              <section
+                data-testid="reader-summary-card"
+                className="rounded-xl bg-[var(--bg-surface)]/75 ring-1 ring-inset ring-[var(--ring-subtle)] px-4 py-3.5 space-y-2.5"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div className="inline-flex items-center gap-1.5 text-[12px] font-semibold text-[var(--text-primary)] tracking-[-0.01em]">
+                    <svg
+                      width="13"
+                      height="13"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="2"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      className="block shrink-0 text-[var(--accent-signal)]"
+                    >
+                      <path d="M12 3L14.1 9.9L21 12L14.1 14.1L12 21L9.9 14.1L3 12L9.9 9.9Z" />
+                    </svg>
+                    <span>핵심 3줄 요약</span>
+                  </div>
+                  <button
+                    type="button"
+                    data-testid="reader-summary-toggle"
+                    onClick={() => setSummaryExpanded((v) => !v)}
+                    className="h-6 px-2 rounded-full text-[11px] font-medium text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] inline-flex items-center gap-1 transition-colors cursor-pointer"
+                  >
+                    <span>{summaryExpanded ? '접기' : '펼치기'}</span>
+                    {summaryExpanded ? (
+                      <ChevronUp className="w-3.5 h-3.5" strokeWidth={1.75} />
+                    ) : (
+                      <ChevronDown className="w-3.5 h-3.5" strokeWidth={1.75} />
+                    )}
+                  </button>
+                </div>
+                {summaryExpanded && (
+                  <ul className="space-y-1.5 text-[14px] leading-[1.65] text-[var(--text-primary)]/90 list-disc pl-5">
+                    {parsedStream.summaryItems.map((item, idx) => (
+                      <li key={idx}>{item}</li>
+                    ))}
+                  </ul>
+                )}
+              </section>
+            )}
+            {parsedStream.bodyMarkdown && (
+              <MarkdownReport content={parsedStream.bodyMarkdown} variant="reader" />
+            )}
+            {refineStatus === 'refining' && (
+              <div
+                data-testid="reader-streaming-indicator"
+                className="inline-flex items-center gap-2 text-[12px] text-[var(--text-muted)] pt-1"
+              >
+                <span className="w-2 h-2 rounded-full bg-[var(--accent-signal)] animate-pulse" />
+                <span>본문을 정돈하고 있습니다…</span>
+              </div>
+            )}
+          </div>
+        )}
+
+        {!isRefinedView && remoteContent?.contentHtml && (
           <div
             data-testid="reader-remote-content"
             className="space-y-5 text-[15.5px] leading-[1.85] text-[var(--text-primary)]/90"
             dangerouslySetInnerHTML={{ __html: remoteContent.contentHtml }}
           />
-        ) : (
+        )}
+
+        {!isRefinedView && !remoteContent?.contentHtml && (
           <div className="py-8 text-[14px] text-[var(--text-muted)]">
             {remoteContent ? '표시할 본문 내용이 없습니다.' : '페이지 본문을 불러오는 중입니다...'}
           </div>

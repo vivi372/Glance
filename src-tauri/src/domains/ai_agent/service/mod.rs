@@ -47,6 +47,7 @@ pub(super) const MAX_NORMAL_STEPS: usize = 10;
 #[allow(dead_code)]
 pub(super) const NORMAL_TIMEOUT_SECS: u64 = 90;
 pub(super) const MAX_PLAN_STEPS: usize = 20;
+#[allow(dead_code)]
 pub(super) const PLAN_TIMEOUT_SECS: u64 = 180;
 pub(super) const DOM_STABILIZE_MS: u64 = 400;
 
@@ -221,6 +222,35 @@ pub struct AiSkillSaveRequestedEvent {
     pub already_exists: bool,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReaderRefineChunkEvent {
+    pub request_id: String,
+    pub tab_id: String,
+    pub delta: String,
+    pub trace_id: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReaderRefineDoneEvent {
+    pub request_id: String,
+    pub tab_id: String,
+    pub trace_id: String,
+    pub used_fallback: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub notice: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReaderRefineErrorEvent {
+    pub request_id: String,
+    pub tab_id: String,
+    pub trace_id: String,
+    pub message: String,
+}
+
 pub trait AiEventEmitter: Send + Sync {
     fn emit_status_changed(&self, payload: AiStatusChangedEvent);
     fn emit_interview_requested(&self, payload: AiInterviewRequestedEvent);
@@ -233,6 +263,9 @@ pub trait AiEventEmitter: Send + Sync {
     fn emit_tool_step(&self, payload: AiToolStepEvent);
     fn emit_hitl_approval_requested(&self, payload: HitlApprovalRequestedEvent);
     fn emit_hitl_aborted_by_user(&self, payload: HitlAbortedByUserEvent);
+    fn emit_reader_refine_chunk(&self, _payload: ReaderRefineChunkEvent) {}
+    fn emit_reader_refine_done(&self, _payload: ReaderRefineDoneEvent) {}
+    fn emit_reader_refine_error(&self, _payload: ReaderRefineErrorEvent) {}
 }
 
 #[derive(Default)]
@@ -248,6 +281,9 @@ pub struct MockAiEventEmitter {
     pub hitl_approvals: Mutex<Vec<HitlApprovalRequestedEvent>>,
     pub hitl_aborts: Mutex<Vec<HitlAbortedByUserEvent>>,
     pub skill_save_requests: Mutex<Vec<AiSkillSaveRequestedEvent>>,
+    pub reader_refine_chunks: Mutex<Vec<ReaderRefineChunkEvent>>,
+    pub reader_refine_done: Mutex<Vec<ReaderRefineDoneEvent>>,
+    pub reader_refine_errors: Mutex<Vec<ReaderRefineErrorEvent>>,
 }
 
 impl AiEventEmitter for MockAiEventEmitter {
@@ -312,6 +348,24 @@ impl AiEventEmitter for MockAiEventEmitter {
 
     fn emit_hitl_aborted_by_user(&self, payload: HitlAbortedByUserEvent) {
         if let Ok(mut g) = self.hitl_aborts.lock() {
+            g.push(payload);
+        }
+    }
+
+    fn emit_reader_refine_chunk(&self, payload: ReaderRefineChunkEvent) {
+        if let Ok(mut g) = self.reader_refine_chunks.lock() {
+            g.push(payload);
+        }
+    }
+
+    fn emit_reader_refine_done(&self, payload: ReaderRefineDoneEvent) {
+        if let Ok(mut g) = self.reader_refine_done.lock() {
+            g.push(payload);
+        }
+    }
+
+    fn emit_reader_refine_error(&self, payload: ReaderRefineErrorEvent) {
+        if let Ok(mut g) = self.reader_refine_errors.lock() {
             g.push(payload);
         }
     }
@@ -421,6 +475,7 @@ pub struct HitlResolutionInput {
 pub(super) struct TaskControlRegistry {
     pub(super) cancel_senders: Mutex<HashMap<String, watch::Sender<bool>>>,
     pub(super) translate_cancel_senders: Mutex<HashMap<String, watch::Sender<bool>>>,
+    pub(super) reader_refine_cancel_senders: Mutex<HashMap<String, watch::Sender<bool>>>,
     pub(super) interview_waiters: Mutex<HashMap<String, oneshot::Sender<HashMap<String, String>>>>,
     pub(super) plan_waiters: Mutex<HashMap<String, oneshot::Sender<PlanResolution>>>,
     pub(super) hitl_waiters: Mutex<HashMap<String, (String, oneshot::Sender<HitlResolutionInput>)>>,
@@ -434,6 +489,7 @@ impl Default for TaskControlRegistry {
         Self {
             cancel_senders: Mutex::new(HashMap::new()),
             translate_cancel_senders: Mutex::new(HashMap::new()),
+            reader_refine_cancel_senders: Mutex::new(HashMap::new()),
             interview_waiters: Mutex::new(HashMap::new()),
             plan_waiters: Mutex::new(HashMap::new()),
             hitl_waiters: Mutex::new(HashMap::new()),
@@ -577,6 +633,32 @@ impl AiAgentService {
 
     pub fn cancel_translation_for_tab(&self, tab_id: &str) {
         if let Ok(mut map) = self.controls.translate_cancel_senders.lock() {
+            if let Some(tx) = map.remove(tab_id) {
+                let _ = tx.send(true);
+            }
+        }
+    }
+
+    pub async fn refine_reader_content(
+        &self,
+        req: reader_refiner::RefineReaderRequest,
+        trace_id: &str,
+    ) -> AppResult<reader_refiner::RefineReaderResponse> {
+        reader_refiner::execute_refine_reader(
+            &self.browser,
+            &self.security,
+            &self.settings,
+            &self.llm,
+            &self.emitter,
+            &self.controls,
+            req,
+            trace_id,
+        )
+        .await
+    }
+
+    pub fn cancel_reader_refine(&self, tab_id: &str) {
+        if let Ok(mut map) = self.controls.reader_refine_cancel_senders.lock() {
             if let Some(tx) = map.remove(tab_id) {
                 let _ = tx.send(true);
             }
@@ -1018,9 +1100,12 @@ pub(super) mod coordinate_mapper;
 mod pipeline;
 mod tool_helpers;
 mod tool_loop;
+pub mod reader_refiner;
 pub mod translator;
 
 use pipeline::{find_tab_meta, run_task_pipeline, PipelineDeps};
 
+#[cfg(test)]
+mod reader_refiner_tests;
 #[cfg(test)]
 mod tests;

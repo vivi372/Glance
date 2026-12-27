@@ -7,7 +7,7 @@ use tokio::sync::watch;
 use crate::shared::error::{AppError, AppResult};
 
 const CONNECTION_TEST_TIMEOUT_SECS: u64 = 5;
-const STREAM_TIMEOUT_SECS: u64 = 30;
+const STREAM_CONNECT_TIMEOUT_SECS: u64 = 15;
 const GOOGLE_ENDPOINT: &str = "https://generativelanguage.googleapis.com";
 const ANTHROPIC_ENDPOINT: &str = "https://api.anthropic.com";
 const ANTHROPIC_VERSION: &str = "2023-06-01";
@@ -115,7 +115,7 @@ struct MockEndpoints {
     exaone: Option<String>,
 }
 
-/// 실제 HTTP 프로바이더 연결 테스트(5초) 및 SSE 스트리밍(30초) 클라이언트.
+/// 실제 HTTP 프로바이더 연결 테스트(5초) 및 SSE 스트리밍(무제한 응답 대기 · 연결 15초) 클라이언트.
 pub struct HttpLlmClient {
     test_http: reqwest::Client,
     stream_http: reqwest::Client,
@@ -130,9 +130,9 @@ impl HttpLlmClient {
             .map_err(|_| AppError::connection_failed("연결 확인을 준비할 수 없습니다."))?;
 
         let stream_http = reqwest::Client::builder()
-            .timeout(Duration::from_secs(STREAM_TIMEOUT_SECS))
+            .connect_timeout(Duration::from_secs(STREAM_CONNECT_TIMEOUT_SECS))
             .build()
-            .map_err(|_| AppError::ai_inline_timeout())?;
+            .map_err(|_| AppError::connection_failed("스트리밍 클라이언트를 준비할 수 없습니다."))?;
 
         Ok(Self {
             test_http,

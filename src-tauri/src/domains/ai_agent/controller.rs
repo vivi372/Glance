@@ -419,3 +419,62 @@ pub async fn ai_translate_page_batch(
         }
     }
 }
+
+#[tauri::command]
+pub async fn ai_refine_reader_content(
+    state: State<'_, AppState>,
+    input: crate::domains::ai_agent::service::reader_refiner::RefineReaderRequest,
+) -> AppResult<crate::domains::ai_agent::service::reader_refiner::RefineReaderResponse> {
+    let trace_id = Uuid::new_v4().to_string();
+    let started = Instant::now();
+    let params = format!(
+        "tabId={},requestId={},htmlLen={}",
+        input.tab_id,
+        input.request_id,
+        input.content_html.len()
+    );
+    match state.ai_agent.refine_reader_content(input, &trace_id).await {
+        Ok(res) => {
+            log_ipc_ok(
+                &trace_id,
+                "ai_agent::controller",
+                "ai_refine_reader_content",
+                &params,
+                &format!("removed={},fallback={}", res.removed_count, res.used_fallback),
+                started.elapsed().as_millis(),
+            );
+            Ok(res)
+        }
+        Err(err) => {
+            log_ipc_err(
+                &trace_id,
+                "ai_agent::controller",
+                "ai_refine_reader_content",
+                &params,
+                &err,
+                started.elapsed().as_millis(),
+            );
+            Err(err)
+        }
+    }
+}
+
+#[tauri::command]
+pub async fn ai_cancel_reader_refine(
+    state: State<'_, AppState>,
+    tab_id: String,
+) -> AppResult<bool> {
+    let trace_id = Uuid::new_v4().to_string();
+    let started = Instant::now();
+    let params = format!("tabId={tab_id}");
+    state.ai_agent.cancel_reader_refine(&tab_id);
+    log_ipc_ok(
+        &trace_id,
+        "ai_agent::controller",
+        "ai_cancel_reader_refine",
+        &params,
+        "cancelled=true",
+        started.elapsed().as_millis(),
+    );
+    Ok(true)
+}

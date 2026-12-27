@@ -9,8 +9,7 @@ use super::{
     AiInterviewRequestedEvent, AiPlanProposedEvent, AiPlanStepDto, AiPlanStepUpdatedEvent,
     AiStreamChunkEvent, AiTaskFinishedEvent, InterviewOptionDto, InterviewQuestionDto,
     SendMessageInput, SwitchedModelInfo, TaskControlRegistry, ToolLoopExecutor, CHUNK_FLUSH_MS,
-    MAX_NORMAL_STEPS, MAX_PLAN_STEPS, PLAN_TIMEOUT_SECS,
-    STATIC_SYSTEM_PREFIX,
+    MAX_NORMAL_STEPS, MAX_PLAN_STEPS, STATIC_SYSTEM_PREFIX,
 };
 use crate::clients::keyring::KeyringClient;
 use crate::clients::llm::{
@@ -750,43 +749,19 @@ pub(super) async fn run_task_pipeline(
             None,
         );
 
-        let plan_exec_res = tokio::time::timeout(
-            Duration::from_secs(PLAN_TIMEOUT_SECS),
-            deps.tool_executor.execute_plan_steps(
+        let plan_exec_res = deps
+            .tool_executor
+            .execute_plan_steps(
                 &task_id,
                 &steps,
                 cancel_rx.clone(),
                 Arc::clone(&deps.emitter),
-            ),
-        )
-        .await;
+            )
+            .await;
 
-        match plan_exec_res {
+        match Ok::<_, ()>(plan_exec_res) {
             Err(_) => {
-                let _ = deps
-                    .repo
-                    .update_message_result(&assistant_msg.id, "", true)
-                    .await;
-                emit_status(
-                    &deps.emitter,
-                    &task_id,
-                    &req.session_id,
-                    &req.tab_id,
-                    "ErrorOrAborted",
-                    "Idle",
-                    None,
-                    None,
-                );
-                cleanup_task_controls(&deps.controls, &task_id);
-                emit_error_finish(
-                    &deps.emitter,
-                    &task_id,
-                    &req.session_id,
-                    &assistant_msg.id,
-                    None,
-                    AppError::ai_inline_timeout(),
-                );
-                return;
+                unreachable!()
             }
             Ok(Ok(mut outcome)) if !outcome.completed => {
                 if let Some(blocker_prompt) = outcome.blocker_prompt.take() {
@@ -1110,29 +1085,8 @@ pub(super) async fn run_task_pipeline(
     let chunk_buffer = Arc::new(Mutex::new(String::new()));
 
     loop {
-        if budget.is_exec_exhausted() || budget.is_wall_cap_exceeded() {
-            let (exec_ms, wait_ms, hitl_ms) = budget.snapshot_ms();
-            let timeout_kind = if budget.is_wall_cap_exceeded() {
-                "wall_clock_cap"
-            } else {
-                "execution_budget"
-            };
-            crate::shared::logger::log_warn(
-                &task_id,
-                "ai_agent::pipeline",
-                &format!(
-                    "Timeout: {timeout_kind} execUsedMs={exec_ms} waitUsedMs={wait_ms} hitlPausedMs={hitl_ms}"
-                ),
-            );
+        if *cancel_rx.borrow() {
             let _ = deps.webview.clear_ai_overlays(&current_tab_id).await;
-            if let Some(cur_step) = active_plan_steps.get(plan_step_idx) {
-                stopped_step_id = Some(cur_step.id.clone());
-                deps.emitter.emit_plan_step_updated(AiPlanStepUpdatedEvent {
-                    task_id: task_id.clone(),
-                    step_id: cur_step.id.clone(),
-                    status: "failed".to_string(),
-                });
-            }
             let _ = deps
                 .repo
                 .update_message_result(&assistant_msg.id, "", true)
@@ -1154,7 +1108,7 @@ pub(super) async fn run_task_pipeline(
                 &req.session_id,
                 &assistant_msg.id,
                 stopped_step_id,
-                AppError::ai_inline_timeout(),
+                AppError::new("AI_INLINE_ABORTED", "사용자가 작업을 중단했습니다."),
             );
             return;
         }
@@ -1328,22 +1282,11 @@ pub(super) async fn run_task_pipeline(
             }
         });
 
-        let remaining_budget = budget.remaining_exec().max(Duration::from_millis(1));
-        let stream_res = match tokio::time::timeout(
-            remaining_budget,
-            deps.llm.stream_chat(&stream_input, cancel_rx.clone(), delta_cb),
-        )
-        .await
-        {
-            Ok(res) => {
-                budget.flush_exec();
-                res
-            }
-            Err(_) => {
-                budget.flush_exec();
-                Err(AppError::ai_inline_timeout())
-            }
-        };
+        let stream_res = deps
+            .llm
+            .stream_chat(&stream_input, cancel_rx.clone(), delta_cb)
+            .await;
+        budget.flush_exec();
 
         flush_stop.notify_one();
         let _ = flusher.await;
@@ -1405,55 +1348,6 @@ pub(super) async fn run_task_pipeline(
                         );
                         return;
                     }
-                    if budget.is_exec_exhausted() || budget.is_wall_cap_exceeded() {
-                        let (exec_ms, wait_ms, hitl_ms) = budget.snapshot_ms();
-                        let timeout_kind = if budget.is_wall_cap_exceeded() {
-                            "wall_clock_cap"
-                        } else {
-                            "execution_budget"
-                        };
-                        crate::shared::logger::log_warn(
-                            &task_id,
-                            "ai_agent::pipeline",
-                            &format!(
-                                "Timeout: {timeout_kind} execUsedMs={exec_ms} waitUsedMs={wait_ms} hitlPausedMs={hitl_ms}"
-                            ),
-                        );
-                        let _ = deps.webview.clear_ai_overlays(&current_tab_id).await;
-                        if let Some(cur_step) = active_plan_steps.get(plan_step_idx) {
-                            stopped_step_id = Some(cur_step.id.clone());
-                            deps.emitter.emit_plan_step_updated(AiPlanStepUpdatedEvent {
-                                task_id: task_id.clone(),
-                                step_id: cur_step.id.clone(),
-                                status: "failed".to_string(),
-                            });
-                        }
-                        let _ = deps
-                            .repo
-                            .update_message_result(&assistant_msg.id, &final_text, true)
-                            .await;
-                        emit_status(
-                            &deps.emitter,
-                            &task_id,
-                            &req.session_id,
-                            &current_tab_id,
-                            "ErrorOrAborted",
-                            "Idle",
-                            None,
-                            None,
-                        );
-                        cleanup_task_controls(&deps.controls, &task_id);
-                        emit_error_finish(
-                            &deps.emitter,
-                            &task_id,
-                            &req.session_id,
-                            &assistant_msg.id,
-                            stopped_step_id,
-                            AppError::ai_inline_timeout(),
-                        );
-                        return;
-                    }
-
                     let plan_badge = if is_plan && !active_plan_steps.is_empty() {
                         Some(format!(
                             "{}/{}",
@@ -2177,12 +2071,8 @@ async fn generate_llm_plan_steps(
             g.push_str(delta);
         }
     });
-    let res = tokio::time::timeout(
-        Duration::from_secs(25),
-        deps.llm.stream_chat(&input, cancel_rx, cb),
-    )
-    .await;
-    if matches!(res, Ok(Ok(StreamFinishReason::Completed))) {
+    let res = deps.llm.stream_chat(&input, cancel_rx, cb).await;
+    if matches!(res, Ok(StreamFinishReason::Completed)) {
         let raw = acc.lock().map(|g| g.clone()).unwrap_or_default();
         if let Some(parsed) = parse_plan_steps_from_text(&raw, tab_id) {
             return parsed;
