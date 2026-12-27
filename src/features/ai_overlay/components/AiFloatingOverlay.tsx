@@ -92,8 +92,51 @@ export function AiFloatingOverlay({
   const [mentionOpenedByButton, setMentionOpenedByButton] = useState(false);
   const [islandClosing, setIslandClosing] = useState(false);
   const [islandAutoApprove, setIslandAutoApprove] = useState(false);
+  const [statusMorphHeight, setStatusMorphHeight] = useState<number | null>(null);
+  const [statusMorphActive, setStatusMorphActive] = useState(false);
+  const prevStageForMorphRef = useRef<string>(aiStage);
+  const lastExpandedHeightRef = useRef<number>(180);
   const reportScrollRef = useRef<HTMLDivElement | null>(null);
   const isAiBarActive = cmdAiMode || aiStage === 'result';
+
+  useEffect(() => {
+    const prev = prevStageForMorphRef.current;
+    prevStageForMorphRef.current = aiStage;
+    const wasExpanded =
+      prev === 'command' || prev === 'result' || prev === 'plan' || prev === 'interview';
+    if (aiStage !== 'status' && aiStage !== 'closed' && aiContainerRef?.current) {
+      const h = Math.round(aiContainerRef.current.getBoundingClientRect().height);
+      if (h > 48) {
+        lastExpandedHeightRef.current = h;
+      }
+    }
+    if (wasExpanded && aiStage === 'status') {
+      const startH = Math.max(48, Math.min(lastExpandedHeightRef.current, 240));
+      setStatusMorphActive(true);
+      setStatusMorphHeight(startH);
+      let raf1 = 0;
+      let raf2 = 0;
+      raf1 = requestAnimationFrame(() => {
+        raf2 = requestAnimationFrame(() => {
+          setStatusMorphHeight(36);
+        });
+      });
+      const settleTimer = window.setTimeout(() => {
+        setStatusMorphHeight(null);
+        setStatusMorphActive(false);
+      }, 460);
+      return () => {
+        cancelAnimationFrame(raf1);
+        cancelAnimationFrame(raf2);
+        window.clearTimeout(settleTimer);
+      };
+    }
+    if (aiStage !== 'status') {
+      setStatusMorphHeight(null);
+      setStatusMorphActive(false);
+    }
+    return undefined;
+  }, [aiStage, aiContainerRef]);
 
   useEffect(() => {
     if (!mentionMenuOpen) {
@@ -330,7 +373,9 @@ export function AiFloatingOverlay({
             transform: aiPos ? 'scale(1)' : 'translateX(-50%) scale(1)',
             transition: isDraggingAi
               ? 'none'
-              : 'width 450ms cubic-bezier(0.22, 1, 0.36, 1), opacity 360ms ease-out, transform 360ms cubic-bezier(0.22, 1, 0.36, 1)',
+              : aiStage === 'status'
+                ? 'width 440ms cubic-bezier(0.22, 1, 0.36, 1), opacity 360ms ease-out, transform 360ms cubic-bezier(0.22, 1, 0.36, 1)'
+                : 'width 450ms cubic-bezier(0.22, 1, 0.36, 1), opacity 360ms ease-out, transform 360ms cubic-bezier(0.22, 1, 0.36, 1)',
           }}
           className="fixed z-40 pointer-events-auto"
         >
@@ -338,7 +383,15 @@ export function AiFloatingOverlay({
           {aiStage === 'status' && (
             <div
               data-testid="ai-status-island"
-              className={`relative rounded-2xl glance-glass-frost text-[var(--text-primary)] overflow-hidden ${
+              style={
+                statusMorphHeight !== null
+                  ? {
+                      height: `${statusMorphHeight}px`,
+                      transition: 'height 440ms cubic-bezier(0.22, 1, 0.36, 1)',
+                    }
+                  : undefined
+              }
+              className={`relative rounded-2xl bg-[#121216]/85 backdrop-blur-xl border border-white/14 shadow-[inset_0_1px_0_rgba(255,255,255,0.12),0_16px_40px_rgba(0,0,0,0.42)] text-[#F4F4F5] overflow-hidden ${
                 islandActive ? islandRisk.pulseClass : ''
               }`}
             >
@@ -348,7 +401,9 @@ export function AiFloatingOverlay({
 
               <div
                 onMouseDown={handleDragAiStart}
-                className="h-9 px-3 flex items-center justify-between gap-2 cursor-grab active:cursor-grabbing"
+                className={`h-9 px-3 flex items-center justify-between gap-2 cursor-grab active:cursor-grabbing ${
+                  statusMorphActive ? 'glance-status-morph-content' : ''
+                }`}
               >
                 <div className="flex items-center gap-2 min-w-0">
                   <span className="w-2 h-2 rounded-full bg-[#3B82F6] animate-pulse shrink-0" />
@@ -387,9 +442,10 @@ export function AiFloatingOverlay({
                   )}
                   <button
                     onClick={() => handleAbortAi('상태 표시줄에서 AI 작업을 중단했습니다.')}
-                    className="h-6 px-2 rounded-full bg-white/15 hover:bg-white/25 text-[11px] font-medium"
+                    className="h-6 px-2 rounded-md border-0 bg-transparent hover:bg-red-500/16 text-white/50 hover:text-red-300 text-[11px] font-medium inline-flex items-center gap-1.5 leading-none transition-colors cursor-pointer"
                   >
-                    중단
+                    <span className="w-[7px] h-[7px] rounded-[1.5px] bg-current shrink-0" />
+                    <span>중단</span>
                   </button>
                 </div>
               </div>
@@ -437,7 +493,7 @@ export function AiFloatingOverlay({
                     {pendingOverlayHitl && (
                       <div
                         data-testid="ai-overlay-hitl-card"
-                        className="px-3.5 py-3 border-t border-white/12 space-y-2.5"
+                        className="px-3.5 py-3 border-t border-white/[0.07] space-y-2.5"
                       >
                         <div className="flex items-center justify-between gap-2 glance-island-stagger-1">
                           <span
@@ -450,7 +506,7 @@ export function AiFloatingOverlay({
                           </span>
                         </div>
 
-                        <div className="p-2.5 rounded-xl bg-white/8 border border-white/10 space-y-1 text-[11.5px] glance-island-stagger-2">
+                        <div className="p-2.5 rounded-lg bg-white/[0.06] space-y-1 text-[11.5px] glance-island-stagger-2">
                           <div className="font-medium truncate">
                             {pendingOverlayHitl.targetLabel || pendingOverlayHitl.targetTag}
                           </div>
@@ -466,23 +522,34 @@ export function AiFloatingOverlay({
                           )}
                         </div>
 
-                        <div className="flex items-center justify-between gap-2 glance-island-stagger-3">
+                        <div className="pt-2 border-t border-white/[0.07] space-y-2.5 glance-island-stagger-3">
                           {executionMode === 'confirm' &&
-                          !pendingOverlayHitl.forcedBySecurity &&
-                          pendingOverlayHitl.riskTier === 'tier2' ? (
-                            <label className="inline-flex items-center gap-1.5 text-[11px] opacity-85 cursor-pointer">
-                              <input
-                                type="checkbox"
-                                checked={islandAutoApprove}
-                                onChange={(e) => setIslandAutoApprove(e.target.checked)}
-                                className="rounded accent-[#3B82F6]"
-                              />
-                              <span>이번 작업 동안 단순 조작 자동 승인</span>
-                            </label>
-                          ) : (
-                            <span />
-                          )}
-                          <div className="flex items-center gap-1.5">
+                            !pendingOverlayHitl.forcedBySecurity &&
+                            pendingOverlayHitl.riskTier === 'tier2' && (
+                              <button
+                                type="button"
+                                role="switch"
+                                aria-checked={islandAutoApprove}
+                                onClick={() => setIslandAutoApprove((v) => !v)}
+                                className="w-full inline-flex items-center justify-between gap-2 text-[11px] text-[#D4D4D8] hover:text-white cursor-pointer select-none"
+                              >
+                                <span>이번 작업 자동 승인</span>
+                                <span
+                                  className={`relative inline-flex h-[18px] w-[32px] shrink-0 items-center rounded-full transition-colors duration-200 ${
+                                    islandAutoApprove ? 'bg-white' : 'bg-white/20'
+                                  }`}
+                                >
+                                  <span
+                                    className={`inline-block h-[14px] w-[14px] rounded-full transition-transform duration-200 ${
+                                      islandAutoApprove
+                                        ? 'translate-x-[16px] bg-[#141413]'
+                                        : 'translate-x-[2px] bg-white/85'
+                                    }`}
+                                  />
+                                </span>
+                              </button>
+                            )}
+                          <div className="flex items-center gap-2">
                             <button
                               type="button"
                               data-testid="ai-overlay-hitl-reject"
@@ -491,7 +558,7 @@ export function AiFloatingOverlay({
                                   onResolveOverlayHitl?.('reject', false, '사용자가 승인 거절'),
                                 )
                               }
-                              className="h-7 px-3 rounded-full bg-white/10 hover:bg-white/20 text-[11.5px] font-medium cursor-pointer"
+                              className="flex-1 h-[34px] rounded-[9px] border-0 bg-white/[0.09] hover:bg-white/[0.15] text-white/90 text-[12px] font-medium cursor-pointer transition-colors"
                             >
                               거절
                             </button>
@@ -503,7 +570,12 @@ export function AiFloatingOverlay({
                                   onResolveOverlayHitl?.('approve', islandAutoApprove),
                                 )
                               }
-                              className="h-7 px-3.5 rounded-full bg-[#3B82F6] hover:bg-[#2563EB] text-white text-[11.5px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                              className={`flex-[1.2] h-[34px] rounded-[9px] border-0 text-[12px] font-semibold inline-flex items-center justify-center gap-1 cursor-pointer transition-colors ${
+                                pendingOverlayHitl.forcedBySecurity ||
+                                pendingOverlayHitl.riskTier === 'tier3'
+                                  ? 'bg-[#EF4444] hover:bg-[#DC2626] text-white'
+                                  : 'bg-[#f4f4f5] hover:bg-white text-[#141413]'
+                              }`}
                             >
                               <Check className="w-3 h-3" strokeWidth={2} />
                               <span>승인</span>
@@ -1186,7 +1258,7 @@ export function AiFloatingOverlay({
                     {pendingOverlayHitl && (
                       <div
                         data-testid="ai-overlay-hitl-card"
-                        className="px-3.5 py-3 border-t border-white/12 space-y-2.5"
+                        className="px-3.5 py-3 border-t border-white/[0.07] space-y-2.5"
                       >
                         <div className="flex items-center justify-between gap-2 glance-island-stagger-1">
                           <span
@@ -1199,7 +1271,7 @@ export function AiFloatingOverlay({
                           </span>
                         </div>
 
-                        <div className="p-2.5 rounded-xl bg-white/8 border border-white/10 space-y-1 text-[11.5px] glance-island-stagger-2">
+                        <div className="p-2.5 rounded-lg bg-white/[0.06] space-y-1 text-[11.5px] glance-island-stagger-2">
                           <div className="font-medium truncate">
                             {pendingOverlayHitl.targetLabel || pendingOverlayHitl.targetTag}
                           </div>
@@ -1215,23 +1287,34 @@ export function AiFloatingOverlay({
                           )}
                         </div>
 
-                        <div className="flex items-center justify-between gap-2 glance-island-stagger-3">
+                        <div className="pt-2 border-t border-white/[0.07] space-y-2.5 glance-island-stagger-3">
                           {executionMode === 'confirm' &&
-                          !pendingOverlayHitl.forcedBySecurity &&
-                          pendingOverlayHitl.riskTier === 'tier2' ? (
-                            <label className="inline-flex items-center gap-1.5 text-[11px] opacity-85 cursor-pointer">
-                              <input
-                                type="checkbox"
-                                checked={islandAutoApprove}
-                                onChange={(e) => setIslandAutoApprove(e.target.checked)}
-                                className="rounded accent-[#3B82F6]"
-                              />
-                              <span>이번 작업 동안 단순 조작 자동 승인</span>
-                            </label>
-                          ) : (
-                            <span />
-                          )}
-                          <div className="flex items-center gap-1.5">
+                            !pendingOverlayHitl.forcedBySecurity &&
+                            pendingOverlayHitl.riskTier === 'tier2' && (
+                              <button
+                                type="button"
+                                role="switch"
+                                aria-checked={islandAutoApprove}
+                                onClick={() => setIslandAutoApprove((v) => !v)}
+                                className="w-full inline-flex items-center justify-between gap-2 text-[11px] text-[#D4D4D8] hover:text-white cursor-pointer select-none"
+                              >
+                                <span>이번 작업 자동 승인</span>
+                                <span
+                                  className={`relative inline-flex h-[18px] w-[32px] shrink-0 items-center rounded-full transition-colors duration-200 ${
+                                    islandAutoApprove ? 'bg-white' : 'bg-white/20'
+                                  }`}
+                                >
+                                  <span
+                                    className={`inline-block h-[14px] w-[14px] rounded-full transition-transform duration-200 ${
+                                      islandAutoApprove
+                                        ? 'translate-x-[16px] bg-[#141413]'
+                                        : 'translate-x-[2px] bg-white/85'
+                                    }`}
+                                  />
+                                </span>
+                              </button>
+                            )}
+                          <div className="flex items-center gap-2">
                             <button
                               type="button"
                               data-testid="ai-overlay-hitl-reject"
@@ -1240,7 +1323,7 @@ export function AiFloatingOverlay({
                                   onResolveOverlayHitl?.('reject', false, '사용자가 승인 거절'),
                                 )
                               }
-                              className="h-7 px-3 rounded-full bg-white/10 hover:bg-white/20 text-[11.5px] font-medium cursor-pointer"
+                              className="flex-1 h-[34px] rounded-[9px] border-0 bg-white/[0.09] hover:bg-white/[0.15] text-white/90 text-[12px] font-medium cursor-pointer transition-colors"
                             >
                               거절
                             </button>
@@ -1252,7 +1335,12 @@ export function AiFloatingOverlay({
                                   onResolveOverlayHitl?.('approve', islandAutoApprove),
                                 )
                               }
-                              className="h-7 px-3.5 rounded-full bg-[#3B82F6] hover:bg-[#2563EB] text-white text-[11.5px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                              className={`flex-[1.2] h-[34px] rounded-[9px] border-0 text-[12px] font-semibold inline-flex items-center justify-center gap-1 cursor-pointer transition-colors ${
+                                pendingOverlayHitl.forcedBySecurity ||
+                                pendingOverlayHitl.riskTier === 'tier3'
+                                  ? 'bg-[#EF4444] hover:bg-[#DC2626] text-white'
+                                  : 'bg-[#f4f4f5] hover:bg-white text-[#141413]'
+                              }`}
                             >
                               <Check className="w-3 h-3" strokeWidth={2} />
                               <span>승인</span>

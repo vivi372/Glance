@@ -14,12 +14,17 @@
   let cursorHost = null;
   let popoverHost = null;
   let activeHitlTaskId = null;
+  let hitlDismissTimer = null;
   let cursorPos = null;
   let cursorAnimId = null;
   let targetGlowTimer = null;
 
   function clearOverlays() {
     activeHitlTaskId = null;
+    if (hitlDismissTimer !== null) {
+      clearTimeout(hitlDismissTimer);
+      hitlDismissTimer = null;
+    }
     if (cursorAnimId !== null && typeof cancelAnimationFrame === 'function') {
       cancelAnimationFrame(cursorAnimId);
       cursorAnimId = null;
@@ -145,6 +150,11 @@
     const planPill = shadow.getElementById('glance-cursor-plan');
     const labelSpan = shadow.getElementById('glance-cursor-label');
     if (!chip || !labelSpan) return;
+
+    if (activeHitlTaskId) {
+      chip.style.display = 'none';
+      return;
+    }
 
     if (planBadge && planPill) {
       planPill.textContent = String(planBadge);
@@ -279,12 +289,25 @@
   }
 
   function showHitlPopover(payload) {
+    if (hitlDismissTimer !== null) {
+      clearTimeout(hitlDismissTimer);
+      hitlDismissTimer = null;
+    }
     if (popoverHost && popoverHost.parentNode) {
       popoverHost.parentNode.removeChild(popoverHost);
     }
     activeHitlTaskId = payload.taskId;
     const coord = payload.cursorCoord || { x: window.innerWidth / 2, y: window.innerHeight / 2 };
     showCursor(coord.x, coord.y, 'move', payload.targetLabel);
+
+    if (cursorHost && cursorHost.shadowRoot) {
+      const chip = cursorHost.shadowRoot.getElementById('glance-cursor-chip');
+      if (chip) {
+        chip.style.display = 'none';
+        chip.style.visibility = 'hidden';
+        chip.style.opacity = '0';
+      }
+    }
 
     popoverHost = document.createElement('div');
     popoverHost.style.position = 'fixed';
@@ -293,164 +316,466 @@
     popoverHost.style.zIndex = '2147483647';
     const shadow = popoverHost.attachShadow({ mode: 'open' });
 
-    const isDarkTheme =
-      (window.__GLANCE_RESOLVED_THEME__ || ('__GLANCE_THEME__' === 'dark' ? 'dark' : 'light')) ===
-      'dark';
+    const isHighRisk = payload.riskTier === 'tier3' || Boolean(payload.forcedBySecurity);
+    const glowColor = isHighRisk ? 'rgba(239, 68, 68, 0.90)' : 'rgba(245, 158, 11, 0.85)';
+    const glowSoft = isHighRisk ? 'rgba(239, 68, 68, 0.36)' : 'rgba(59, 130, 246, 0.28)';
+    const cardLeft = Math.max(12, Math.min(coord.x + 16, window.innerWidth - 324));
+    const cardTop = Math.max(12, Math.min(coord.y + 16, window.innerHeight - 230));
+    const originX = Math.max(0, Math.min(308, Math.round(coord.x - cardLeft)));
+    const originY = Math.max(0, Math.min(220, Math.round(coord.y - cardTop)));
+
+    const styleEl = document.createElement('style');
+    styleEl.textContent = `
+      @keyframes glanceHitlCardIn {
+        0% { opacity: 0; transform: scale(0.84) translateY(-6px); }
+        100% { opacity: 1; transform: scale(1) translateY(0); }
+      }
+      @keyframes glanceHitlCardOut {
+        0% { opacity: 1; transform: scale(1); }
+        100% { opacity: 0; transform: scale(0.92); }
+      }
+      @keyframes glanceHitlGlowPulse {
+        0% { opacity: 0.95; transform: scale(1.015); }
+        65% { opacity: 0.55; transform: scale(1); }
+        100% { opacity: 0; transform: scale(1); }
+      }
+      @keyframes glanceHitlTargetRing {
+        0% { opacity: 0.92; transform: translate(-50%, -50%) scale(0.32); }
+        100% { opacity: 0; transform: translate(-50%, -50%) scale(2.35); }
+      }
+      .glance-hitl-card {
+        animation: glanceHitlCardIn 400ms cubic-bezier(0.22, 1.28, 0.36, 1) forwards;
+      }
+      .glance-hitl-card.is-leaving {
+        animation: glanceHitlCardOut 160ms ease-in forwards;
+      }
+      .glance-hitl-card::after {
+        content: '';
+        position: absolute;
+        inset: -2px;
+        border-radius: 15px;
+        border: 2px solid ${glowColor};
+        box-shadow: 0 0 20px ${glowSoft};
+        pointer-events: none;
+        animation: glanceHitlGlowPulse 850ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+      }
+      .glance-hitl-ring-1 {
+        animation: glanceHitlTargetRing 850ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+      }
+      .glance-hitl-ring-2 {
+        animation: glanceHitlTargetRing 850ms cubic-bezier(0.22, 1, 0.36, 1) 160ms forwards;
+      }
+      .glance-hitl-abort-btn {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        line-height: 1;
+        padding: 4px 7px;
+        border-radius: 6px;
+        border: none;
+        background: transparent;
+        color: rgba(255, 255, 255, 0.48);
+        font-size: 11px;
+        font-weight: 500;
+        cursor: pointer;
+        flex-shrink: 0;
+        transition: background-color 150ms ease, color 150ms ease;
+      }
+      .glance-hitl-abort-btn:hover {
+        background: rgba(239, 68, 68, 0.16);
+        color: #fca5a5;
+      }
+      .glance-hitl-reason-trigger {
+        display: inline-flex;
+        align-items: center;
+        border: none;
+        background: transparent;
+        padding: 0;
+        margin: 0 0 8px 0;
+        color: rgba(255, 255, 255, 0.42);
+        font-size: 11.5px;
+        cursor: pointer;
+        transition: color 150ms ease;
+      }
+      .glance-hitl-reason-trigger:hover {
+        color: rgba(255, 255, 255, 0.78);
+      }
+      .glance-hitl-reject-btn {
+        flex: 1;
+        height: 34px;
+        border-radius: 9px;
+        border: none;
+        background: rgba(255, 255, 255, 0.09);
+        color: rgba(255, 255, 255, 0.88);
+        font-size: 12px;
+        font-weight: 500;
+        cursor: pointer;
+        transition: background-color 150ms ease;
+      }
+      .glance-hitl-reject-btn:hover {
+        background: rgba(255, 255, 255, 0.15);
+      }
+      .glance-hitl-approve-btn {
+        flex: 1.2;
+        height: 34px;
+        border-radius: 9px;
+        border: none;
+        background: ${isHighRisk ? '#ef4444' : '#f4f4f5'};
+        color: ${isHighRisk ? '#ffffff' : '#141413'};
+        font-size: 12px;
+        font-weight: 600;
+        cursor: pointer;
+        transition: background-color 150ms ease;
+      }
+      .glance-hitl-approve-btn:hover {
+        background: ${isHighRisk ? '#dc2626' : '#ffffff'};
+      }
+      .glance-hitl-switch {
+        position: relative;
+        display: inline-flex;
+        align-items: center;
+        width: 32px;
+        height: 18px;
+        border-radius: 9999px;
+        background: rgba(255, 255, 255, 0.18);
+        border: none;
+        padding: 0;
+        cursor: pointer;
+        transition: background-color 180ms ease;
+        flex-shrink: 0;
+      }
+      .glance-hitl-switch[aria-checked="true"] {
+        background: #ffffff;
+      }
+      .glance-hitl-switch-thumb {
+        width: 14px;
+        height: 14px;
+        border-radius: 9999px;
+        background: rgba(255, 255, 255, 0.88);
+        transform: translateX(2px);
+        transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1), background-color 180ms ease;
+      }
+      .glance-hitl-switch[aria-checked="true"] .glance-hitl-switch-thumb {
+        transform: translateX(16px);
+        background: #141413;
+      }
+      .glance-hitl-reject-wrap {
+        max-height: 0;
+        opacity: 0;
+        overflow: hidden;
+        margin-bottom: 0;
+        transition: max-height 200ms ease, opacity 180ms ease, margin-bottom 200ms ease;
+      }
+      .glance-hitl-reject-wrap.is-open {
+        max-height: 40px;
+        opacity: 1;
+        margin-bottom: 10px;
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .glance-hitl-card { animation: none; opacity: 1; transition: opacity 120ms ease; }
+        .glance-hitl-card.is-leaving { animation: none; opacity: 0; }
+        .glance-hitl-card::after, .glance-hitl-ring-1, .glance-hitl-ring-2 { animation: none; opacity: 0; }
+      }
+    `;
+    shadow.appendChild(styleEl);
+
+    const ring1 = document.createElement('div');
+    ring1.className = 'glance-hitl-ring-1';
+    ring1.style.position = 'fixed';
+    ring1.style.left = `${coord.x}px`;
+    ring1.style.top = `${coord.y}px`;
+    ring1.style.width = '28px';
+    ring1.style.height = '28px';
+    ring1.style.borderRadius = '9999px';
+    ring1.style.border = `2px solid ${glowColor}`;
+    ring1.style.pointerEvents = 'none';
+    shadow.appendChild(ring1);
+
+    const ring2 = document.createElement('div');
+    ring2.className = 'glance-hitl-ring-2';
+    ring2.style.position = 'fixed';
+    ring2.style.left = `${coord.x}px`;
+    ring2.style.top = `${coord.y}px`;
+    ring2.style.width = '28px';
+    ring2.style.height = '28px';
+    ring2.style.borderRadius = '9999px';
+    ring2.style.border = `1.5px solid ${glowColor}`;
+    ring2.style.opacity = '0';
+    ring2.style.pointerEvents = 'none';
+    shadow.appendChild(ring2);
+
     const card = document.createElement('div');
+    card.className = 'glance-hitl-card';
     card.style.position = 'fixed';
     card.style.pointerEvents = 'auto';
-    card.style.width = '300px';
-    card.style.left = `${Math.max(12, Math.min(coord.x + 16, window.innerWidth - 316))}px`;
-    card.style.top = `${Math.max(12, Math.min(coord.y + 16, window.innerHeight - 220))}px`;
-    card.style.background = isDarkTheme ? '#1A1A19' : '#FFFFFF';
-    card.style.color = isDarkTheme ? '#F4F3EF' : '#141413';
-    card.style.border = isDarkTheme
-      ? '1px solid rgba(255,255,255,0.18)'
-      : '1px solid rgba(20,20,19,0.12)';
-    card.style.borderRadius = '12px';
-    card.style.padding = '12px';
-    card.style.boxShadow = isDarkTheme
-      ? '0 12px 32px rgba(0,0,0,0.45)'
-      : '0 12px 32px rgba(20,20,19,0.16)';
+    card.style.width = '308px';
+    card.style.left = `${cardLeft}px`;
+    card.style.top = `${cardTop}px`;
+    card.style.transformOrigin = `${originX}px ${originY}px`;
+    card.style.background = 'rgba(14, 14, 17, 0.88)';
+    card.style.backdropFilter = 'blur(24px) saturate(180%)';
+    card.style.webkitBackdropFilter = 'blur(24px) saturate(180%)';
+    card.style.color = '#F4F4F5';
+    card.style.border = '1px solid rgba(255, 255, 255, 0.11)';
+    card.style.borderRadius = '14px';
+    card.style.padding = '13px 14px';
+    card.style.boxShadow =
+      '0 0 0 1px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.13), 0 18px 42px rgba(0, 0, 0, 0.48)';
     card.style.fontSize = '12px';
+    card.style.fontFamily = 'system-ui, -apple-system, sans-serif';
 
-    const title = document.createElement('div');
-    title.style.fontWeight = '600';
-    title.style.marginBottom = '6px';
-    const actionLabel =
+    const headerRow = document.createElement('div');
+    headerRow.style.display = 'flex';
+    headerRow.style.alignItems = 'center';
+    headerRow.style.justifyContent = 'space-between';
+    headerRow.style.gap = '12px';
+    headerRow.style.minHeight = '24px';
+    headerRow.style.marginBottom = '4px';
+
+    const headerLeft = document.createElement('div');
+    headerLeft.style.display = 'inline-flex';
+    headerLeft.style.alignItems = 'center';
+    headerLeft.style.gap = '6px';
+    headerLeft.style.minWidth = '0';
+    headerLeft.style.lineHeight = '1';
+
+    const statusDot = document.createElement('span');
+    statusDot.style.width = '6px';
+    statusDot.style.height = '6px';
+    statusDot.style.borderRadius = '9999px';
+    statusDot.style.background = isHighRisk ? '#ef4444' : '#60a5fa';
+    statusDot.style.flexShrink = '0';
+
+    const actionBadge = document.createElement('span');
+    actionBadge.style.fontSize = '12.5px';
+    actionBadge.style.fontWeight = '500';
+    actionBadge.style.color = 'rgba(255, 255, 255, 0.55)';
+    actionBadge.style.flexShrink = '0';
+    actionBadge.textContent =
       payload.toolName === 'type_text'
         ? '입력'
         : payload.toolName === 'select_option'
           ? '선택'
-          : '클릭';
-    title.textContent = `AI가 이 요소를 ${actionLabel}하려고 합니다`;
-    card.appendChild(title);
+          : payload.toolName === 'navigate' || payload.toolName === 'open_new_tab'
+            ? '이동'
+            : '클릭';
 
-    const targetInfo = document.createElement('div');
-    targetInfo.style.color = '#a1a1aa';
-    targetInfo.style.marginBottom = '8px';
-    targetInfo.textContent = `${payload.targetTag || 'element'}: ${payload.targetLabel || ''}`;
-    card.appendChild(targetInfo);
+    const targetBold = document.createElement('span');
+    targetBold.style.fontWeight = '600';
+    targetBold.style.fontSize = '13.5px';
+    targetBold.style.color = '#f4f4f5';
+    targetBold.style.overflow = 'hidden';
+    targetBold.style.textOverflow = 'ellipsis';
+    targetBold.style.whiteSpace = 'nowrap';
+    targetBold.textContent = payload.targetLabel || payload.targetTag || '요소';
 
-    if (payload.forcedBySecurity && payload.securityReason) {
-      const warn = document.createElement('div');
-      warn.style.color = '#fca5a5';
-      warn.style.marginBottom = '8px';
-      warn.textContent = payload.securityReason;
-      card.appendChild(warn);
-    }
+    headerLeft.appendChild(statusDot);
+    headerLeft.appendChild(actionBadge);
+    headerLeft.appendChild(targetBold);
+
+    const abortMiniBtn = document.createElement('button');
+    abortMiniBtn.type = 'button';
+    abortMiniBtn.className = 'glance-hitl-abort-btn';
+    const stopSquare = document.createElement('span');
+    stopSquare.style.width = '7px';
+    stopSquare.style.height = '7px';
+    stopSquare.style.borderRadius = '1.5px';
+    stopSquare.style.background = 'currentColor';
+    stopSquare.style.flexShrink = '0';
+    const stopLabel = document.createElement('span');
+    stopLabel.textContent = '중단';
+    abortMiniBtn.appendChild(stopSquare);
+    abortMiniBtn.appendChild(stopLabel);
+    abortMiniBtn.addEventListener('click', () => triggerAbort('abort_button'));
+
+    headerRow.appendChild(headerLeft);
+    headerRow.appendChild(abortMiniBtn);
+    card.appendChild(headerRow);
+
+    const subCtx = document.createElement('div');
+    subCtx.style.fontSize = '11.5px';
+    subCtx.style.color = 'rgba(255, 255, 255, 0.45)';
+    subCtx.style.marginBottom = '10px';
+    subCtx.style.overflow = 'hidden';
+    subCtx.style.textOverflow = 'ellipsis';
+    subCtx.style.whiteSpace = 'nowrap';
+    const hostText = window.location.hostname || 'page';
+    subCtx.textContent = `<${payload.targetTag || 'element'}> · ${hostText}`;
+    card.appendChild(subCtx);
 
     let textInput = null;
-    if (payload.inputValue !== undefined && payload.inputValue !== null) {
-      textInput = document.createElement('input');
-      textInput.type = 'text';
-      textInput.value = String(payload.inputValue);
-      textInput.style.width = '100%';
-      textInput.style.boxSizing = 'border-box';
-      textInput.style.marginBottom = '8px';
-      textInput.style.padding = '6px 8px';
-      textInput.style.borderRadius = '6px';
-      textInput.style.border = '1px solid rgba(255,255,255,0.2)';
-      textInput.style.background = '#27272a';
-      textInput.style.color = '#ffffff';
-      card.appendChild(textInput);
+    const hasLongPreview =
+      (payload.inputValue !== undefined && payload.inputValue !== null) ||
+      (payload.forcedBySecurity && payload.securityReason);
+    if (hasLongPreview) {
+      const previewBox = document.createElement('div');
+      previewBox.style.background = 'rgba(255, 255, 255, 0.06)';
+      previewBox.style.borderRadius = '8px';
+      previewBox.style.padding = '7px 9px';
+      previewBox.style.marginBottom = '10px';
+
+      if (payload.forcedBySecurity && payload.securityReason) {
+        const warn = document.createElement('div');
+        warn.style.color = '#fca5a5';
+        warn.style.fontSize = '11px';
+        warn.style.lineHeight = '1.35';
+        warn.style.marginBottom = payload.inputValue != null ? '6px' : '0';
+        warn.textContent = payload.securityReason;
+        previewBox.appendChild(warn);
+      }
+
+      if (payload.inputValue !== undefined && payload.inputValue !== null) {
+        textInput = document.createElement('input');
+        textInput.type = 'text';
+        textInput.value = String(payload.inputValue);
+        textInput.style.width = '100%';
+        textInput.style.boxSizing = 'border-box';
+        textInput.style.padding = '5px 7px';
+        textInput.style.borderRadius = '6px';
+        textInput.style.border = 'none';
+        textInput.style.background = 'rgba(0, 0, 0, 0.30)';
+        textInput.style.color = '#ffffff';
+        textInput.style.fontSize = '11.5px';
+        textInput.style.outline = 'none';
+        previewBox.appendChild(textInput);
+      }
+      card.appendChild(previewBox);
     }
 
-    const rejectInput = document.createElement('input');
-    rejectInput.type = 'text';
-    rejectInput.placeholder = '거절 사유 또는 대안 (선택)';
-    rejectInput.style.width = '100%';
-    rejectInput.style.boxSizing = 'border-box';
-    rejectInput.style.marginBottom = '10px';
-    rejectInput.style.padding = '6px 8px';
-    rejectInput.style.borderRadius = '6px';
-    rejectInput.style.border = '1px solid rgba(255,255,255,0.14)';
-    rejectInput.style.background = '#27272a';
-    rejectInput.style.color = '#ffffff';
-    card.appendChild(rejectInput);
+    const divider = document.createElement('div');
+    divider.style.height = '1px';
+    divider.style.background = 'rgba(255, 255, 255, 0.07)';
+    divider.style.marginBottom = '10px';
+    card.appendChild(divider);
 
-    let autoApproveCheckbox = null;
+    let autoApproveEnabled = false;
     if (payload.riskTier === 'tier2' && !payload.forcedBySecurity) {
-      const toggleRow = document.createElement('label');
+      const toggleRow = document.createElement('div');
       toggleRow.style.display = 'flex';
       toggleRow.style.alignItems = 'center';
-      toggleRow.style.gap = '6px';
-      toggleRow.style.marginBottom = '10px';
-      toggleRow.style.fontSize = '11px';
-      toggleRow.style.cursor = 'pointer';
-      autoApproveCheckbox = document.createElement('input');
-      autoApproveCheckbox.type = 'checkbox';
-      autoApproveCheckbox.checked = false;
+      toggleRow.style.justifyContent = 'space-between';
+      toggleRow.style.gap = '8px';
+      toggleRow.style.marginBottom = '8px';
+      toggleRow.style.fontSize = '11.5px';
+      toggleRow.style.color = 'rgba(244, 244, 245, 0.78)';
+
       const toggleTxt = document.createElement('span');
       toggleTxt.textContent = '이번 작업 동안 단순 조작 자동 승인';
-      toggleRow.appendChild(autoApproveCheckbox);
+      toggleTxt.style.cursor = 'pointer';
+
+      const switchBtn = document.createElement('button');
+      switchBtn.type = 'button';
+      switchBtn.className = 'glance-hitl-switch';
+      switchBtn.setAttribute('role', 'switch');
+      switchBtn.setAttribute('aria-checked', 'false');
+      switchBtn.setAttribute('aria-label', '이번 작업 동안 단순 조작 자동 승인');
+      const switchThumb = document.createElement('span');
+      switchThumb.className = 'glance-hitl-switch-thumb';
+      switchBtn.appendChild(switchThumb);
+
+      const toggleSwitch = () => {
+        autoApproveEnabled = !autoApproveEnabled;
+        switchBtn.setAttribute('aria-checked', autoApproveEnabled ? 'true' : 'false');
+      };
+      switchBtn.addEventListener('click', toggleSwitch);
+      toggleTxt.addEventListener('click', toggleSwitch);
+
       toggleRow.appendChild(toggleTxt);
+      toggleRow.appendChild(switchBtn);
       card.appendChild(toggleRow);
     }
 
+    const reasonToggleBtn = document.createElement('button');
+    reasonToggleBtn.type = 'button';
+    reasonToggleBtn.className = 'glance-hitl-reason-trigger';
+    reasonToggleBtn.textContent = '+ 거절 사유 입력';
+    card.appendChild(reasonToggleBtn);
+
+    const rejectWrap = document.createElement('div');
+    rejectWrap.className = 'glance-hitl-reject-wrap';
+    const rejectInput = document.createElement('input');
+    rejectInput.type = 'text';
+    rejectInput.placeholder = '거절 사유 또는 대안 입력...';
+    rejectInput.style.width = '100%';
+    rejectInput.style.height = '32px';
+    rejectInput.style.boxSizing = 'border-box';
+    rejectInput.style.padding = '0 10px';
+    rejectInput.style.borderRadius = '8px';
+    rejectInput.style.border = 'none';
+    rejectInput.style.background = 'rgba(255, 255, 255, 0.07)';
+    rejectInput.style.color = '#ffffff';
+    rejectInput.style.fontSize = '11.5px';
+    rejectInput.style.outline = 'none';
+    rejectWrap.appendChild(rejectInput);
+    card.appendChild(rejectWrap);
+
+    reasonToggleBtn.addEventListener('click', () => {
+      const opened = rejectWrap.classList.toggle('is-open');
+      reasonToggleBtn.textContent = opened ? '− 거절 사유 접기' : '+ 거절 사유 입력';
+      if (opened) {
+        setTimeout(() => rejectInput.focus(), 60);
+      }
+    });
+
     const row = document.createElement('div');
     row.style.display = 'flex';
-    row.style.gap = '6px';
+    row.style.alignItems = 'center';
+    row.style.gap = '8px';
 
     const sendResolve = (decision) => {
+      if (!activeHitlTaskId) return;
+      activeHitlTaskId = null;
+      if (cursorHost && cursorHost.shadowRoot) {
+        const chip = cursorHost.shadowRoot.getElementById('glance-cursor-chip');
+        if (chip) {
+          chip.style.visibility = '';
+          chip.style.opacity = '';
+        }
+      }
+      card.style.pointerEvents = 'none';
+      approveBtn.disabled = true;
+      rejectBtn.disabled = true;
+      reasonToggleBtn.disabled = true;
+      abortMiniBtn.disabled = true;
+
       const params = new URLSearchParams({
         token: CTX_TOKEN,
         taskId: payload.taskId,
         actionId: payload.actionId,
         decision,
       });
-      if (decision === 'approve' && autoApproveCheckbox && autoApproveCheckbox.checked) {
+      if (decision === 'approve' && autoApproveEnabled) {
         params.set('autoApproveReversible', '1');
       }
       if (textInput) params.set('modifiedText', textInput.value);
       if (rejectInput.value.trim()) params.set('rejectReason', rejectInput.value.trim());
-      if (popoverHost && popoverHost.parentNode) {
-        popoverHost.parentNode.removeChild(popoverHost);
-      }
-      popoverHost = null;
-      activeHitlTaskId = null;
       postBridgeCmd('hitl-resolve', params);
-    };
 
-    const approveBtn = document.createElement('button');
-    approveBtn.type = 'button';
-    approveBtn.textContent = '승인';
-    approveBtn.style.flex = '1';
-    approveBtn.style.padding = '6px';
-    approveBtn.style.borderRadius = '6px';
-    approveBtn.style.border = 'none';
-    approveBtn.style.background = '#2563eb';
-    approveBtn.style.color = '#ffffff';
-    approveBtn.style.cursor = 'pointer';
-    approveBtn.addEventListener('click', () => sendResolve('approve'));
+      const hostToRemove = popoverHost;
+      popoverHost = null;
+      card.classList.add('is-leaving');
+      hitlDismissTimer = setTimeout(() => {
+        hitlDismissTimer = null;
+        if (hostToRemove && hostToRemove.parentNode) {
+          hostToRemove.parentNode.removeChild(hostToRemove);
+        }
+      }, 160);
+    };
 
     const rejectBtn = document.createElement('button');
     rejectBtn.type = 'button';
+    rejectBtn.className = 'glance-hitl-reject-btn';
     rejectBtn.textContent = '거절';
-    rejectBtn.style.flex = '1';
-    rejectBtn.style.padding = '6px';
-    rejectBtn.style.borderRadius = '6px';
-    rejectBtn.style.border = '1px solid rgba(255,255,255,0.2)';
-    rejectBtn.style.background = '#27272a';
-    rejectBtn.style.color = '#ffffff';
-    rejectBtn.style.cursor = 'pointer';
     rejectBtn.addEventListener('click', () => sendResolve('reject'));
 
-    const abortBtn = document.createElement('button');
-    abortBtn.type = 'button';
-    abortBtn.textContent = '긴급 중단';
-    abortBtn.style.flex = '1';
-    abortBtn.style.padding = '6px';
-    abortBtn.style.borderRadius = '6px';
-    abortBtn.style.border = 'none';
-    abortBtn.style.background = '#dc2626';
-    abortBtn.style.color = '#ffffff';
-    abortBtn.style.cursor = 'pointer';
-    abortBtn.addEventListener('click', () => triggerAbort('abort_button'));
+    const approveBtn = document.createElement('button');
+    approveBtn.type = 'button';
+    approveBtn.className = 'glance-hitl-approve-btn';
+    approveBtn.textContent = '승인';
+    approveBtn.addEventListener('click', () => sendResolve('approve'));
 
-    row.appendChild(approveBtn);
     row.appendChild(rejectBtn);
-    row.appendChild(abortBtn);
+    row.appendChild(approveBtn);
     card.appendChild(row);
     shadow.appendChild(card);
     document.documentElement.appendChild(popoverHost);
@@ -867,8 +1192,23 @@
       } else if (tool === 'press_key') {
         const target = findTargetElement(action.aiId) || document.activeElement || document.body;
         const key = String(action.key || 'Enter');
-        target.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));
-        target.dispatchEvent(new KeyboardEvent('keyup', { key, bubbles: true }));
+        const isEnter = key === 'Enter';
+        const keyOpts = isEnter
+          ? { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true, cancelable: true }
+          : { key, bubbles: true, cancelable: true };
+        const downNotCanceled = target.dispatchEvent(new KeyboardEvent('keydown', keyOpts));
+        target.dispatchEvent(new KeyboardEvent('keypress', keyOpts));
+        target.dispatchEvent(new KeyboardEvent('keyup', keyOpts));
+        if (isEnter && downNotCanceled && target instanceof HTMLElement) {
+          const form = target.closest?.('form');
+          if (form) {
+            if (typeof form.requestSubmit === 'function') {
+              form.requestSubmit();
+            } else {
+              form.submit();
+            }
+          }
+        }
         result = { ok: true };
       } else if (tool === 'select_option') {
         const target = findTargetElement(action.aiId);
