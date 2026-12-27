@@ -103,6 +103,9 @@ export function DockWindowApp() {
   const [dockBarWidth, setDockBarWidth] = useState<number>(320);
   const dockBarWidthRef = useRef<number>(320);
   dockBarWidthRef.current = dockBarWidth;
+  const [dockRegionExpanded, setDockRegionExpanded] = useState<boolean>(false);
+  const dockHoverLeaveTimerRef = useRef<number | null>(null);
+  const dockRgnShrinkTimerRef = useRef<number | null>(null);
 
   // ··· 더보기 메뉴와 주소창 복수 자동완성 상호 배타 규칙
   const setDockExpanded = useCallback((next: boolean | ((prev: boolean) => boolean)) => {
@@ -467,7 +470,13 @@ export function DockWindowApp() {
     const sync = () => {
       const rect = el.getBoundingClientRect();
       const hasToasts = toastActiveRef.current;
-      const visible = dockState.dockVisible || dockExpanded || dockMoreOpen || findBarOpen || hasToasts;
+      const visible =
+        dockState.dockVisible ||
+        dockExpanded ||
+        dockMoreOpen ||
+        findBarOpen ||
+        hasToasts ||
+        dockRegionExpanded;
       const effectiveVisible = visible || dockState.dockAutoHide;
       const w = Math.max(300, Math.ceil(rect.width + 96));
       const h = visible ? Math.max(100, Math.ceil(rect.height + 80)) : 12;
@@ -516,6 +525,7 @@ export function DockWindowApp() {
     dockExpanded,
     dockMoreOpen,
     findBarOpen,
+    dockRegionExpanded,
     autocompleteData.list.length,
     dockState.toasts?.length,
     toastActiveForSync,
@@ -552,11 +562,7 @@ export function DockWindowApp() {
         }
         // 2. AI 커맨드바(ai_overlay)가 열려 있으면 찾기 바보다 먼저 닫기
         if (dockState.overlayState && dockState.overlayState !== 'Idle') {
-          void invokeCommand(
-            'ai_set_overlay_window',
-            { mode: 'hidden', opacity: 0 },
-            { suppressAutoFeedback: true },
-          ).catch(() => {});
+          void emitTo('ai_overlay', 'ai:close_overlay', {}).catch(() => {});
           return;
         }
         // 3. 찾기 바
@@ -769,11 +775,66 @@ export function DockWindowApp() {
     [sendMainCommand],
   );
 
-  const handleMouseEnterDock = useCallback(() => {
-    if (dockState.dockAutoHide && !(dockState.dockVisible || dockExpanded || dockMoreOpen || findBarOpen)) {
+  const dockBarShown = dockState.dockVisible || dockExpanded || dockMoreOpen || findBarOpen;
+
+  useEffect(() => {
+    if (dockRgnShrinkTimerRef.current !== null) {
+      window.clearTimeout(dockRgnShrinkTimerRef.current);
+      dockRgnShrinkTimerRef.current = null;
+    }
+    if (dockBarShown) {
+      setDockRegionExpanded(true);
+      return;
+    }
+    if (!dockState.dockAutoHide) {
+      setDockRegionExpanded(false);
+      return;
+    }
+    // 300ms CSS 하강 애니메이션이 끝난 뒤 SetWindowRgn을 트리거 띠 크기로 축소한다.
+    dockRgnShrinkTimerRef.current = window.setTimeout(() => {
+      dockRgnShrinkTimerRef.current = null;
+      setDockRegionExpanded(false);
+    }, 320);
+  }, [dockBarShown, dockState.dockAutoHide]);
+
+  useEffect(() => {
+    return () => {
+      if (dockHoverLeaveTimerRef.current !== null) {
+        window.clearTimeout(dockHoverLeaveTimerRef.current);
+      }
+      if (dockRgnShrinkTimerRef.current !== null) {
+        window.clearTimeout(dockRgnShrinkTimerRef.current);
+      }
+    };
+  }, []);
+
+  const handleHoverEnter = useCallback(() => {
+    if (dockHoverLeaveTimerRef.current !== null) {
+      window.clearTimeout(dockHoverLeaveTimerRef.current);
+      dockHoverLeaveTimerRef.current = null;
+    }
+    if (dockRgnShrinkTimerRef.current !== null) {
+      window.clearTimeout(dockRgnShrinkTimerRef.current);
+      dockRgnShrinkTimerRef.current = null;
+    }
+    if (dockState.dockAutoHide) {
+      setDockRegionExpanded(true);
+    }
+    if (dockState.dockAutoHide && !dockBarShown) {
       sendMainCommand('revealDock');
     }
-  }, [dockState.dockAutoHide, dockState.dockVisible, dockExpanded, dockMoreOpen, findBarOpen, sendMainCommand]);
+  }, [dockState.dockAutoHide, dockBarShown, sendMainCommand]);
+
+  const handleHoverLeave = useCallback(() => {
+    if (!dockState.dockAutoHide || dockExpanded || dockMoreOpen || findBarOpen) return;
+    if (dockHoverLeaveTimerRef.current !== null) {
+      window.clearTimeout(dockHoverLeaveTimerRef.current);
+    }
+    dockHoverLeaveTimerRef.current = window.setTimeout(() => {
+      dockHoverLeaveTimerRef.current = null;
+      sendMainCommand('hideDockNow');
+    }, 200);
+  }, [dockState.dockAutoHide, dockExpanded, dockMoreOpen, findBarOpen, sendMainCommand]);
 
   const activeToasts = dockState.toasts ?? [];
   const latestToast = activeToasts.length > 0 ? activeToasts[activeToasts.length - 1] : null;
@@ -862,18 +923,17 @@ export function DockWindowApp() {
   }, [beginToastExit, displayedToast, sendMainCommand]);
 
   const themeVars = getThemeVars(dockState.darkMode);
-  const dockBarShown = dockState.dockVisible || dockExpanded || dockMoreOpen || findBarOpen;
   const toastStackReservePx = toastActiveForSync ? 54 : 8;
 
   return (
     <div
       data-theme={dockState.darkMode ? 'dark' : 'light'}
       style={{ ...themeVars, background: 'transparent' }}
-      onMouseEnter={handleMouseEnterDock}
+      onMouseEnter={handleHoverEnter}
       onPointerDown={() => {
         void emit('ui:dismiss_ephemeral', { source: 'dock' }).catch(() => {});
       }}
-      className={`w-screen h-screen flex items-end justify-center pb-8 px-8 bg-transparent text-[var(--text-primary)] overflow-hidden select-none ${
+      className={`w-screen h-screen flex items-end justify-center px-8 bg-transparent text-[var(--text-primary)] overflow-hidden select-none ${
         dockState.darkMode ? 'dark' : ''
       }`}
     >
@@ -895,7 +955,7 @@ export function DockWindowApp() {
         <div
           role="status"
           aria-live="polite"
-          style={{ bottom: 0 }}
+          style={{ bottom: 32 }}
           className="pointer-events-none absolute left-1/2 -translate-x-1/2 z-0 flex justify-center w-max max-w-[536px]"
         >
           <div
@@ -942,15 +1002,23 @@ export function DockWindowApp() {
             </div>
           </div>
         </div>
+        {/* 독 본체 + 바닥 투명 호버 브릿지 (pb-8 + 좌우 여유 px-6을 동일 호버 컨테이너로 묶어 바닥 데드존 제거) */}
+        <div
+          onMouseEnter={handleHoverEnter}
+          onMouseLeave={handleHoverLeave}
+          style={{ pointerEvents: dockBarShown ? 'auto' : 'none' }}
+          className="relative z-10 pb-8 px-6 -mx-6"
+        >
         <div
           ref={dockBarRef}
           style={{
-            transform: dockBarShown ? 'translateY(0)' : 'translateY(calc(100% + 16px))',
+            transform: dockBarShown ? 'translateY(0) scale(1)' : 'translateY(calc(100% + 16px)) scale(0.96)',
             opacity: dockBarShown ? 1 : 0,
             pointerEvents: dockBarShown ? 'auto' : 'none',
-            transition: 'transform 260ms var(--ease-spring-out), opacity 180ms ease-out',
+            transition: dockBarShown
+              ? 'transform 380ms cubic-bezier(0.22, 1.12, 0.36, 1), opacity 220ms ease-out'
+              : 'transform 300ms cubic-bezier(0.4, 0, 0.2, 1), opacity 220ms ease-out',
           }}
-          className="relative z-10"
         >
         <FloatingDock
           floatingWindowMode
@@ -1026,6 +1094,7 @@ export function DockWindowApp() {
           suggestionIdx={suggestionIdx}
           tabs={tabCountProxy}
         />
+        </div>
         </div>
       </div>
     </div>

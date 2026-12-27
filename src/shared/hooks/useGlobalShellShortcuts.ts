@@ -200,9 +200,10 @@ export function useGlobalShellShortcuts(opts: UseGlobalShellShortcutsOptions): v
           return;
         }
         if (bindings?.isTauri && bindings?.aiOverlay && useAiOverlayStore.getState().overlayState !== 'Idle') {
-          bindings.aiOverlay.onSetOverlayState('Idle');
           if (isTauriRuntime()) {
             void emitTo('ai_overlay', 'ai:close_overlay', {}).catch(() => {});
+          } else {
+            bindings.aiOverlay.onSetOverlayState('Idle');
           }
           return;
         }
@@ -257,9 +258,14 @@ export function useGlobalShellShortcuts(opts: UseGlobalShellShortcutsOptions): v
         if (key === 'k') {
           e.preventDefault();
           if (bindings?.isTauri && bindings?.aiOverlay) {
-            const nextState =
-              useAiOverlayStore.getState().overlayState === 'Idle' ? 'Launcher' : 'Idle';
-            bindings.aiOverlay.onSetOverlayState(nextState);
+            const isIdle = useAiOverlayStore.getState().overlayState === 'Idle';
+            if (isIdle) {
+              bindings.aiOverlay.onSetOverlayState('Launcher');
+            } else if (isTauriRuntime()) {
+              void emitTo('ai_overlay', 'ai:close_overlay', {}).catch(() => {});
+            } else {
+              bindings.aiOverlay.onSetOverlayState('Idle');
+            }
             return;
           }
           if (aiStage === 'command') {

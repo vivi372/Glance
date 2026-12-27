@@ -98,6 +98,7 @@ export function AiFloatingOverlay({
   const lastExpandedHeightRef = useRef<number>(180);
   const reportScrollRef = useRef<HTMLDivElement | null>(null);
   const isAiBarActive = cmdAiMode || aiStage === 'result';
+  const isNormalCommand = aiStage === 'command' && !isAiBarActive;
 
   useEffect(() => {
     const prev = prevStageForMorphRef.current;
@@ -659,8 +660,14 @@ export function AiFloatingOverlay({
                     }
                   : undefined
               }
-              className="relative p-[1.5px] rounded-xl overflow-visible glance-glass-frost"
+              className={`relative p-[1.5px] rounded-xl overflow-visible glance-glass-frost ${
+                isNormalCommand ? 'glance-cmd-glass-drop' : ''
+              }`}
             >
+              {/* 일반 모드 1회 은빛 유리 광택 스윕 전용 클립 레이어 */}
+              {isNormalCommand && (
+                <div className="absolute inset-0 rounded-xl overflow-hidden pointer-events-none glance-cmd-silver-sweep" />
+              )}
               {/* 800ms 광학 엣지 스윕 전용 클립 레이어 */}
               {isAiBarActive && (
                 <div className="absolute inset-0 rounded-xl overflow-hidden pointer-events-none glance-perimeter-sweep" />

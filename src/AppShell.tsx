@@ -772,7 +772,10 @@ export function AppShell({ bindings }: { bindings?: Unit6PublishingBindings } = 
             setTabSwitcherOpen(true);
           } else if (type === 'revealDock') revealDockNow();
           else if (type === 'scheduleDockHide') scheduleDockHide();
-          else if (type === 'setPinned') {
+          else if (type === 'hideDockNow') {
+            clearTimeout(dockHideTimerRef.current);
+            setDockRevealed(false);
+          } else if (type === 'setPinned') {
             void bd?.onToggleAlwaysOnTop?.(Boolean(payload));
             void bd?.onUpdateSettings?.({ alwaysOnTop: Boolean(payload) });
             setPinned(Boolean(payload));
