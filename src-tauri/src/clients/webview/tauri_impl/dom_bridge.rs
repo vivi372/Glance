@@ -120,7 +120,7 @@ impl TauriWebviewController {
             .map_err(|_| AppError::internal_toast("웹뷰 동작 스크립트를 실행할 수 없습니다."))?;
 
         let wait_ms = if action.tool_name == "wait_for" {
-            action.timeout_ms.unwrap_or(5000).min(20_000) + 500
+            action.timeout_ms.unwrap_or(5000).saturating_add(500)
         } else {
             4600
         };

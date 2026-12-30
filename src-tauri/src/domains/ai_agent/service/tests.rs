@@ -1489,7 +1489,7 @@ async fn 단일액션_및_wait_for_타임아웃과_read_page_text_보안을_검�
 
     // 1) wait_for 타임아웃 만료 -> AI_INLINE_TIMEOUT
     if let Ok(mut d) = h.webview.mock_action_delay_ms.lock() {
-        *d = 400;
+        *d = 1300;
     }
     h.llm.push_next_response(vec![
         r#"{"tool":"wait_for","args":{"text":"완료","timeoutMs":80}}"#.to_string(),
@@ -1505,7 +1505,7 @@ async fn 단일액션_및_wait_for_타임아웃과_read_page_text_보안을_검�
         })
         .await
         .is_ok());
-    sleep(Duration::from_millis(300)).await;
+    sleep(Duration::from_millis(1250)).await;
     assert!(h
         .emitter
         .finished

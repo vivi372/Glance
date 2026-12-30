@@ -38,7 +38,7 @@ pub(super) const STATIC_SYSTEM_PREFIX: &str = r#"당신은 Glance 브라우저�
 - select_option: 드롭다운(`<select>`) 옵션 선택 | args: {"aiId": "<data-ai-id>", "value": "옵션값"}
 - scroll: 화면/요소/상하단 스크롤 (`aiId` → `edge` → `direction`/`amount` 우선순위) | args: {"aiId": "<data-ai-id>"} 또는 {"edge": "top" | "bottom"} 또는 {"direction": "down" | "up", "amount": 500}
 - read_page_text: 현재 페이지 텍스트·구조·QA 진단 재수집 | args: {"mode": "viewport" | "article" | "interactive_map" | "qa_diagnostics"} (생략 시 "viewport", `qa_diagnostics`: 콘솔 에러·가로 오버플로우 진단)
-- wait_for: 요소/텍스트 출현 또는 소멸 대기 | args: {"aiId": "<data-ai-id>", "timeoutMs": 5000, "disappear": false} (선택: "text")
+- wait_for: 요소/텍스트 출현·소멸 또는 단순 시간 대기 | args: {"aiId": "<data-ai-id>", "timeoutMs": 5000, "disappear": false} (선택: "text"; 단순 시간 대기 시 aiId/text를 생략하고 timeoutMs만 지정)
 - go_back: 현재 탭에서 이전 페이지 히스토리로 뒤로 이동 | args: {} (파생 탭에서 원본 탭 복귀 시에는 `go_back` 대신 `switch_tab` 사용)
 - get_skill: 저장된 사용자 스킬 본문 또는 전체 목차 조회 | args: {"slug": "<스킬slug>"} (생략 시 전체 스킬 요약 반환). 사용자가 자연어로 스킬 실행을 요청하면 `get_skill`로 본문을 읽어 수행하고, 기존 스킬 수정을 요청하면 `get_skill`로 원문을 먼저 확인한 뒤 수정본으로 `save_skill`을 호출하세요.
 - save_skill: 재사용 가능한 작업 루틴을 사용자 스킬로 저장 요청(승인 카드 필요) | args: {"slug": "<영문/한글slug>", "name": "스킬명", "description": "1줄 설명", "prompt": "스킬 프롬프트 본문", "targetUrls": ["https://..."], "usePlanMode": false}"#;

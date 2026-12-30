@@ -273,7 +273,7 @@ const TabSwitcherOverlay = ({
         delta > 0 ? Math.min(cur.members.length - 1, prev + 1) : Math.max(0, prev - 1)
       );
     } else {
-      moveHorizontal(delta > 0 ? 1 : -1);
+      moveHorizontal(delta > 0 ? -1 : 1);
     }
     setTimeout(() => {
       wheelLockRef.current = false;

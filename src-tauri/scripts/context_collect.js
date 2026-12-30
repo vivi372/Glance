@@ -942,6 +942,15 @@
         d: 'M 23 25 L 17 25 A 14 14 0 0 1 3 11 L 3 5',
       },
     ];
+    const SVG_NS = 'http://www.w3.org/2000/svg';
+    const mkSvgEl = (tag, attrs) => {
+      const node = document.createElementNS(SVG_NS, tag);
+      for (const [k, v] of Object.entries(attrs)) {
+        node.setAttribute(k, v);
+      }
+      return node;
+    };
+
     for (const cDef of CORNERS) {
       const cEl = document.createElement('div');
       cEl.className = 'glance-cap-corner';
@@ -949,12 +958,25 @@
       cEl.style.cssText = cDef.style;
       cEl.style.cursor = cDef.cursor;
       const gradId = `glance-arc-${cDef.id}`;
-      cEl.innerHTML =
-        `<svg width="28" height="28" viewBox="0 0 28 28" fill="none" style="display:block;pointer-events:none;">` +
-        `<defs><linearGradient id="${gradId}" x1="0%" y1="0%" x2="100%" y2="100%">` +
-        `<stop offset="0%" stop-color="#60a5fa"/><stop offset="52%" stop-color="#38bdf8"/><stop offset="100%" stop-color="#34d399"/>` +
-        `</linearGradient></defs>` +
-        `<path d="${cDef.d}" stroke="url(#${gradId})" stroke-width="4" stroke-linecap="round"/></svg>`;
+      const cSvg = mkSvgEl('svg', { width: '28', height: '28', viewBox: '0 0 28 28', fill: 'none' });
+      cSvg.style.display = 'block';
+      cSvg.style.pointerEvents = 'none';
+      const cDefs = mkSvgEl('defs', {});
+      const cGrad = mkSvgEl('linearGradient', { id: gradId, x1: '0%', y1: '0%', x2: '100%', y2: '100%' });
+      cGrad.appendChild(mkSvgEl('stop', { offset: '0%', 'stop-color': '#60a5fa' }));
+      cGrad.appendChild(mkSvgEl('stop', { offset: '52%', 'stop-color': '#38bdf8' }));
+      cGrad.appendChild(mkSvgEl('stop', { offset: '100%', 'stop-color': '#34d399' }));
+      cDefs.appendChild(cGrad);
+      cSvg.appendChild(cDefs);
+      cSvg.appendChild(
+        mkSvgEl('path', {
+          d: cDef.d,
+          stroke: `url(#${gradId})`,
+          'stroke-width': '4',
+          'stroke-linecap': 'round',
+        }),
+      );
+      cEl.appendChild(cSvg);
       box.appendChild(cEl);
     }
 
@@ -979,27 +1001,30 @@
     const toolbar = document.createElement('div');
     toolbar.className = 'glance-cap-toolbar';
 
-    const makeSvg = (pathsHtml) => {
-      const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-      svg.setAttribute('width', '14');
-      svg.setAttribute('height', '14');
-      svg.setAttribute('viewBox', '0 0 24 24');
-      svg.setAttribute('fill', 'none');
-      svg.setAttribute('stroke', 'currentColor');
-      svg.setAttribute('stroke-width', '2');
-      svg.setAttribute('stroke-linecap', 'round');
-      svg.setAttribute('stroke-linejoin', 'round');
+    const makeSvg = (shapes) => {
+      const svg = mkSvgEl('svg', {
+        width: '14',
+        height: '14',
+        viewBox: '0 0 24 24',
+        fill: 'none',
+        stroke: 'currentColor',
+        'stroke-width': '2',
+        'stroke-linecap': 'round',
+        'stroke-linejoin': 'round',
+      });
       svg.style.display = 'block';
       svg.style.flexShrink = '0';
-      svg.innerHTML = pathsHtml;
+      for (const [tag, attrs] of shapes) {
+        svg.appendChild(mkSvgEl(tag, attrs));
+      }
       return svg;
     };
 
-    const makeBtn = (className, pathsHtml, labelText) => {
+    const makeBtn = (className, shapes, labelText) => {
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = className;
-      btn.appendChild(makeSvg(pathsHtml));
+      btn.appendChild(makeSvg(shapes));
       if (labelText) {
         const sp = document.createElement('span');
         sp.style.display = 'inline-flex';
@@ -1013,24 +1038,34 @@
 
     const copyBtn = makeBtn(
       'glance-cap-btn',
-      '<rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>',
+      [
+        ['rect', { x: '9', y: '9', width: '13', height: '13', rx: '2', ry: '2' }],
+        ['path', { d: 'M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1' }],
+      ],
       '복사',
     );
     const saveBtn = makeBtn(
       'glance-cap-btn',
-      '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/>',
+      [
+        ['path', { d: 'M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4' }],
+        ['polyline', { points: '7 10 12 15 17 10' }],
+        ['line', { x1: '12', y1: '15', x2: '12', y2: '3' }],
+      ],
       '저장',
     );
     const sep = document.createElement('div');
     sep.className = 'glance-cap-sep';
     const aiBtn = makeBtn(
       'glance-cap-btn glance-cap-btn-ai',
-      '<path d="M12 3L14.1 9.9L21 12L14.1 14.1L12 21L9.9 14.1L3 12L9.9 9.9Z"/>',
+      [['path', { d: 'M12 3L14.1 9.9L21 12L14.1 14.1L12 21L9.9 14.1L3 12L9.9 9.9Z' }]],
       'AI',
     );
     const closeBtn = makeBtn(
       'glance-cap-btn glance-cap-btn-close',
-      '<line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>',
+      [
+        ['line', { x1: '18', y1: '6', x2: '6', y2: '18' }],
+        ['line', { x1: '6', y1: '6', x2: '18', y2: '18' }],
+      ],
       '',
     );
 

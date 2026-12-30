@@ -182,14 +182,14 @@
   background: rgba(20, 20, 19, 0.90);
   color: #F4F4F2;
   border-top: 1px solid rgba(255, 255, 255, 0.14);
-  box-shadow: 0 18px 44px rgba(0, 0, 0, 0.36), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.08);
 }
 /* 하단 독·토스트 라이트 모드 고밀도 프로스트 (흰색 웹페이지 위 경계 유지용 외곽 1px 잉크 림 + 상단 하이라이트) */
 .glance-glass-dock-light {
   background: rgba(246, 246, 244, 0.92);
   color: #141413;
   border-top: 1px solid rgba(255, 255, 255, 0.85);
-  box-shadow: 0 18px 44px rgba(20, 20, 19, 0.16), inset 0 0 0 1px rgba(20, 20, 19, 0.10), inset 0 1px 0 rgba(255, 255, 255, 0.72);
+  box-shadow: 0 4px 12px rgba(20, 20, 19, 0.16), inset 0 0 0 1px rgba(20, 20, 19, 0.10), inset 0 1px 0 rgba(255, 255, 255, 0.72);
 }
 
 /* 독립 Overlay Window: Ctrl+K 커맨드 바 & AI 결과 오버레이 (고밀도 프로스트 글래스) */
