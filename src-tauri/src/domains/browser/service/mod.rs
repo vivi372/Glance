@@ -277,12 +277,17 @@ struct PreviewSession {
     url: String,
 }
 
+const MAX_NAV_HISTORY_ENTRIES: usize = 50;
+
 #[derive(Debug, Clone, Default)]
 struct NavHistoryState {
     entries: Vec<String>,
     index: usize,
     pending: Option<HistoryAction>,
+    pending_history_jump: Option<String>,
     user_gesture_at: Option<std::time::Instant>,
+    /// WebView2 네이티브 히스토리와 동기화된 유효 구간 여부(재부팅 복원 및 가상 이동 후에는 `false`).
+    native_synced: bool,
     native_can_go_back: Option<bool>,
     native_can_go_forward: Option<bool>,
 }
@@ -293,10 +298,57 @@ impl NavHistoryState {
             entries: vec![url.to_string()],
             index: 0,
             pending: None,
+            pending_history_jump: None,
             user_gesture_at: None,
+            native_synced: true,
             native_can_go_back: None,
             native_can_go_forward: None,
         }
+    }
+
+    /// DB에 저장된 JSON 스택과 인덱스를 파싱해 재부팅 복원용 상태를 생성한다.
+    fn from_persisted(fallback_url: &str, nav_entries_json: &str, nav_index: i64) -> Self {
+        let parsed = serde_json::from_str::<Vec<String>>(nav_entries_json)
+            .ok()
+            .map(|list| {
+                list.into_iter()
+                    .map(|u| u.trim().to_string())
+                    .filter(|u| !u.is_empty())
+                    .collect::<Vec<_>>()
+            })
+            .filter(|list| !list.is_empty());
+
+        let mut entries = parsed.unwrap_or_else(|| vec![fallback_url.to_string()]);
+        let raw_idx = if nav_index < 0 { 0 } else { nav_index as usize };
+        let index = raw_idx.min(entries.len().saturating_sub(1));
+        let mut state = Self {
+            entries: std::mem::take(&mut entries),
+            index,
+            pending: None,
+            pending_history_jump: None,
+            user_gesture_at: None,
+            native_synced: false,
+            native_can_go_back: None,
+            native_can_go_forward: None,
+        };
+        state.trim_to_max_entries();
+        state
+    }
+
+    fn trim_to_max_entries(&mut self) {
+        if self.entries.len() > MAX_NAV_HISTORY_ENTRIES {
+            let excess = self.entries.len() - MAX_NAV_HISTORY_ENTRIES;
+            self.entries.drain(0..excess);
+            self.index = self.index.saturating_sub(excess);
+        }
+        if !self.entries.is_empty() && self.index >= self.entries.len() {
+            self.index = self.entries.len() - 1;
+        }
+    }
+
+    fn to_persisted(&self) -> (String, i64) {
+        let json = serde_json::to_string(&self.entries).unwrap_or_else(|_| "[]".to_string());
+        (json, self.index as i64)
     }
 
     fn mark_user_gesture(&mut self) {
@@ -304,20 +356,39 @@ impl NavHistoryState {
     }
 
     fn sync_native_history(&mut self, can_go_back: bool, can_go_forward: bool) {
+        if !self.native_synced {
+            return;
+        }
         self.native_can_go_back = Some(can_go_back);
         self.native_can_go_forward = Some(can_go_forward);
     }
 
     fn can_go_back(&self) -> bool {
-        self.native_can_go_back.unwrap_or(self.index > 0)
+        if self.native_synced {
+            self.native_can_go_back.unwrap_or(self.index > 0)
+        } else {
+            self.index > 0
+        }
     }
 
     fn can_go_forward(&self) -> bool {
-        self.native_can_go_forward
-            .unwrap_or(self.index + 1 < self.entries.len())
+        if self.native_synced {
+            self.native_can_go_forward
+                .unwrap_or(self.index + 1 < self.entries.len())
+        } else {
+            self.index + 1 < self.entries.len()
+        }
     }
 
     fn record_navigation_finished(&mut self, url: &str) {
+        // 가상 뒤로/앞으로가기(`navigate`) 도중 유입된 완료 이벤트는 새 방문으로 취급하지 않고 앞으로가기 스택을 보존한다.
+        if self.pending_history_jump.take().is_some() {
+            self.pending = None;
+            if let Some(cur) = self.entries.get_mut(self.index) {
+                *cur = url.to_string();
+            }
+            return;
+        }
         if let Some(step) = self.pending.take() {
             match step {
                 HistoryAction::Back => {
@@ -364,6 +435,7 @@ impl NavHistoryState {
         self.entries.truncate(self.index + 1);
         self.entries.push(url.to_string());
         self.index = self.entries.len().saturating_sub(1);
+        self.trim_to_max_entries();
     }
 }
 
@@ -591,9 +663,15 @@ impl BrowserService {
             .create_tab_with_meta(&resolved, &title, group_id.as_deref(), false, false, false)
             .await?;
         if !is_internal_glance_url(&created.url) {
+            let initial_state = NavHistoryState::with_initial(&created.url);
+            let (entries_json, nav_index) = initial_state.to_persisted();
             if let Ok(mut hist) = self.nav_history.lock() {
-                hist.insert(created.id.clone(), NavHistoryState::with_initial(&created.url));
+                hist.insert(created.id.clone(), initial_state);
             }
+            let _ = self
+                .repo
+                .update_tab_nav_history(&created.id, &entries_json, nav_index)
+                .await;
         }
         if activate.unwrap_or(true) {
             let split_replace_pane = if SPLIT_FEATURE_ENABLED {
@@ -1073,7 +1151,56 @@ impl BrowserService {
             if let Ok(mut guard) = self.opener_tabs.lock() {
                 guard.insert(tab_id.to_string(), opener_tab_id.to_string());
             }
+            if let Ok(handle) = tokio::runtime::Handle::try_current() {
+                let repo = self.repo.clone();
+                let tid = tab_id.to_string();
+                let pid = opener_tab_id.to_string();
+                handle.spawn(async move {
+                    let _ = repo.update_tab_opener(&tid, Some(&pid)).await;
+                });
+            }
         }
+    }
+
+    async fn persist_tab_nav_history(&self, tab_id: &str) {
+        let persisted = self
+            .nav_history
+            .lock()
+            .ok()
+            .and_then(|g| g.get(tab_id).map(NavHistoryState::to_persisted));
+        if let Some((json, idx)) = persisted {
+            let _ = self.repo.update_tab_nav_history(tab_id, &json, idx).await;
+        }
+    }
+
+    /// 가상 뒤로/앞으로가기(`navigate` 기반)를 수행하고 DB·이벤트·스냅샷을 동기화한다.
+    async fn perform_virtual_history_jump(
+        &self,
+        tab_id: &str,
+        target_url: &str,
+        can_go_back: bool,
+        can_go_forward: bool,
+    ) -> AppResult<bool> {
+        self.repo.update_tab_url(tab_id, target_url).await?;
+        self.persist_tab_nav_history(tab_id).await;
+        if is_internal_glance_url(target_url) {
+            self.webview.set_webview_visible(tab_id, false).await?;
+        } else {
+            self.webview.navigate_webview(tab_id, target_url).await?;
+        }
+        let _ = self.sync_active_webview_visibility().await;
+        self.emitter.emit_navigation_updated(NavigationUpdatedEvent {
+            tab_id: tab_id.to_string(),
+            url: target_url.to_string(),
+            title: String::new(),
+            is_loading: !is_internal_glance_url(target_url),
+            can_go_back,
+            can_go_forward,
+            is_translated: None,
+            error_message: None,
+        });
+        self.broadcast_state_snapshot().await;
+        Ok(true)
     }
 
     pub async fn history_action(&self, tab_id: &str, action: HistoryAction) -> AppResult<bool> {
@@ -1113,6 +1240,7 @@ impl BrowserService {
                     if let Ok(mut guard) = self.opener_tabs.lock() {
                         guard.remove(tab_id);
                     }
+                    let _ = self.repo.update_tab_opener(tab_id, None).await;
                     let opener_alive = self.repo.get_tab(&opener_id).await?.is_some();
                     let _ = self.close_tab(tab_id).await;
                     if opener_alive {
@@ -1121,10 +1249,30 @@ impl BrowserService {
                     return Ok(true);
                 }
                 return Ok(false);
-            } else if let Ok(mut hist) = self.nav_history.lock() {
-                if let Some(entry) = hist.get_mut(tab_id) {
-                    entry.pending = Some(HistoryAction::Back);
-                }
+            }
+            let virtual_jump = self
+                .nav_history
+                .lock()
+                .ok()
+                .and_then(|mut hist| {
+                    let entry = hist.get_mut(tab_id)?;
+                    if !entry.native_synced && entry.index > 0 {
+                        entry.index -= 1;
+                        let target = entry.entries.get(entry.index)?.clone();
+                        entry.pending = Some(HistoryAction::Back);
+                        entry.pending_history_jump = Some(target.clone());
+                        entry.native_can_go_back = None;
+                        entry.native_can_go_forward = None;
+                        Some((target, entry.can_go_back(), entry.can_go_forward()))
+                    } else {
+                        entry.pending = Some(HistoryAction::Back);
+                        None
+                    }
+                });
+            if let Some((target_url, back, fwd)) = virtual_jump {
+                return self
+                    .perform_virtual_history_jump(tab_id, &target_url, back, fwd)
+                    .await;
             }
         } else if action == HistoryAction::Forward {
             let can_go_forward = self
@@ -1136,10 +1284,29 @@ impl BrowserService {
             if !can_go_forward {
                 return Ok(false);
             }
-            if let Ok(mut hist) = self.nav_history.lock() {
-                if let Some(entry) = hist.get_mut(tab_id) {
-                    entry.pending = Some(HistoryAction::Forward);
-                }
+            let virtual_jump = self
+                .nav_history
+                .lock()
+                .ok()
+                .and_then(|mut hist| {
+                    let entry = hist.get_mut(tab_id)?;
+                    if !entry.native_synced && entry.index + 1 < entry.entries.len() {
+                        entry.index += 1;
+                        let target = entry.entries.get(entry.index)?.clone();
+                        entry.pending = Some(HistoryAction::Forward);
+                        entry.pending_history_jump = Some(target.clone());
+                        entry.native_can_go_back = None;
+                        entry.native_can_go_forward = None;
+                        Some((target, entry.can_go_back(), entry.can_go_forward()))
+                    } else {
+                        entry.pending = Some(HistoryAction::Forward);
+                        None
+                    }
+                });
+            if let Some((target_url, back, fwd)) = virtual_jump {
+                return self
+                    .perform_virtual_history_jump(tab_id, &target_url, back, fwd)
+                    .await;
             }
         }
         self.webview.history_action(tab_id, action).await?;

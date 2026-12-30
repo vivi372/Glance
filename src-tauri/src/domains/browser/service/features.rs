@@ -25,6 +25,30 @@ impl BrowserService {
     pub async fn restore_session_on_startup(&self) -> AppResult<()> {
         self.repo.restore_session_on_startup().await?;
         let tabs = self.repo.list_tabs().await?;
+        let alive_ids: HashSet<String> = tabs.iter().map(|t| t.id.clone()).collect();
+        if let Ok(mut hist) = self.nav_history.lock() {
+            hist.clear();
+            for tab in &tabs {
+                hist.insert(
+                    tab.id.clone(),
+                    super::NavHistoryState::from_persisted(
+                        &tab.url,
+                        &tab.nav_entries_json,
+                        tab.nav_index,
+                    ),
+                );
+            }
+        }
+        if let Ok(mut openers) = self.opener_tabs.lock() {
+            openers.clear();
+            for tab in &tabs {
+                if let Some(ref pid) = tab.opener_tab_id {
+                    if alive_ids.contains(pid) && pid != &tab.id {
+                        openers.insert(tab.id.clone(), pid.clone());
+                    }
+                }
+            }
+        }
         let active_id = tabs.into_iter().find(|t| t.is_active).map(|t| t.id);
         if let Ok(mut guard) = self.state.lock() {
             guard.active_tab_id = active_id;

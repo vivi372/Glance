@@ -424,6 +424,13 @@ impl TauriWebviewController {
                                                     }
                                                 }
                                             }
+                                            Some("glance-user-gesture") => {
+                                                if let Ok(guard) = hooks_for_wm.read() {
+                                                    if let Some(hooks) = guard.as_ref() {
+                                                        hooks.on_user_gesture(&tab_for_wm);
+                                                    }
+                                                }
+                                            }
                                             Some("glance-page-title") => {
                                                 let title = v
                                                     .get("title")
