@@ -295,7 +295,7 @@ pub(super) async fn run_dom_action_with_limits(
     let ai_id_log = req.ai_id.clone().unwrap_or_else(|| "-".to_string());
     let started = std::time::Instant::now();
     let effective_limit = if req.tool_name == "wait_for" {
-        Duration::from_millis(req.timeout_ms.unwrap_or(5000).max(1))
+        Duration::from_millis(req.timeout_ms.unwrap_or(5000).max(1).saturating_add(1000))
     } else {
         Duration::from_millis(4600).min(remaining_budget.max(Duration::from_millis(1)))
     };

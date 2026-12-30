@@ -869,6 +869,22 @@ pub(super) async fn execute_agent_tool(
                 return Ok(ToolStepOutcome::Aborted);
             };
             if !res.ok {
+                if tool == "wait_for" {
+                    let msg = res
+                        .error
+                        .unwrap_or_else(|| "지정한 화면 상태가 시간 내에 충족되지 않았습니다.".to_string());
+                    deps.emitter.emit_tool_step(AiToolStepEvent {
+                        task_id: task_id.to_string(),
+                        step,
+                        max_steps,
+                        tool_name: tool.to_string(),
+                        status: "timed_out".to_string(),
+                        detail: Some(msg.clone()),
+                    });
+                    return Ok(ToolStepOutcome::Continue(format!(
+                        "{msg} 현재 화면 상태를 확인해 다음 행동을 진행하세요."
+                    )));
+                }
                 return Err(AppError::ai_inline_tool_failed(
                     res.error.unwrap_or_else(|| "화면 동작에 실패했습니다.".to_string()),
                 ));
