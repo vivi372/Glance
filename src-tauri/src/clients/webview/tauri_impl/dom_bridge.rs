@@ -109,7 +109,7 @@ impl TauriWebviewController {
         let req_id = Uuid::new_v4().to_string();
         let (tx, rx) = tokio::sync::oneshot::channel();
         if let Ok(mut guard) = self.pending_dom_actions.write() {
-            guard.insert(req_id.clone(), tx);
+            guard.insert(req_id.clone(), (webview_id.to_string(), tx));
         }
         let action_json = serde_json::to_string(&action)
             .map_err(|_| AppError::internal_toast("동작 요청을 직렬화할 수 없습니다."))?;
@@ -136,6 +136,42 @@ impl TauriWebviewController {
                 ..Default::default()
             }),
             Err(_) => Err(AppError::ai_inline_timeout()),
+        }
+    }
+
+    /// 페이지 내비게이션이 시작되면 대기 중인 해당 탭의 DOM 액션을 정상 완료로 해소한다.
+    pub(super) fn resolve_pending_dom_actions_for_navigation(
+        pending: &std::sync::Arc<
+            std::sync::RwLock<
+                std::collections::HashMap<
+                    String,
+                    (String, tokio::sync::oneshot::Sender<DomActionResult>),
+                >,
+            >,
+        >,
+        tab_id: &str,
+    ) {
+        let matched_keys: Vec<String> = if let Ok(guard) = pending.read() {
+            guard
+                .iter()
+                .filter(|(_, (tid, _))| tid == tab_id)
+                .map(|(k, _)| k.clone())
+                .collect()
+        } else {
+            return;
+        };
+        if matched_keys.is_empty() {
+            return;
+        }
+        if let Ok(mut guard) = pending.write() {
+            for key in matched_keys {
+                if let Some((_, tx)) = guard.remove(&key) {
+                    let _ = tx.send(DomActionResult {
+                        ok: true,
+                        ..Default::default()
+                    });
+                }
+            }
         }
     }
 

@@ -21,6 +21,12 @@ pub struct TabDto {
     pub last_active_at: String,
     pub created_at: String,
     pub updated_at: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub opener_tab_id: Option<String>,
+    #[serde(skip)]
+    pub nav_entries_json: String,
+    #[serde(skip)]
+    pub nav_index: i64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -118,6 +124,9 @@ struct TabRow {
     last_active_at: String,
     created_at: String,
     updated_at: String,
+    opener_tab_id: Option<String>,
+    nav_entries_json: String,
+    nav_index: i64,
 }
 
 impl From<TabRow> for TabDto {
@@ -135,6 +144,9 @@ impl From<TabRow> for TabDto {
             last_active_at: row.last_active_at,
             created_at: row.created_at,
             updated_at: row.updated_at,
+            opener_tab_id: row.opener_tab_id,
+            nav_entries_json: row.nav_entries_json,
+            nav_index: row.nav_index,
         }
     }
 }
@@ -284,7 +296,8 @@ impl BrowserRepository {
     pub async fn list_tabs(&self) -> AppResult<Vec<TabDto>> {
         let rows: Vec<TabRow> = sqlx::query_as(
             "SELECT id, group_id, url, title, order_index, is_active, is_sleeping,
-                    is_pinned, is_muted, last_active_at, created_at, updated_at
+                    is_pinned, is_muted, last_active_at, created_at, updated_at,
+                    opener_tab_id, nav_entries_json, nav_index
              FROM tabs ORDER BY is_pinned DESC, order_index ASC",
         )
         .fetch_all(&self.pool)
@@ -296,7 +309,8 @@ impl BrowserRepository {
     pub async fn get_tab(&self, tab_id: &str) -> AppResult<Option<TabDto>> {
         let row: Option<TabRow> = sqlx::query_as(
             "SELECT id, group_id, url, title, order_index, is_active, is_sleeping,
-                    is_pinned, is_muted, last_active_at, created_at, updated_at
+                    is_pinned, is_muted, last_active_at, created_at, updated_at,
+                    opener_tab_id, nav_entries_json, nav_index
              FROM tabs WHERE id = ?",
         )
         .bind(tab_id)
@@ -681,6 +695,42 @@ impl BrowserRepository {
             .execute(&self.pool)
             .await
             .map_err(|_| AppError::internal_toast("탭 제목을 갱신할 수 없습니다."))?;
+        Ok(())
+    }
+
+    /// 탭의 영속 내비게이션 스택(JSON)과 현재 인덱스를 DB에 저장합니다.
+    pub async fn update_tab_nav_history(
+        &self,
+        tab_id: &str,
+        nav_entries_json: &str,
+        nav_index: i64,
+    ) -> AppResult<()> {
+        let now = Utc::now().to_rfc3339();
+        sqlx::query("UPDATE tabs SET nav_entries_json = ?, nav_index = ?, updated_at = ? WHERE id = ?")
+            .bind(nav_entries_json)
+            .bind(nav_index)
+            .bind(&now)
+            .bind(tab_id)
+            .execute(&self.pool)
+            .await
+            .map_err(|_| AppError::internal_toast("탭 방문 기록을 저장할 수 없습니다."))?;
+        Ok(())
+    }
+
+    /// 파생 탭의 부모 탭 ID(`opener_tab_id`)를 DB에 저장하거나 해제합니다.
+    pub async fn update_tab_opener(
+        &self,
+        tab_id: &str,
+        opener_tab_id: Option<&str>,
+    ) -> AppResult<()> {
+        let now = Utc::now().to_rfc3339();
+        sqlx::query("UPDATE tabs SET opener_tab_id = ?, updated_at = ? WHERE id = ?")
+            .bind(opener_tab_id)
+            .bind(&now)
+            .bind(tab_id)
+            .execute(&self.pool)
+            .await
+            .map_err(|_| AppError::internal_toast("파생 탭 정보를 저장할 수 없습니다."))?;
         Ok(())
     }
 

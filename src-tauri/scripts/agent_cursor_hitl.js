@@ -1034,6 +1034,23 @@
   }
 
   async function executeDomAction(requestId, action) {
+    let sent = false;
+    const sendResult = (resObj) => {
+      if (sent) return;
+      sent = true;
+      window.removeEventListener('pagehide', onUnload);
+      window.removeEventListener('beforeunload', onUnload);
+      const params = new URLSearchParams({
+        token: CTX_TOKEN,
+        requestId: String(requestId || ''),
+        payload: JSON.stringify(resObj),
+      });
+      postBridgeCmd('dom-action-result', params);
+    };
+    const onUnload = () => sendResult({ ok: true });
+    window.addEventListener('pagehide', onUnload, { once: true });
+    window.addEventListener('beforeunload', onUnload, { once: true });
+
     const activeBefore = document.activeElement;
     window.__GLANCE_LAST_DIFF_BASELINE__ = {
       url: window.location.href || '',
@@ -1372,12 +1389,7 @@
       result = { ok: false, error: '화면 동작 실행 중 오류가 발생했습니다.' };
     }
 
-    const params = new URLSearchParams({
-      token: CTX_TOKEN,
-      requestId: String(requestId || ''),
-      payload: JSON.stringify(result),
-    });
-    postBridgeCmd('dom-action-result', params);
+    sendResult(result);
   }
 
   function evaluateDomDiff(requestId, prevJson) {

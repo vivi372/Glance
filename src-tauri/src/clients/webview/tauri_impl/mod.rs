@@ -156,7 +156,7 @@ pub struct TauriWebviewController {
     pub(super) pending_dom_collect:
         Arc<RwLock<HashMap<String, tokio::sync::oneshot::Sender<RawDomContext>>>>,
     pub(super) pending_dom_actions:
-        Arc<RwLock<HashMap<String, tokio::sync::oneshot::Sender<DomActionResult>>>>,
+        Arc<RwLock<HashMap<String, (String, tokio::sync::oneshot::Sender<DomActionResult>)>>>,
     pub(super) pending_dom_diffs:
         Arc<RwLock<HashMap<String, tokio::sync::oneshot::Sender<DomDiffSummary>>>>,
     pub(super) pending_find_results:

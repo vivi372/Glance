@@ -13,7 +13,8 @@ pub(super) struct NavCmdContext {
     pub ctx_token: String,
     pub hooks: Arc<RwLock<Option<Arc<dyn WebviewRuntimeHooks>>>>,
     pub pending_dom: Arc<RwLock<HashMap<String, tokio::sync::oneshot::Sender<RawDomContext>>>>,
-    pub pending_actions: Arc<RwLock<HashMap<String, tokio::sync::oneshot::Sender<DomActionResult>>>>,
+    pub pending_actions:
+        Arc<RwLock<HashMap<String, (String, tokio::sync::oneshot::Sender<DomActionResult>)>>>,
     pub pending_diffs: Arc<RwLock<HashMap<String, tokio::sync::oneshot::Sender<DomDiffSummary>>>>,
 }
 
@@ -101,7 +102,7 @@ pub(super) fn handle_glance_cmd_navigation(nav_url: &Url, ctx: &NavCmdContext) {
             resolve_pending_json(nav_url, &ctx.ctx_token, &ctx.pending_dom);
         }
         Some("dom-action-result") => {
-            resolve_pending_json(nav_url, &ctx.ctx_token, &ctx.pending_actions);
+            resolve_pending_action_json(nav_url, &ctx.ctx_token, &ctx.pending_actions);
         }
         Some("dom-diff-result") => {
             resolve_pending_json(nav_url, &ctx.ctx_token, &ctx.pending_diffs);
@@ -338,6 +339,36 @@ fn resolve_pending_json<T: serde::de::DeserializeOwned>(
         if let Ok(parsed) = serde_json::from_str::<T>(&json_str) {
             if let Ok(mut guard) = pending.write() {
                 if let Some(tx) = guard.remove(&req_id) {
+                    let _ = tx.send(parsed);
+                }
+            }
+        }
+    }
+}
+
+fn resolve_pending_action_json(
+    nav_url: &Url,
+    ctx_token: &str,
+    pending: &Arc<RwLock<HashMap<String, (String, tokio::sync::oneshot::Sender<DomActionResult>)>>>,
+) {
+    let mut token: Option<String> = None;
+    let mut request_id: Option<String> = None;
+    let mut payload: Option<String> = None;
+    for (k, v) in nav_url.query_pairs() {
+        match k.as_ref() {
+            "token" => token = Some(v.into_owned()),
+            "requestId" => request_id = Some(v.into_owned()),
+            "payload" => payload = Some(v.into_owned()),
+            _ => {}
+        }
+    }
+    if token.as_deref() != Some(ctx_token) {
+        return;
+    }
+    if let (Some(req_id), Some(json_str)) = (request_id, payload) {
+        if let Ok(parsed) = serde_json::from_str::<DomActionResult>(&json_str) {
+            if let Ok(mut guard) = pending.write() {
+                if let Some((_, tx)) = guard.remove(&req_id) {
                     let _ = tx.send(parsed);
                 }
             }

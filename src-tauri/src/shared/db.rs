@@ -59,11 +59,44 @@ async fn run_migrations_and_seed(pool: &SqlitePool, trace_id: &str) -> AppResult
             AppError::db_init_failed(e.to_string())
         })?;
 
+    ensure_tabs_nav_history_columns(pool).await.map_err(|e| {
+        log_error(trace_id, "shared::db", &format!("tabs 컬럼 확장 실패: {e}"));
+        AppError::db_init_failed(e.to_string())
+    })?;
+
     seed_default_settings(pool).await.map_err(|e| {
         log_error(trace_id, "shared::db", &format!("시드 삽입 실패: {e}"));
         AppError::db_init_failed(e.to_string())
     })?;
 
+    Ok(())
+}
+
+/// 기존 `tabs` 테이블에 내비게이션 히스토리 및 파생 탭 컬럼이 없으면 무중단으로 추가합니다.
+pub(crate) async fn ensure_tabs_nav_history_columns(pool: &SqlitePool) -> Result<(), sqlx::Error> {
+    let rows: Vec<(i64, String, String, i64, Option<String>, i64)> =
+        sqlx::query_as("PRAGMA table_info(tabs)")
+            .fetch_all(pool)
+            .await?;
+    let existing: std::collections::HashSet<String> =
+        rows.into_iter().map(|(_, name, _, _, _, _)| name).collect();
+
+    let additions = [
+        ("opener_tab_id", "ALTER TABLE tabs ADD COLUMN opener_tab_id TEXT NULL"),
+        (
+            "nav_entries_json",
+            "ALTER TABLE tabs ADD COLUMN nav_entries_json TEXT NOT NULL DEFAULT '[]'",
+        ),
+        (
+            "nav_index",
+            "ALTER TABLE tabs ADD COLUMN nav_index INTEGER NOT NULL DEFAULT 0",
+        ),
+    ];
+    for (col, ddl) in additions {
+        if !existing.contains(col) {
+            sqlx::query(ddl).execute(pool).await?;
+        }
+    }
     Ok(())
 }
 

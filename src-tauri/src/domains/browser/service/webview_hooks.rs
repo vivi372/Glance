@@ -170,19 +170,23 @@ impl WebviewRuntimeHooks for BrowserService {
                 self.emitter.emit_tab_ready_to_reveal(tab_id);
             }
         }
-        let (can_go_back, can_go_forward) = if !is_internal_glance_url(url) && url != "about:blank" {
-            if let Ok(mut hist) = self.nav_history.lock() {
-                let entry = hist
-                    .entry(tab_id.to_string())
-                    .or_insert_with(|| NavHistoryState::with_initial(url));
-                entry.record_navigation_finished(url);
-                (entry.can_go_back(), entry.can_go_forward())
+        let ((can_go_back, can_go_forward), persisted_nav) =
+            if !is_internal_glance_url(url) && url != "about:blank" {
+                if let Ok(mut hist) = self.nav_history.lock() {
+                    let entry = hist
+                        .entry(tab_id.to_string())
+                        .or_insert_with(|| NavHistoryState::with_initial(url));
+                    entry.record_navigation_finished(url);
+                    (
+                        (entry.can_go_back(), entry.can_go_forward()),
+                        Some(entry.to_persisted()),
+                    )
+                } else {
+                    ((false, false), None)
+                }
             } else {
-                (false, false)
-            }
-        } else {
-            (false, false)
-        };
+                ((false, false), None)
+            };
         if tab_id.starts_with("preview-") {
             if url.starts_with("http://") || url.starts_with("https://") {
                 if let Ok(mut hist) = self.nav_history.lock() {
@@ -214,6 +218,11 @@ impl WebviewRuntimeHooks for BrowserService {
         let emitter_snap = Arc::clone(&self.emitter);
         tauri::async_runtime::spawn(async move {
             let _ = repo.update_tab_url_and_title(&tid, &url_owned, None).await;
+            if let Some((entries_json, nav_index)) = persisted_nav {
+                let _ = repo
+                    .update_tab_nav_history(&tid, &entries_json, nav_index)
+                    .await;
+            }
             emit_state_snapshot_from_parts_with_nav(
                 &repo,
                 &state_snap,

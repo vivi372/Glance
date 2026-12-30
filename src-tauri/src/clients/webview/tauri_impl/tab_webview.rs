@@ -158,6 +158,10 @@ impl TauriWebviewController {
                 }
 
                 clear_freeze_buffer(&nav_ctx.tab_id);
+                TauriWebviewController::resolve_pending_dom_actions_for_navigation(
+                    &nav_ctx.pending_actions,
+                    &nav_ctx.tab_id,
+                );
                 if let Ok(mut hosts) = hosts_for_nav.write() {
                     hosts.insert(
                         nav_ctx.tab_id.clone(),
@@ -417,6 +421,13 @@ impl TauriWebviewController {
                                                                 }
                                                             }
                                                         }
+                                                    }
+                                                }
+                                            }
+                                            Some("glance-user-gesture") => {
+                                                if let Ok(guard) = hooks_for_wm.read() {
+                                                    if let Some(hooks) = guard.as_ref() {
+                                                        hooks.on_user_gesture(&tab_for_wm);
                                                     }
                                                 }
                                             }

@@ -1413,3 +1413,200 @@ async fn ai_popup_세션_초기url_상속_재사용_승격_및_닫기_정리가_
         .map(|m| !m.contains_key(&sess.popup_webview_id))
         .unwrap_or(false));
 }
+
+#[tokio::test]
+async fn 기존_tabs_테이블_무중단_마이그레이션과_방문스택_저장복원을_검증한다() {
+    let pool = sqlx::sqlite::SqlitePoolOptions::new()
+        .max_connections(1)
+        .connect("sqlite::memory:")
+        .await
+        .expect("인메모리 DB 생성 실패");
+
+    // 3개 신규 컬럼이 없는 구버전 tabs 테이블 시뮬레이션
+    sqlx::query(
+        "CREATE TABLE tabs (
+            id TEXT PRIMARY KEY,
+            group_id TEXT NULL,
+            url TEXT NOT NULL,
+            title TEXT NOT NULL,
+            order_index INTEGER NOT NULL DEFAULT 0,
+            is_active INTEGER NOT NULL DEFAULT 0,
+            is_sleeping INTEGER NOT NULL DEFAULT 0,
+            is_pinned INTEGER NOT NULL DEFAULT 0,
+            is_muted INTEGER NOT NULL DEFAULT 0,
+            last_active_at TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        )",
+    )
+    .execute(&pool)
+    .await
+    .expect("구버전 tabs 테이블 생성 실패");
+
+    sqlx::query(
+        "INSERT INTO tabs (id, url, title, order_index, is_active, is_sleeping, is_pinned, is_muted, last_active_at, created_at, updated_at)
+         VALUES ('t-old', 'https://legacy.example.com', '구버전', 0, 1, 0, 0, 0, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+    )
+    .execute(&pool)
+    .await
+    .expect("구버전 row 삽입 실패");
+
+    crate::shared::db::ensure_tabs_nav_history_columns(&pool)
+        .await
+        .expect("무중단 마이그레이션 실패");
+    // 중복 실행 시에도 안전해야 함
+    crate::shared::db::ensure_tabs_nav_history_columns(&pool)
+        .await
+        .expect("멱등 마이그레이션 실패");
+
+    let repo = BrowserRepository::new(pool.clone());
+    repo.update_tab_nav_history("t-old", r#"["https://a.com","https://legacy.example.com"]"#, 1)
+        .await
+        .expect("스택 저장 실패");
+
+    let tab = repo.get_tab("t-old").await.expect("조회 실패").expect("탭 없음");
+    assert_eq!(tab.nav_index, 1);
+    assert_eq!(
+        tab.nav_entries_json,
+        r#"["https://a.com","https://legacy.example.com"]"#
+    );
+
+    // 손상 JSON 폴백 검증
+    let fallback = super::NavHistoryState::from_persisted("https://fallback.com", "{broken", 99);
+    assert_eq!(fallback.entries, vec!["https://fallback.com".to_string()]);
+    assert_eq!(fallback.index, 0);
+    assert!(!fallback.native_synced);
+}
+
+#[test]
+fn 방문스택_50개_상한_트리밍과_인덱스_보정을_검증한다() {
+    let mut state = super::NavHistoryState::with_initial("https://example.com/0");
+    for i in 1..=60 {
+        state.mark_user_gesture();
+        state.record_navigation_finished(&format!("https://example.com/{i}"));
+    }
+    assert_eq!(state.entries.len(), 50);
+    assert_eq!(state.entries.first().map(String::as_str), Some("https://example.com/11"));
+    assert_eq!(state.entries.last().map(String::as_str), Some("https://example.com/60"));
+    assert_eq!(state.index, 49);
+
+    // 복원 시에도 50개 초과 데이터 트리밍 + 인덱스 보정 확인
+    let over: Vec<String> = (0..55).map(|i| format!("https://over.example/{i}")).collect();
+    let json = serde_json::to_string(&over).expect("직렬화 실패");
+    let restored = super::NavHistoryState::from_persisted("https://over.example/10", &json, 10);
+    assert_eq!(restored.entries.len(), 50);
+    assert_eq!(restored.entries.first().map(String::as_str), Some("https://over.example/5"));
+    assert_eq!(restored.index, 5);
+}
+
+#[tokio::test]
+async fn 재부팅_복원후_가상_뒤로앞으로가기시_can_go_back_오염없이_스택을_유지한다() {
+    let pool = init_in_memory_pool().await.expect("DB 초기화 실패");
+    let repo = BrowserRepository::new(pool);
+    let tab = repo
+        .create_tab("https://c.example.com", "C", true)
+        .await
+        .expect("탭 생성 실패");
+    repo.update_tab_nav_history(
+        &tab.id,
+        r#"["https://a.example.com","https://b.example.com","https://c.example.com"]"#,
+        2,
+    )
+    .await
+    .expect("스택 저장 실패");
+
+    // 재부팅 시뮬레이션: 새 BrowserService 인스턴스에서 복원
+    let webview = Arc::new(MockWebviewController::default());
+    let emitter = Arc::new(MockBrowserEventEmitter::default());
+    let service = BrowserService::new(
+        repo.clone(),
+        Arc::clone(&webview) as Arc<dyn crate::clients::webview::WebviewController>,
+        Arc::clone(&emitter) as Arc<dyn super::BrowserEventEmitter>,
+    );
+    service.restore_session_on_startup().await.expect("복원 실패");
+
+    // 1) 복원 직후 C(index=2): back=true, forward=false
+    let (_, _, _) = service.get_tabs().await.expect("get_tabs 실패");
+    let (back0, fwd0) = service
+        .nav_history
+        .lock()
+        .map(|g| g.get(&tab.id).map(|h| (h.can_go_back(), h.can_go_forward())))
+        .ok()
+        .flatten()
+        .unwrap_or((false, false));
+    assert!(back0 && !fwd0);
+
+    // 2) C -> B 가상 뒤로가기 (WebView2 native go_back 미호출, navigate 사용)
+    assert_eq!(service.history_action(&tab.id, HistoryAction::Back).await, Ok(true));
+    // WebView2가 잘못된 HistoryChanged(canGoBack=true, canGoForward=false)를 쏴도 무시되어야 함
+    service.on_history_state_changed(&tab.id, true, false);
+    service.on_navigation_finished(&tab.id, "https://b.example.com");
+
+    let (back1, fwd1, idx1, len1) = service
+        .nav_history
+        .lock()
+        .ok()
+        .and_then(|g| g.get(&tab.id).map(|h| (h.can_go_back(), h.can_go_forward(), h.index, h.entries.len())))
+        .unwrap_or((false, false, 99, 0));
+    assert!(back1 && fwd1);
+    assert_eq!(idx1, 1);
+    assert_eq!(len1, 3);
+
+    // 3) B -> A 가상 뒤로가기
+    assert_eq!(service.history_action(&tab.id, HistoryAction::Back).await, Ok(true));
+    service.on_navigation_finished(&tab.id, "https://a.example.com");
+    let (back2, fwd2, idx2) = service
+        .nav_history
+        .lock()
+        .ok()
+        .and_then(|g| g.get(&tab.id).map(|h| (h.can_go_back(), h.can_go_forward(), h.index)))
+        .unwrap_or((true, false, 99));
+    assert!(!back2 && fwd2);
+    assert_eq!(idx2, 0);
+
+    // 4) A -> B -> C 가상 앞으로가기
+    assert_eq!(service.history_action(&tab.id, HistoryAction::Forward).await, Ok(true));
+    service.on_navigation_finished(&tab.id, "https://b.example.com");
+    assert_eq!(service.history_action(&tab.id, HistoryAction::Forward).await, Ok(true));
+    service.on_navigation_finished(&tab.id, "https://c.example.com");
+
+    let (back3, fwd3, idx3) = service
+        .nav_history
+        .lock()
+        .ok()
+        .and_then(|g| g.get(&tab.id).map(|h| (h.can_go_back(), h.can_go_forward(), h.index)))
+        .unwrap_or((false, true, 99));
+    assert!(back3 && !fwd3);
+    assert_eq!(idx3, 2);
+}
+
+#[tokio::test]
+async fn 재부팅_복원시_사라진_부모탭의_opener_tab_id는_안전하게_무시된다() {
+    let pool = init_in_memory_pool().await.expect("DB 초기화 실패");
+    let repo = BrowserRepository::new(pool);
+    let child = repo
+        .create_tab("https://child.example.com", "파생", true)
+        .await
+        .expect("탭 생성 실패");
+    repo.update_tab_opener(&child.id, Some("missing-parent-id"))
+        .await
+        .expect("opener 저장 실패");
+
+    let webview = Arc::new(MockWebviewController::default());
+    let emitter = Arc::new(MockBrowserEventEmitter::default());
+    let service = BrowserService::new(
+        repo.clone(),
+        Arc::clone(&webview) as Arc<dyn crate::clients::webview::WebviewController>,
+        Arc::clone(&emitter) as Arc<dyn super::BrowserEventEmitter>,
+    );
+    service.restore_session_on_startup().await.expect("복원 실패");
+
+    let has_opener = service
+        .opener_tabs
+        .lock()
+        .map(|g| g.contains_key(&child.id))
+        .unwrap_or(true);
+    assert!(!has_opener);
+    assert_eq!(service.history_action(&child.id, HistoryAction::Back).await, Ok(false));
+    assert!(repo.get_tab(&child.id).await.ok().flatten().is_some());
+}
