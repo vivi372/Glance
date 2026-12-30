@@ -1,15 +1,18 @@
 use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::sync::{oneshot, watch};
 
 use super::budget_tracker::TaskBudgetTracker;
 use super::coordinate_mapper::CoordinateMapper;
-use super::pipeline::{find_tab_meta, wait_cancel, PipelineDeps};
+use super::pipeline::{find_tab_meta, resolve_vision_slot, wait_cancel, PipelineDeps};
 use super::{
     emit_status, AiCursorMovedEvent, AiToolStepEvent, ParsedToolCall, TabLineage, DOM_STABILIZE_MS,
 };
+use crate::clients::llm::{ChatPromptMessage, StreamChatInput, StreamFinishReason};
 use crate::clients::webview::{DomActionRequest, FailureKind, HitlCursorCoord};
 use crate::domains::security::service::{ExecutionMode, RiskTier, ToolGateDecision};
+use crate::domains::settings::service::ProviderRole;
 use crate::shared::error::{AppError, AppResult};
 
 pub(super) enum ToolStepOutcome {
@@ -1111,11 +1114,31 @@ pub(super) async fn execute_agent_tool(
                         ),
                     );
                     mapped
-                } else if mapper.viewport_css_w > 0.0 && mapper.viewport_css_h > 0.0 {
-                    HitlCursorCoord {
-                        x: (mapper.viewport_css_w / 2.0).round() as i32,
-                        y: (mapper.viewport_css_h / 2.0).round() as i32,
-                    }
+                } else if !vision_jpeg.is_empty() {
+                    let inferred = infer_vision_click_coord(
+                        deps,
+                        &vision_jpeg,
+                        &target_label,
+                        cap_w,
+                        cap_h,
+                        cancel_rx,
+                    )
+                    .await;
+                    let Some((vx, vy)) = inferred else {
+                        return Ok(ToolStepOutcome::Continue(format!(
+                            "DOM 클릭 및 비전 좌표 탐색 실패({target_label}): 화면을 다시 확인해 다른 요소를 선택하거나 스크롤 후 재시도하세요."
+                        )));
+                    };
+                    let mapped = mapper.vision_img_to_viewport_css(vx, vy);
+                    crate::shared::logger::log_info(
+                        task_id,
+                        "ai_agent::tool_loop",
+                        &format!(
+                            "비전 모델 좌표 추론 dpr={:.2} captureImg={}x{} raw=({},{}) mapped=({},{})",
+                            mapper.dpr, mapper.capture_img_w, mapper.capture_img_h, vx, vy, mapped.x, mapped.y
+                        ),
+                    );
+                    mapped
                 } else {
                     HitlCursorCoord { x: 320, y: 240 }
                 };
@@ -1345,5 +1368,89 @@ pub(super) async fn execute_agent_tool(
         ),
     );
     outcome
+}
+
+/// 비전 스크린샷에서 대상 요소의 클릭 좌표(이미지 픽셀 기준)를 추론한다.
+async fn infer_vision_click_coord(
+    deps: &PipelineDeps,
+    vision_jpeg: &[u8],
+    target_label: &str,
+    cap_w: u32,
+    cap_h: u32,
+    cancel_rx: &mut watch::Receiver<bool>,
+) -> Option<(i32, i32)> {
+    use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
+
+    let Ok(all_cfg) = deps.settings.get_all().await else {
+        return None;
+    };
+    let (role, provider_type, model) = if let Some(slot) = resolve_vision_slot(
+        true,
+        all_cfg.settings.vision_use_same_as_default,
+        &all_cfg.default_provider,
+        &all_cfg.vision_provider,
+        false,
+    ) {
+        slot
+    } else if all_cfg.default_provider.has_api_key {
+        let m = if all_cfg.default_provider.model.trim().is_empty() {
+            all_cfg.default_provider.provider_type.default_model().to_string()
+        } else {
+            all_cfg.default_provider.model.clone()
+        };
+        (ProviderRole::Default, all_cfg.default_provider.provider_type, m)
+    } else {
+        return None;
+    };
+    let Ok(Some(api_key)) = deps.settings.get_slot_secret(role, provider_type).await else {
+        return None;
+    };
+    if api_key.trim().is_empty() {
+        return None;
+    }
+
+    let system_prefix = "당신은 UI 좌표 추출기입니다. 첨부된 스크린샷에서 요청된 요소의 중심 픽셀 좌표를 JSON으로만 반환하세요. 코드펜스나 부가 설명 없이 {\"x\": 숫자, \"y\": 숫자}만 출력하고, 요소를 찾을 수 없으면 {\"found\": false}만 출력하세요.".to_string();
+    let user_msg = format!(
+        "이미지 해상도는 {cap_w}x{cap_h}입니다. 대상 요소 '{target_label}'의 클릭 중심 좌표를 알려주세요."
+    );
+    let input = StreamChatInput {
+        provider_type,
+        model,
+        api_key: Some(api_key),
+        system_prefix,
+        messages: vec![ChatPromptMessage {
+            role: "user".to_string(),
+            content: user_msg,
+        }],
+        vision_jpeg_base64: Some(BASE64.encode(vision_jpeg)),
+    };
+    let acc = Arc::new(Mutex::new(String::new()));
+    let acc_cb = Arc::clone(&acc);
+    let cb = Arc::new(move |delta: &str| {
+        if let Ok(mut g) = acc_cb.lock() {
+            g.push_str(delta);
+        }
+    });
+    let res = deps.llm.stream_chat(&input, cancel_rx.clone(), cb).await;
+    if !matches!(res, Ok(StreamFinishReason::Completed)) {
+        return None;
+    }
+    let raw = acc.lock().ok().map(|g| g.clone()).unwrap_or_default();
+    let trimmed = raw
+        .trim()
+        .trim_start_matches("```json")
+        .trim_start_matches("```")
+        .trim_end_matches("```")
+        .trim();
+    let parsed: serde_json::Value = serde_json::from_str(trimmed).ok()?;
+    if parsed.get("found").and_then(|v| v.as_bool()) == Some(false) {
+        return None;
+    }
+    let x = parsed.get("x").and_then(|v| v.as_f64())?.round() as i32;
+    let y = parsed.get("y").and_then(|v| v.as_f64())?.round() as i32;
+    if x < 0 || y < 0 || (cap_w > 0 && x > cap_w as i32) || (cap_h > 0 && y > cap_h as i32) {
+        return None;
+    }
+    Some((x, y))
 }
 

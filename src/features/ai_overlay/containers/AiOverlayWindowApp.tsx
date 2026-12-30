@@ -596,8 +596,11 @@ export function AiOverlayWindowApp() {
         onAbortTask: () => void aiCommandBar.abortTask(),
         onResetSession: () => void aiCommandBar.resetSession(),
         onGrantSensitiveOverride: (tabId) => {
-          void aiCommandBar.grantSensitiveOverride(tabId).then(() => {
-            void refreshPageProtection(tabId, activeTab.url);
+          void aiCommandBar.grantSensitiveOverride(tabId).then(async (granted) => {
+            await refreshPageProtection(tabId, activeTab.url);
+            if (granted) {
+              await aiCommandBar.retryLastMessage();
+            }
           });
         },
         onSetAutonomousMode: (enabled) => void aiCommandBar.setAutonomousMode(enabled),
