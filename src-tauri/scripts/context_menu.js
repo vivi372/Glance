@@ -559,8 +559,16 @@
     const now = Date.now();
     if (now - lastGesturePingAt < 400) return;
     lastGesturePingAt = now;
-    const img = new Image();
-    img.src = `https://glance-gesture.invalid/?token=${encodeURIComponent(CTX_TOKEN)}&t=${now}`;
+    if (window.chrome && window.chrome.webview && typeof window.chrome.webview.postMessage === 'function') {
+      window.chrome.webview.postMessage(JSON.stringify({
+        type: 'glance-user-gesture',
+        token: CTX_TOKEN,
+        t: now,
+      }));
+    } else {
+      const img = new Image();
+      img.src = `https://glance-gesture.invalid/?token=${encodeURIComponent(CTX_TOKEN)}&t=${now}`;
+    }
   }
   window.addEventListener('pointerdown', notifyUserGesture, true);
   window.addEventListener(

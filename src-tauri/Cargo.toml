@@ -1,6 +1,6 @@
 [package]
 name = "glance"
-version = "0.1.1"
+version = "0.1.2"
 description = "Glance AI Copilot Browser"
 authors = ["Glance Team"]
 edition = "2021"

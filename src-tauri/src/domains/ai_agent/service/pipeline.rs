@@ -57,6 +57,9 @@ pub(super) async fn find_tab_meta(browser: &BrowserService, tab_id: &str) -> App
                     last_active_at: String::new(),
                     created_at: String::new(),
                     updated_at: String::new(),
+                    opener_tab_id: None,
+                    nav_entries_json: "[]".to_string(),
+                    nav_index: 0,
                 }));
             }
         }
