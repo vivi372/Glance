@@ -294,12 +294,11 @@ pub(super) async fn run_dom_action_with_limits(
     let tool_name = req.tool_name.clone();
     let ai_id_log = req.ai_id.clone().unwrap_or_else(|| "-".to_string());
     let started = std::time::Instant::now();
-    let limit_ms = if req.tool_name == "wait_for" {
-        req.timeout_ms.unwrap_or(5000).min(20_000)
+    let effective_limit = if req.tool_name == "wait_for" {
+        Duration::from_millis(req.timeout_ms.unwrap_or(5000).max(1))
     } else {
-        4600
+        Duration::from_millis(4600).min(remaining_budget.max(Duration::from_millis(1)))
     };
-    let effective_limit = Duration::from_millis(limit_ms).min(remaining_budget.max(Duration::from_millis(1)));
     let outcome = tokio::select! {
         _ = wait_cancel(cancel_rx) => Ok(None),
         res = tokio::time::timeout(

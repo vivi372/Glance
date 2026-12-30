@@ -1319,7 +1319,7 @@
           },
         };
       } else if (tool === 'wait_for') {
-        const timeoutMs = Math.min(Number(action.timeoutMs || 5000), 20000);
+        const timeoutMs = Math.max(Number(action.timeoutMs || 5000), 1);
         const start = Date.now();
         const text = action.text ? String(action.text) : '';
         const aiId = action.aiId ? String(action.aiId) : '';

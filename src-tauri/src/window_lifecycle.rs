@@ -37,6 +37,12 @@ pub(crate) fn request_app_exit(app_handle: &AppHandle) {
     if let Some(popup) = app_handle.get_window("ai_popup") {
         let _ = popup.close();
     }
+    for (_, wv) in app_handle.webviews() {
+        if wv.label() != "main" {
+            let _ = wv.close();
+        }
+    }
+    std::thread::sleep(Duration::from_millis(80));
     crate::shared::logger::flush_logger();
     app_handle.exit(0);
 }
@@ -83,7 +89,7 @@ pub(crate) fn handle_window_event(
                                         window.scale_factor(),
                                     ) {
                                         let x = mp.x + ((ms.width as i32 - ds.width as i32) / 2);
-                                        let y = mp.y + ms.height as i32 - ds.height as i32 - (8.0 * scale) as i32;
+                                        let y = mp.y + ms.height as i32 - ds.height as i32;
                                         let _ = dock.set_position(tauri::PhysicalPosition::new(x, y));
                                     }
                                 }
@@ -357,7 +363,7 @@ fn clamp_ai_overlay_to_main(
 }
 
 #[cfg(windows)]
-fn sync_dock_physical_win32(main_raw: isize, dock_raw: isize, fallback_scale: f64) {
+fn sync_dock_physical_win32(main_raw: isize, dock_raw: isize, _fallback_scale: f64) {
     use windows_sys::Win32::Foundation::{POINT, RECT};
     use windows_sys::Win32::Graphics::Gdi::ClientToScreen;
     use windows_sys::Win32::UI::WindowsAndMessaging::{
@@ -388,12 +394,8 @@ fn sync_dock_physical_win32(main_raw: isize, dock_raw: isize, fallback_scale: f6
         let dw = (dr.right - dr.left).max(0);
         let dh = (dr.bottom - dr.top).max(0);
 
-        let dock_scale = ((dw as f64) / 640.0).max(0.5);
-        let effective_scale = if (dw - 640).abs() > 8 { dock_scale } else { fallback_scale };
-        let margin_b = (8.0 * effective_scale).round() as i32;
-
         let x = pt.x + ((cw - dw) / 2);
-        let y = pt.y + ch - dh - margin_b;
+        let y = pt.y + ch - dh;
 
         SetWindowPos(
             dock_raw as _,

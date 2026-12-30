@@ -834,9 +834,6 @@ pub(super) async fn execute_agent_tool(
                     .webview
                     .update_ai_cursor_status(current_tab_id, "로딩 대기 중…", plan_badge)
                     .await;
-                if budget.is_wait_exhausted() {
-                    return Ok(ToolStepOutcome::Continue("대기 예산 소진".to_string()));
-                }
                 budget.enter_wait();
             }
             let req = DomActionRequest {
@@ -853,7 +850,7 @@ pub(super) async fn execute_agent_tool(
                 ..Default::default()
             };
             let action_limit = if tool == "wait_for" {
-                budget.remaining_wait()
+                Duration::from_millis(req.timeout_ms.unwrap_or(5000).max(1))
             } else {
                 Duration::from_secs(60)
             };
@@ -872,9 +869,6 @@ pub(super) async fn execute_agent_tool(
                 return Ok(ToolStepOutcome::Aborted);
             };
             if !res.ok {
-                if tool == "wait_for" && budget.is_wait_exhausted() {
-                    return Ok(ToolStepOutcome::Continue("대기 예산 소진".to_string()));
-                }
                 return Err(AppError::ai_inline_tool_failed(
                     res.error.unwrap_or_else(|| "화면 동작에 실패했습니다.".to_string()),
                 ));

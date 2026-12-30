@@ -70,8 +70,21 @@ pub(super) fn focus_webview_window_programmatic(app_handle: &AppHandle, label: &
 
 const HEADER_HEIGHT_PX: f64 = 28.0;
 
+/// 활성 웹뷰가 HTML5 전체화면(`ContainsFullScreenElement`) 상태인지 추적한다.
+pub(super) static PAGE_FULLSCREEN_ACTIVE: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
 /// 메인 창 최상단 28px 어댑티브 앱 헤더 아래에 자식 웹뷰를 정렬한다.
+/// 전체화면 상태에서는 상단 헤더를 숨기므로 오프셋 보정을 건너뛴다.
 pub(super) fn offset_below_header(bounds: ViewportBounds) -> ViewportBounds {
+    if PAGE_FULLSCREEN_ACTIVE.load(std::sync::atomic::Ordering::Relaxed) {
+        return ViewportBounds {
+            x: bounds.x,
+            y: bounds.y,
+            width: bounds.width.max(1.0),
+            height: bounds.height.max(1.0),
+        };
+    }
     let y = if bounds.y < HEADER_HEIGHT_PX {
         HEADER_HEIGHT_PX
     } else {

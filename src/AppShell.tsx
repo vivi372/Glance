@@ -201,6 +201,8 @@ export function AppShell({ bindings }: { bindings?: Unit6PublishingBindings } = 
   const darkMode = resolvedTheme === 'dark';
   const dockAutoHide = settings.dockAutoHide;
   const pinned = settings.alwaysOnTop;
+  const settingsHydrated = useSettingsStore((s) => s.hasHydrated);
+  const [pageFullscreen, setPageFullscreen] = useState(false);
   const primaryProvider = defaultProvider.model;
   const apiConfigured = defaultProvider.hasApiKey;
 
@@ -289,6 +291,7 @@ export function AppShell({ bindings }: { bindings?: Unit6PublishingBindings } = 
     setSelectionPopup(null);
     setContextMenu(null);
     setProtectedOneTimeAllowed(false);
+    setPageFullscreen(false);
   }, [activeTabId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
@@ -590,11 +593,13 @@ export function AppShell({ bindings }: { bindings?: Unit6PublishingBindings } = 
     dockMoreOpen,
     setDockMoreOpen,
     onOpenSplitPicker: handleOpenSplitPicker,
+    pageFullscreen,
   });
 
   const isTauriEnv = Boolean(bindings?.isTauri) && isTauriRuntime();
   const prevDockAutoHideRef = useRef<boolean | null>(null);
   useEffect(() => {
+    if (!settingsHydrated) return;
     if (prevDockAutoHideRef.current === null) {
       prevDockAutoHideRef.current = dockAutoHide;
       return;
@@ -603,7 +608,7 @@ export function AppShell({ bindings }: { bindings?: Unit6PublishingBindings } = 
       prevDockAutoHideRef.current = dockAutoHide;
       showToast(dockAutoHide ? '하단 독 자동 숨김을 켰습니다.' : '하단 독 자동 숨김을 껐습니다.');
     }
-  }, [dockAutoHide, showToast]);
+  }, [dockAutoHide, settingsHydrated, showToast]);
 
   useEffect(() => {
     if ((!miniPreview && !readerTabId && !tabSwitcherOpen) || !bindings?.onGetTabThumbnails) return;
@@ -659,6 +664,7 @@ export function AppShell({ bindings }: { bindings?: Unit6PublishingBindings } = 
       darkMode,
       dockAutoHide,
       dockVisible,
+      pageFullscreen,
       activeDownload: activeDownload ?? null,
       dockDownloadProgress: dockDownloadProgress ?? null,
       hasUnreadCompletedDownload: Boolean(hasUnreadCompletedDownload),
@@ -674,6 +680,7 @@ export function AppShell({ bindings }: { bindings?: Unit6PublishingBindings } = 
     darkMode,
     dockAutoHide,
     dockVisible,
+    pageFullscreen,
     activeDownload,
     isLoadingPage,
     shellToast,
@@ -691,6 +698,7 @@ export function AppShell({ bindings }: { bindings?: Unit6PublishingBindings } = 
     browserActions,
     bindings,
     dockVisible,
+    pageFullscreen,
     activeTabId,
     tabsLen: tabs.length,
     splitTabId,
@@ -713,6 +721,7 @@ export function AppShell({ bindings }: { bindings?: Unit6PublishingBindings } = 
     browserActions,
     bindings,
     dockVisible,
+    pageFullscreen,
     activeTabId,
     tabsLen: tabs.length,
     splitTabId,
@@ -814,6 +823,7 @@ export function AppShell({ bindings }: { bindings?: Unit6PublishingBindings } = 
           darkMode: cur.darkMode,
           dockAutoHide: cur.dockAutoHide,
           dockVisible: cur.dockVisible,
+          pageFullscreen: cur.pageFullscreen,
           activeDownload: cur.activeDownload ?? null,
           dockDownloadProgress: cur.dockDownloadProgress ?? null,
           hasUnreadCompletedDownload: Boolean(cur.hasUnreadCompletedDownload),
@@ -861,6 +871,7 @@ export function AppShell({ bindings }: { bindings?: Unit6PublishingBindings } = 
     if (!isTauriEnv) return;
     let cancelled = false;
     let unlistenTheme: (() => void) | undefined;
+    let unlistenFullscreen: (() => void) | undefined;
     void (async () => {
       unlistenTheme = await listen<{ resolvedTheme: 'light' | 'dark' }>(
         'settings:resolved_theme_changed',
@@ -871,10 +882,18 @@ export function AppShell({ bindings }: { bindings?: Unit6PublishingBindings } = 
           document.documentElement.setAttribute('data-theme', isDark ? 'dark' : 'light');
         },
       );
+      unlistenFullscreen = await listen<{ tabId?: string; fullscreen?: boolean }>(
+        'browser:fullscreen_changed',
+        (event) => {
+          if (cancelled) return;
+          setPageFullscreen(Boolean(event.payload?.fullscreen));
+        },
+      );
     })();
     return () => {
       cancelled = true;
       unlistenTheme?.();
+      unlistenFullscreen?.();
     };
   }, [isTauriEnv, setResolvedTheme]);
 
@@ -980,19 +999,21 @@ export function AppShell({ bindings }: { bindings?: Unit6PublishingBindings } = 
       style={{ ...themeVars, fontFamily: '"Pretendard Variable", "Inter", -apple-system, sans-serif' }}
       onClick={handleShellRootClick}
       onPointerDown={handleShellPointerDown}
-      className="h-screen w-screen pt-[28px] overflow-hidden flex flex-col bg-[var(--bg-frame)] text-[var(--text-primary)] select-none"
+      className={`h-screen w-screen ${pageFullscreen ? '' : 'pt-[28px] '}overflow-hidden flex flex-col bg-[var(--bg-frame)] text-[var(--text-primary)] select-none`}
     >
-      <AdaptiveAppHeader
-        themeColor={activeTabThemeColor}
-        darkMode={darkMode}
-        isInternalPage={isActiveInternalPage}
-        alwaysOnTop={pinned}
-        onUnpinAlwaysOnTop={() => {
-          void bindings?.onToggleAlwaysOnTop?.(false);
-          void bindings?.onUpdateSettings?.({ alwaysOnTop: false });
-          setPinned(false);
-        }}
-      />
+      {!pageFullscreen && (
+        <AdaptiveAppHeader
+          themeColor={activeTabThemeColor}
+          darkMode={darkMode}
+          isInternalPage={isActiveInternalPage}
+          alwaysOnTop={pinned}
+          onUnpinAlwaysOnTop={() => {
+            void bindings?.onToggleAlwaysOnTop?.(false);
+            void bindings?.onUpdateSettings?.({ alwaysOnTop: false });
+            setPinned(false);
+          }}
+        />
+      )}
       {activeBoostCss && <style>{activeBoostCss}</style>}
 
       {!isTauriEnv &&
@@ -1064,7 +1085,7 @@ export function AppShell({ bindings }: { bindings?: Unit6PublishingBindings } = 
           />
         )}
 
-        {dockAutoHide && !tabSwitcherOpen && (
+        {dockAutoHide && !tabSwitcherOpen && !pageFullscreen && (
           <div
             data-testid="dock-reveal-hotspot"
             onMouseEnter={revealDockNow}

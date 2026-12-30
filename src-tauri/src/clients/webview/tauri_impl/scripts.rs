@@ -20,6 +20,43 @@ pub(super) const YOUTUBE_ADBLOCK_SCRIPT: &str = r#"(() => {
     return;
   }
 
+  // 유튜브 영화관 모드(wide=1) 세션 쿠키 영속화: 재부팅 후에도 localStorage 백업으로 복원한다.
+  try {
+    const YT_WIDE_KEY = '__glance_yt_wide';
+    const hasWideCookie = () => /(?:^|;\s*)wide=1(?:;|$)/.test(document.cookie || '');
+    const persistWideCookie = (enabled) => {
+      try {
+        if (enabled) {
+          localStorage.setItem(YT_WIDE_KEY, '1');
+          document.cookie = 'wide=1; path=/; domain=.youtube.com; max-age=31536000; SameSite=Lax';
+        } else {
+          localStorage.setItem(YT_WIDE_KEY, '0');
+          document.cookie = 'wide=0; path=/; domain=.youtube.com; max-age=0; SameSite=Lax';
+        }
+      } catch (_) {}
+    };
+    if (localStorage.getItem(YT_WIDE_KEY) === '1' && !hasWideCookie()) {
+      document.cookie = 'wide=1; path=/; domain=.youtube.com; max-age=31536000; SameSite=Lax';
+    }
+    const syncTheaterState = () => {
+      try {
+        const flexy = document.querySelector('ytd-watch-flexy');
+        if (flexy) {
+          persistWideCookie(flexy.hasAttribute('theater'));
+        } else if (hasWideCookie()) {
+          persistWideCookie(true);
+        }
+      } catch (_) {}
+    };
+    window.addEventListener('click', (ev) => {
+      const target = ev.target && ev.target.closest ? ev.target.closest('.ytp-size-button') : null;
+      if (target) {
+        setTimeout(syncTheaterState, 120);
+      }
+    }, true);
+    window.addEventListener('yt-navigate-finish', () => setTimeout(syncTheaterState, 200), true);
+  } catch (_) {}
+
   if (typeof window.__GLANCE_ADBLOCK_ACTIVE__ === 'undefined') {
     window.__GLANCE_ADBLOCK_ACTIVE__ = true;
   }

@@ -354,7 +354,6 @@ export function useGlobalShellShortcuts(opts: UseGlobalShellShortcutsOptions): v
           void bindings?.onSetZoom?.(activeTabId, 1.0);
         } else if (key === 'tab' && !tabSwitcherOpen) {
           e.preventDefault();
-          revealDockNow();
           setSwitcherViaCtrlTab(true);
           setTabSwitcherOpen(true);
         }

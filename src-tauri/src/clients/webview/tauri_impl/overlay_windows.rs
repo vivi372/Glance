@@ -405,7 +405,7 @@ impl TauriWebviewController {
                 let canvas_pw = (DOCK_CANVAS_W * scale).round() as i32;
                 let canvas_ph = (DOCK_CANVAS_H * scale).round() as i32;
                 let tx = main_pos.x + ((main_size.width as i32 - canvas_pw) / 2);
-                let ty = main_pos.y + main_size.height as i32 - canvas_ph - (8.0 * scale) as i32;
+                let ty = main_pos.y + main_size.height as i32 - canvas_ph;
                 let need_pos = !was_visible
                     || dock
                         .outer_position()
@@ -493,7 +493,7 @@ impl TauriWebviewController {
                 let canvas_pw = (DOCK_CANVAS_W * scale).round() as i32;
                 let canvas_ph = (DOCK_CANVAS_H * scale).round() as i32;
                 let tx = main_pos.x + ((main_size.width as i32 - canvas_pw) / 2);
-                let ty = main_pos.y + main_size.height as i32 - canvas_ph - (8.0 * scale) as i32;
+                let ty = main_pos.y + main_size.height as i32 - canvas_ph;
                 let need_pos = !was_visible
                     || dock
                         .outer_position()

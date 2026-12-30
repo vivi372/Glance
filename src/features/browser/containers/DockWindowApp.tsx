@@ -40,6 +40,7 @@ export interface DockSyncPayload {
   darkMode: boolean;
   dockAutoHide: boolean;
   dockVisible: boolean;
+  pageFullscreen?: boolean;
   activeDownload: any;
   dockDownloadProgress?: number | null;
   hasUnreadCompletedDownload?: boolean;
@@ -73,6 +74,7 @@ export function DockWindowApp() {
     darkMode: false,
     dockAutoHide: false,
     dockVisible: true,
+    pageFullscreen: false,
     activeDownload: null,
     isLoadingPage: false,
     translatedByTab: {},
@@ -477,7 +479,7 @@ export function DockWindowApp() {
         findBarOpen ||
         hasToasts ||
         dockRegionExpanded;
-      const effectiveVisible = visible || dockState.dockAutoHide;
+      const effectiveVisible = !dockState.pageFullscreen && (visible || dockState.dockAutoHide);
       const w = Math.max(300, Math.ceil(rect.width + 96));
       const h = visible ? Math.max(100, Math.ceil(rect.height + 80)) : 12;
       const prev = lastDockSyncRef.current;
@@ -522,6 +524,7 @@ export function DockWindowApp() {
   }, [
     dockState.dockVisible,
     dockState.dockAutoHide,
+    dockState.pageFullscreen,
     dockExpanded,
     dockMoreOpen,
     findBarOpen,
@@ -955,7 +958,7 @@ export function DockWindowApp() {
         <div
           role="status"
           aria-live="polite"
-          style={{ bottom: 32 }}
+          style={{ bottom: 12 }}
           className="pointer-events-none absolute left-1/2 -translate-x-1/2 z-0 flex justify-center w-max max-w-[536px]"
         >
           <div
@@ -1002,12 +1005,12 @@ export function DockWindowApp() {
             </div>
           </div>
         </div>
-        {/* 독 본체 + 바닥 투명 호버 브릿지 (pb-8 + 좌우 여유 px-6을 동일 호버 컨테이너로 묶어 바닥 데드존 제거) */}
+        {/* 독 본체 + 바닥 투명 호버 브릿지 (pb-3 + 좌우 여유 px-6을 동일 호버 컨테이너로 묶어 바닥 데드존 제거) */}
         <div
           onMouseEnter={handleHoverEnter}
           onMouseLeave={handleHoverLeave}
           style={{ pointerEvents: dockBarShown ? 'auto' : 'none' }}
-          className="relative z-10 pb-8 px-6 -mx-6"
+          className="relative z-10 pb-3 px-6 -mx-6"
         >
         <div
           ref={dockBarRef}

@@ -138,6 +138,8 @@ impl TauriWebviewController {
         let tab_for_wm = webview_id.to_string();
         let app_wv2 = self.app_handle.clone();
         let tab_wv2 = webview_id.to_string();
+        let app_for_fs = self.app_handle.clone();
+        let tab_for_fs = webview_id.to_string();
         let hooks_for_hist = Arc::clone(&self.hooks);
         let tab_for_hist = webview_id.to_string();
         let hooks_for_nav_done = Arc::clone(&self.hooks);
@@ -198,8 +200,17 @@ impl TauriWebviewController {
     if (window.__GLANCE_LAST_TITLE__ === t && window.__GLANCE_LAST_URL__ === window.location.href) return;
     window.__GLANCE_LAST_TITLE__ = t;
     window.__GLANCE_LAST_URL__ = window.location.href;
-    var img = new Image();
-    img.src = 'https://glance-title.invalid/?token=' + encodeURIComponent(tok) + '&title=' + encodeURIComponent(t) + '&url=' + encodeURIComponent(window.location.href);
+    if (window.chrome && window.chrome.webview && typeof window.chrome.webview.postMessage === 'function') {{
+      window.chrome.webview.postMessage(JSON.stringify({{
+        type: 'glance-page-title',
+        token: tok,
+        title: t,
+        url: window.location.href
+      }}));
+    }} else {{
+      var img = new Image();
+      img.src = 'https://glance-title.invalid/?token=' + encodeURIComponent(tok) + '&title=' + encodeURIComponent(t) + '&url=' + encodeURIComponent(window.location.href);
+    }}
   }};
   send();
   if (!window.__GLANCE_TITLE_OBS__) {{
@@ -287,7 +298,8 @@ impl TauriWebviewController {
                     ICoreWebView2WebMessageReceivedEventArgs,
                 };
                 use webview2_com::{
-                    take_pwstr, HistoryChangedEventHandler, NavigationCompletedEventHandler,
+                    take_pwstr, ContainsFullScreenElementChangedEventHandler,
+                    HistoryChangedEventHandler, NavigationCompletedEventHandler,
                     NewWindowRequestedEventHandler, WebMessageReceivedEventHandler,
                 };
                 use windows_core::{IUnknown, BOOL, PWSTR};
@@ -404,6 +416,28 @@ impl TauriWebviewController {
                                                                     let _ = tx.send(parsed);
                                                                 }
                                                             }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                            Some("glance-page-title") => {
+                                                let title = v
+                                                    .get("title")
+                                                    .and_then(|t| t.as_str())
+                                                    .unwrap_or("")
+                                                    .trim();
+                                                let page_url = v
+                                                    .get("url")
+                                                    .and_then(|u| u.as_str())
+                                                    .unwrap_or("");
+                                                if !title.is_empty() {
+                                                    if let Ok(guard) = hooks_for_wm.read() {
+                                                        if let Some(hooks) = guard.as_ref() {
+                                                            hooks.on_page_title_updated(
+                                                                &tab_for_wm,
+                                                                page_url,
+                                                                title,
+                                                            );
                                                         }
                                                     }
                                                 }
@@ -765,6 +799,44 @@ impl TauriWebviewController {
                         },
                     ));
                     let _ = core.add_NewWindowRequested(&handler, &mut token);
+
+                    if !is_ai_popup && !tab_for_fs.starts_with("preview-") {
+                        let mut fs_token: i64 = 0;
+                        let core_for_fs = core.clone();
+                        let fs_handler = ContainsFullScreenElementChangedEventHandler::create(
+                            Box::new(move |_sender, _args: Option<IUnknown>| {
+                                let mut is_full = BOOL(0);
+                                let _ = core_for_fs.ContainsFullScreenElement(&mut is_full);
+                                let fullscreen = is_full.as_bool();
+                                super::PAGE_FULLSCREEN_ACTIVE
+                                    .store(fullscreen, std::sync::atomic::Ordering::Relaxed);
+                                if let Some(main_win) = app_for_fs.get_webview_window("main") {
+                                    let _ = main_win.set_fullscreen(fullscreen);
+                                    if fullscreen {
+                                        if let (Ok(sz), Ok(scale), Some(wv)) = (
+                                            main_win.inner_size(),
+                                            main_win.scale_factor(),
+                                            app_for_fs.get_webview(&tab_for_fs),
+                                        ) {
+                                            let lw = (sz.width as f64 / scale).max(1.0);
+                                            let lh = (sz.height as f64 / scale).max(1.0);
+                                            let _ = wv.set_position(LogicalPosition::new(0.0, 0.0));
+                                            let _ = wv.set_size(LogicalSize::new(lw, lh));
+                                        }
+                                    }
+                                }
+                                let _ = app_for_fs.emit(
+                                    "browser:fullscreen_changed",
+                                    serde_json::json!({
+                                        "tabId": tab_for_fs,
+                                        "fullscreen": fullscreen,
+                                    }),
+                                );
+                                Ok(())
+                            }),
+                        );
+                        let _ = core.add_ContainsFullScreenElementChanged(&fs_handler, &mut fs_token);
+                    }
                 }
             });
         }

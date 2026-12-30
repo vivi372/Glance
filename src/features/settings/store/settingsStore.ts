@@ -9,6 +9,7 @@ import type {
 } from '../../../shared/types/ipc';
 
 export interface SettingsState {
+  hasHydrated: boolean;
   settings: AppSettingsDto;
   resolvedTheme: ResolvedTheme;
   defaultProvider: ProviderConfigDto;
@@ -77,6 +78,7 @@ export const DEFAULT_VISION_SLOT: ProviderConfigDto = {
 };
 
 export const useSettingsStore = create<SettingsState>((set) => ({
+  hasHydrated: false,
   settings: DEFAULT_APP_SETTINGS,
   resolvedTheme: 'light',
   defaultProvider: DEFAULT_PROVIDER_SLOT,
@@ -88,7 +90,7 @@ export const useSettingsStore = create<SettingsState>((set) => ({
   isSavingProvider: false,
 
   hydrateSettings: (settings, resolvedTheme, defaultProvider, visionProvider) =>
-    set({ settings, resolvedTheme, defaultProvider, visionProvider }),
+    set({ hasHydrated: true, settings, resolvedTheme, defaultProvider, visionProvider }),
 
   applySettingsUpdate: (settings, resolvedTheme) => set({ settings, resolvedTheme }),
 
@@ -101,6 +103,7 @@ export const useSettingsStore = create<SettingsState>((set) => ({
 
   reset: () =>
     set({
+      hasHydrated: false,
       settings: DEFAULT_APP_SETTINGS,
       resolvedTheme: 'light',
       defaultProvider: DEFAULT_PROVIDER_SLOT,

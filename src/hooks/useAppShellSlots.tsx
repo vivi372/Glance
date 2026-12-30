@@ -38,6 +38,7 @@ export function useAppShellSlots(
     dockMoreOpen: boolean;
     setDockMoreOpen: (v: boolean) => void;
     onOpenSplitPicker?: (pane: 'left' | 'right') => void;
+    pageFullscreen?: boolean;
   },
 ) {
   const {
@@ -54,6 +55,7 @@ export function useAppShellSlots(
     dockMoreOpen,
     setDockMoreOpen,
     onOpenSplitPicker,
+    pageFullscreen = false,
   } = opts;
 
   const readerTabId = useBrowserStore((s) => s.readerTabId);
@@ -422,7 +424,10 @@ export function useAppShellSlots(
 
   const themeVars = getThemeVars(darkMode);
   const dockVisible =
-    !tabSwitcherOpen && !miniPreview && (!dockAutoHide || dockRevealed || dockExpanded || dockMoreOpen);
+    !pageFullscreen &&
+    !tabSwitcherOpen &&
+    !miniPreview &&
+    (!dockAutoHide || dockRevealed || dockExpanded || dockMoreOpen);
   const activeBoostCss = useMemo(
     () =>
       boosts
