@@ -808,16 +808,15 @@ impl TauriWebviewController {
                                 let mut is_full = BOOL(0);
                                 let _ = core_for_fs.ContainsFullScreenElement(&mut is_full);
                                 let fullscreen = is_full.as_bool();
-                                super::PAGE_FULLSCREEN_ACTIVE
-                                    .store(fullscreen, std::sync::atomic::Ordering::Relaxed);
-                                if let Some(main_win) = app_for_fs.get_webview_window("main") {
-                                    let _ = main_win.set_fullscreen(fullscreen);
-                                    if fullscreen {
-                                        if let (Ok(sz), Ok(scale), Some(wv)) = (
-                                            main_win.inner_size(),
-                                            main_win.scale_factor(),
-                                            app_for_fs.get_webview(&tab_for_fs),
-                                        ) {
+                                super::update_page_fullscreen(&app_for_fs, &tab_for_fs, fullscreen);
+                                if fullscreen {
+                                    if let (Some(main_win), Some(wv)) = (
+                                        app_for_fs.get_webview_window("main"),
+                                        app_for_fs.get_webview(&tab_for_fs),
+                                    ) {
+                                        if let (Ok(sz), Ok(scale)) =
+                                            (main_win.inner_size(), main_win.scale_factor())
+                                        {
                                             let lw = (sz.width as f64 / scale).max(1.0);
                                             let lh = (sz.height as f64 / scale).max(1.0);
                                             let _ = wv.set_position(LogicalPosition::new(0.0, 0.0));
@@ -825,13 +824,6 @@ impl TauriWebviewController {
                                         }
                                     }
                                 }
-                                let _ = app_for_fs.emit(
-                                    "browser:fullscreen_changed",
-                                    serde_json::json!({
-                                        "tabId": tab_for_fs,
-                                        "fullscreen": fullscreen,
-                                    }),
-                                );
                                 Ok(())
                             }),
                         );

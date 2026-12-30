@@ -73,6 +73,53 @@ const HEADER_HEIGHT_PX: f64 = 28.0;
 /// 활성 웹뷰가 HTML5 전체화면(`ContainsFullScreenElement`) 상태인지 추적한다.
 pub(super) static PAGE_FULLSCREEN_ACTIVE: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
+static PAGE_FULLSCREEN_TAB_ID: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+/// HTML5 전체화면 상태를 단일 진실 원천으로 갱신하고 `main` 창과 프론트에 동기화한다.
+pub(super) fn update_page_fullscreen(app_handle: &AppHandle, tab_id: &str, fullscreen: bool) {
+    PAGE_FULLSCREEN_ACTIVE.store(fullscreen, std::sync::atomic::Ordering::Relaxed);
+    if let Ok(mut guard) = PAGE_FULLSCREEN_TAB_ID.lock() {
+        *guard = if fullscreen {
+            Some(tab_id.to_string())
+        } else {
+            None
+        };
+    }
+    if let Some(main_win) = app_handle.get_webview_window("main") {
+        let _ = main_win.set_fullscreen(fullscreen);
+    }
+    let _ = app_handle.emit(
+        "browser:fullscreen_changed",
+        serde_json::json!({
+            "tabId": tab_id,
+            "fullscreen": fullscreen,
+        }),
+    );
+}
+
+/// 지정된 탭이 현재 전체화면 소유 탭이면 전체화면을 대칭 해제한다.
+pub(super) fn clear_page_fullscreen_if_tab(app_handle: &AppHandle, tab_id: &str) {
+    let should_clear = PAGE_FULLSCREEN_TAB_ID
+        .lock()
+        .ok()
+        .is_some_and(|g| g.as_deref() == Some(tab_id));
+    if should_clear {
+        update_page_fullscreen(app_handle, tab_id, false);
+    }
+}
+
+/// 유지 목록(`keep_ids`)에 전체화면 소유 탭이 없으면 전체화면을 대칭 해제한다.
+pub(super) fn clear_page_fullscreen_unless_in(app_handle: &AppHandle, keep_ids: &[String]) {
+    let fs_tab = PAGE_FULLSCREEN_TAB_ID
+        .lock()
+        .ok()
+        .and_then(|g| g.clone());
+    if let Some(tid) = fs_tab {
+        if !keep_ids.iter().any(|k| k == &tid) {
+            update_page_fullscreen(app_handle, &tid, false);
+        }
+    }
+}
 
 /// 메인 창 최상단 28px 어댑티브 앱 헤더 아래에 자식 웹뷰를 정렬한다.
 /// 전체화면 상태에서는 상단 헤더를 숨기므로 오프셋 보정을 건너뛴다.

@@ -69,6 +69,7 @@ export interface BrowserState {
   findBarOpen: boolean;
   findQuery: string;
   isLoadingPage: boolean;
+  pageFullscreen: boolean;
 
   hydrateTabs: (tabs: TabDto[], groups: TabGroupDto[], splitState?: SplitStateDto) => void;
   applyStateSnapshot: (snapshot: BrowserStateSnapshotPayload) => void;
@@ -89,6 +90,7 @@ export interface BrowserState {
   setFindBarOpen: (open: boolean | ((prev: boolean) => boolean)) => void;
   setFindQuery: (query: string) => void;
   setIsLoadingPage: (loading: boolean) => void;
+  setPageFullscreen: (fullscreen: boolean) => void;
   applyTabStateChanged: (payload: BrowserTabStateChangedPayload) => void;
   applyNavigationUpdated: (payload: BrowserNavigationUpdatedPayload) => void;
   applyThumbnailUpdated: (payload: ThumbnailUpdatedPayload) => void;
@@ -174,6 +176,7 @@ export const useBrowserStore = create<BrowserState>((set) => ({
   findBarOpen: false,
   findQuery: '',
   isLoadingPage: false,
+  pageFullscreen: false,
 
   hydrateTabs: (tabs, groups, splitState) =>
     set((state) => {
@@ -361,6 +364,7 @@ export const useBrowserStore = create<BrowserState>((set) => ({
     })),
   setFindQuery: (findQuery) => set({ findQuery }),
   setIsLoadingPage: (isLoadingPage) => set({ isLoadingPage }),
+  setPageFullscreen: (pageFullscreen) => set({ pageFullscreen }),
   reset: () =>
     set({
       tabs: [],
@@ -400,5 +404,6 @@ export const useBrowserStore = create<BrowserState>((set) => ({
       findBarOpen: false,
       findQuery: '',
       isLoadingPage: false,
+      pageFullscreen: false,
     }),
 }));

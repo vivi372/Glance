@@ -202,7 +202,8 @@ export function AppShell({ bindings }: { bindings?: Unit6PublishingBindings } = 
   const dockAutoHide = settings.dockAutoHide;
   const pinned = settings.alwaysOnTop;
   const settingsHydrated = useSettingsStore((s) => s.hasHydrated);
-  const [pageFullscreen, setPageFullscreen] = useState(false);
+  const pageFullscreen = useBrowserStore((s) => s.pageFullscreen);
+  const setPageFullscreen = useBrowserStore((s) => s.setPageFullscreen);
   const primaryProvider = defaultProvider.model;
   const apiConfigured = defaultProvider.hasApiKey;
 
@@ -291,7 +292,6 @@ export function AppShell({ bindings }: { bindings?: Unit6PublishingBindings } = 
     setSelectionPopup(null);
     setContextMenu(null);
     setProtectedOneTimeAllowed(false);
-    setPageFullscreen(false);
   }, [activeTabId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
@@ -886,7 +886,12 @@ export function AppShell({ bindings }: { bindings?: Unit6PublishingBindings } = 
         'browser:fullscreen_changed',
         (event) => {
           if (cancelled) return;
-          setPageFullscreen(Boolean(event.payload?.fullscreen));
+          const nextFs = Boolean(event.payload?.fullscreen);
+          const targetTabId = event.payload?.tabId;
+          const currentActiveId = useBrowserStore.getState().activeTabId;
+          if (!nextFs || !targetTabId || targetTabId === currentActiveId) {
+            setPageFullscreen(nextFs);
+          }
         },
       );
     })();
@@ -895,7 +900,7 @@ export function AppShell({ bindings }: { bindings?: Unit6PublishingBindings } = 
       unlistenTheme?.();
       unlistenFullscreen?.();
     };
-  }, [isTauriEnv, setResolvedTheme]);
+  }, [isTauriEnv, setPageFullscreen, setResolvedTheme]);
 
   useEffect(() => {
     if (!isTauriEnv) return;
