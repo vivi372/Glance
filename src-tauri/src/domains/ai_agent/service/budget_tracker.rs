@@ -92,6 +92,7 @@ impl TaskBudgetTracker {
         self.exec_used >= self.exec_budget
     }
 
+    #[allow(dead_code)]
     pub fn is_wait_exhausted(&self) -> bool {
         let extra = self
             .in_wait_started
@@ -100,6 +101,7 @@ impl TaskBudgetTracker {
         self.wait_used + extra >= self.wait_budget
     }
 
+    #[allow(dead_code)]
     pub fn remaining_wait(&self) -> Duration {
         let extra = self
             .in_wait_started

@@ -84,6 +84,7 @@ impl TauriWebviewController {
         &self,
         keep_ids: &[String],
     ) -> AppResult<()> {
+        super::clear_page_fullscreen_unless_in(&self.app_handle, keep_ids);
         for (label, wv) in self.app_handle.webviews() {
             if matches!(
                 label.as_str(),
@@ -106,6 +107,7 @@ impl TauriWebviewController {
     }
 
     pub(super) async fn destroy_webview_impl(&self, webview_id: &str) -> AppResult<()> {
+        super::clear_page_fullscreen_if_tab(&self.app_handle, webview_id);
         if let Ok(mut hosts) = self.tab_hosts.write() {
             hosts.remove(webview_id);
         }

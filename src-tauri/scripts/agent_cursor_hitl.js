@@ -85,7 +85,7 @@
     ripple.style.pointerEvents = 'none';
     ripple.style.transition = 'transform 260ms ease-out, opacity 260ms ease-out';
 
-    // (0, 0) 핫스팟 정렬 SVG 화살표 포인터
+    // (0, 0) 핫스팟 정렬 SVG 화살표 포인터 (Trusted Types 호환을 위해 createElementNS 사용)
     const pointer = document.createElement('div');
     pointer.id = 'glance-cursor';
     pointer.style.position = 'fixed';
@@ -94,14 +94,38 @@
     pointer.style.transform = 'translate(0, 0)';
     pointer.style.pointerEvents = 'none';
     pointer.style.filter = 'drop-shadow(0 2px 6px rgba(37, 99, 235, 0.5))';
-    pointer.innerHTML =
-      '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">' +
-      '<defs><linearGradient id="glanceArrowGrad" x1="0" y1="0" x2="18" y2="20" gradientUnits="userSpaceOnUse">' +
-      '<stop offset="0%" stop-color="#38BDF8"/><stop offset="100%" stop-color="#2563EB"/>' +
-      '</linearGradient></defs>' +
-      '<path d="M0 0L16.5 11.2L9.6 13.1L13.2 20.6L10.3 22L6.7 14.5L1.4 18.6L0 0Z" ' +
-      'fill="url(#glanceArrowGrad)" stroke="#FFFFFF" stroke-width="1.5" stroke-linejoin="round"/>' +
-      '</svg>';
+    const SVG_NS = 'http://www.w3.org/2000/svg';
+    const mkSvg = (tag, attrs) => {
+      const node = document.createElementNS(SVG_NS, tag);
+      for (const [k, v] of Object.entries(attrs)) {
+        node.setAttribute(k, v);
+      }
+      return node;
+    };
+    const pSvg = mkSvg('svg', { width: '24', height: '24', viewBox: '0 0 24 24', fill: 'none' });
+    const pDefs = mkSvg('defs', {});
+    const pGrad = mkSvg('linearGradient', {
+      id: 'glanceArrowGrad',
+      x1: '0',
+      y1: '0',
+      x2: '18',
+      y2: '20',
+      gradientUnits: 'userSpaceOnUse',
+    });
+    pGrad.appendChild(mkSvg('stop', { offset: '0%', 'stop-color': '#38BDF8' }));
+    pGrad.appendChild(mkSvg('stop', { offset: '100%', 'stop-color': '#2563EB' }));
+    pDefs.appendChild(pGrad);
+    pSvg.appendChild(pDefs);
+    pSvg.appendChild(
+      mkSvg('path', {
+        d: 'M0 0L16.5 11.2L9.6 13.1L13.2 20.6L10.3 22L6.7 14.5L1.4 18.6L0 0Z',
+        fill: 'url(#glanceArrowGrad)',
+        stroke: '#FFFFFF',
+        'stroke-width': '1.5',
+        'stroke-linejoin': 'round',
+      }),
+    );
+    pointer.appendChild(pSvg);
 
     // 피그마 스타일 마이크로 상태 칩 + @plan 단계 배지
     const chip = document.createElement('div');
@@ -1319,25 +1343,30 @@
           },
         };
       } else if (tool === 'wait_for') {
-        const timeoutMs = Math.min(Number(action.timeoutMs || 5000), 20000);
+        const timeoutMs = Math.max(Number(action.timeoutMs || 5000), 1);
         const start = Date.now();
-        const text = action.text ? String(action.text) : '';
-        const aiId = action.aiId ? String(action.aiId) : '';
+        const text = action.text ? String(action.text).trim() : '';
+        const aiId = action.aiId ? String(action.aiId).trim() : '';
         const wantDisappear = Boolean(action.disappear);
-        let matched = false;
-        while (Date.now() - start <= timeoutMs) {
-          const hasText = text ? (document.body?.innerText || '').includes(text) : false;
-          const hasEl = aiId ? Boolean(findTargetElement(aiId)) : false;
-          const present = Boolean((text && hasText) || (aiId && hasEl));
-          if (wantDisappear ? !present : present) {
-            matched = true;
-            break;
+        if (!text && !aiId) {
+          await new Promise((r) => setTimeout(r, timeoutMs));
+          result = { ok: true };
+        } else {
+          let matched = false;
+          while (Date.now() - start <= timeoutMs) {
+            const hasText = text ? (document.body?.innerText || '').includes(text) : false;
+            const hasEl = aiId ? Boolean(findTargetElement(aiId)) : false;
+            const present = Boolean((text && hasText) || (aiId && hasEl));
+            if (wantDisappear ? !present : present) {
+              matched = true;
+              break;
+            }
+            await new Promise((r) => setTimeout(r, 150));
           }
-          await new Promise((r) => setTimeout(r, 150));
+          result = matched
+            ? { ok: true }
+            : { ok: false, error: '지정한 화면 상태가 시간 내에 충족되지 않았습니다.' };
         }
-        result = matched
-          ? { ok: true }
-          : { ok: false, error: '지정한 화면 상태가 시간 내에 충족되지 않았습니다.' };
       }
     } catch (_) {
       result = { ok: false, error: '화면 동작 실행 중 오류가 발생했습니다.' };
