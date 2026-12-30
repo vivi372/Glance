@@ -158,6 +158,10 @@ impl TauriWebviewController {
                 }
 
                 clear_freeze_buffer(&nav_ctx.tab_id);
+                TauriWebviewController::resolve_pending_dom_actions_for_navigation(
+                    &nav_ctx.pending_actions,
+                    &nav_ctx.tab_id,
+                );
                 if let Ok(mut hosts) = hosts_for_nav.write() {
                     hosts.insert(
                         nav_ctx.tab_id.clone(),
