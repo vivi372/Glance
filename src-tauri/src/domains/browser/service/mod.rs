@@ -645,6 +645,18 @@ impl BrowserService {
         group_id: Option<String>,
         activate: Option<bool>,
     ) -> AppResult<TabDto> {
+        self.create_tab_with_opener(url, group_id, activate, None)
+            .await
+    }
+
+    /// 새 탭을 생성하며 `opener_tab_id`가 있으면 부모 탭 바로 뒤에 배치하고 파생 관계를 기록합니다.
+    pub async fn create_tab_with_opener(
+        &self,
+        url: Option<String>,
+        group_id: Option<String>,
+        activate: Option<bool>,
+        opener_tab_id: Option<&str>,
+    ) -> AppResult<TabDto> {
         let resolved = match url.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
             Some(raw) => resolve_navigation_input(raw, "google")?,
             None => "about:blank".to_string(),
@@ -660,8 +672,19 @@ impl BrowserService {
         };
         let created = self
             .repo
-            .create_tab_with_meta(&resolved, &title, group_id.as_deref(), false, false, false)
+            .create_tab_after_opener(
+                &resolved,
+                &title,
+                group_id.as_deref(),
+                false,
+                false,
+                false,
+                opener_tab_id,
+            )
             .await?;
+        if let Some(opener_id) = opener_tab_id {
+            self.record_opener_tab(&created.id, opener_id);
+        }
         if !is_internal_glance_url(&created.url) {
             let initial_state = NavHistoryState::with_initial(&created.url);
             let (entries_json, nav_index) = initial_state.to_persisted();

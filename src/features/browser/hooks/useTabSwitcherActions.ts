@@ -48,7 +48,7 @@ export function useTabSwitcherActions({
   const onCreateGroup = () => {
     const id = `grp-${Date.now()}`;
     const nextName = `새 그룹 ${groups.length + 1}`;
-    void bindings?.onUpsertGroup?.({ name: nextName, color: '#D97706' });
+    void bindings?.onUpsertGroup?.({ id, name: nextName, color: '#D97706' });
     setGroups((prev) => [...prev, { id, name: nextName, color: '#D97706', isCollapsed: false, lastActiveTabId: null }]);
   };
 

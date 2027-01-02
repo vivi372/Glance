@@ -568,7 +568,7 @@ describe('browser lifecycle & AppShell DOM integration', () => {
     });
     expect(container.textContent).toContain('오래된 리서치 탭');
     expect(container.textContent).toContain('최신 리서치 대표 탭');
-    expect(container.textContent).toContain('클릭 또는 Enter로 이동');
+    expect(container.textContent).toContain('접기');
 
     // Ctrl+ArrowUp -> 다시 접히면서 대표 탭만 유지
     await act(async () => {

@@ -162,11 +162,12 @@ pub async fn browser_create_tab(
     let params = format!(
         "url={effective_url:?},groupId={group_id:?},activate={activate:?},openerTabId={opener_tab_id:?},deferReveal={defer_reveal:?}"
     );
-    match state.browser.create_tab(effective_url, group_id, activate).await {
+    match state
+        .browser
+        .create_tab_with_opener(effective_url, group_id, activate, opener_tab_id.as_deref())
+        .await
+    {
         Ok(tab) => {
-            if let Some(ref opener_id) = opener_tab_id {
-                state.browser.record_opener_tab(&tab.id, opener_id);
-            }
             if defer_reveal.unwrap_or(false) {
                 state.browser.schedule_deferred_reveal(&tab.id).await;
             }

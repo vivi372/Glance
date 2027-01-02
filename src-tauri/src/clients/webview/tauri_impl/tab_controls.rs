@@ -108,6 +108,18 @@ impl TauriWebviewController {
 
     pub(super) async fn destroy_webview_impl(&self, webview_id: &str) -> AppResult<()> {
         super::clear_page_fullscreen_if_tab(&self.app_handle, webview_id);
+        if webview_id.starts_with("preview-") {
+            if let Some(wv) = self.app_handle.get_webview(webview_id) {
+                let _ = wv.eval(
+                    "if(document.fullscreenElement && document.exitFullscreen){document.exitFullscreen().catch(function(){});}",
+                );
+                // WebView2가 ContainsFullScreenElementChanged(false)를 처리해 OS 작업표시줄을 복구할 시간을 확보한다.
+                tokio::time::sleep(std::time::Duration::from_millis(140)).await;
+            }
+            if let Some(main_win) = self.app_handle.get_webview_window("main") {
+                let _ = main_win.set_fullscreen(false);
+            }
+        }
         if let Ok(mut hosts) = self.tab_hosts.write() {
             hosts.remove(webview_id);
         }
