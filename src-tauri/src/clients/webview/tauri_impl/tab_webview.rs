@@ -150,6 +150,7 @@ impl TauriWebviewController {
 
         let builder = WebviewBuilder::new(webview_id, WebviewUrl::External(parsed))
             .background_color(initial_bg)
+            .disable_drag_drop_handler()
             .initialization_script(&init_script)
             .on_navigation(move |nav_url| {
                 if nav_url.scheme() == "glance-cmd" {

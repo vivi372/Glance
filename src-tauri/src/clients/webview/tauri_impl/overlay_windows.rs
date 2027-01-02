@@ -150,7 +150,7 @@ pub(crate) fn apply_dock_rgn_for_scale(dock_raw: isize, scale: f64) {
     let rgn_h = (safe_h * scale).round() as i32;
     let rgn_left = ((canvas_pw - rgn_w) / 2).max(0);
     let rgn_right = (rgn_left + rgn_w).min(canvas_pw);
-    let rgn_top = (canvas_ph - rgn_h).max(0);
+    let rgn_top = (canvas_ph - rgn_h).max(4);
     let rgn_bottom = canvas_ph;
     let rgn_radius = (36.0 * scale).round() as i32;
 
@@ -165,7 +165,112 @@ pub(crate) fn apply_dock_rgn_for_scale(dock_raw: isize, scale: f64) {
             rgn_radius,
         );
         if !hrgn.is_null() {
-            SetWindowRgn(dock_raw as _, hrgn, 1);
+            // bRedraw = 0: 영역 축소 시 Windows 비클라이언트(클래식 헤더) 1프레임 잔상 방지
+            SetWindowRgn(dock_raw as _, hrgn, 0);
+        }
+    }
+}
+
+#[cfg(windows)]
+static DOCK_ORIG_WNDPROC: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
+#[cfg(windows)]
+static DOCK_SUBCLASSED_HWND: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
+
+#[cfg(windows)]
+unsafe extern "system" fn dock_nc_suppress_wndproc(
+    hwnd: *mut core::ffi::c_void,
+    msg: u32,
+    wparam: usize,
+    lparam: isize,
+) -> isize {
+    use windows_sys::Win32::UI::WindowsAndMessaging::CallWindowProcW;
+    const WM_NCCALCSIZE: u32 = 0x0083;
+    const WM_NCPAINT: u32 = 0x0085;
+    const WM_NCACTIVATE: u32 = 0x0086;
+
+    match msg {
+        WM_NCPAINT => return 0,
+        WM_NCACTIVATE => return 1,
+        WM_NCCALCSIZE if wparam != 0 => return 0,
+        _ => {}
+    }
+
+    let orig = DOCK_ORIG_WNDPROC.load(std::sync::atomic::Ordering::Acquire);
+    if orig != 0 {
+        let proc_fn: unsafe extern "system" fn(
+            *mut core::ffi::c_void,
+            u32,
+            usize,
+            isize,
+        ) -> isize = core::mem::transmute(orig);
+        CallWindowProcW(Some(proc_fn), hwnd as _, msg, wparam, lparam)
+    } else {
+        0
+    }
+}
+
+/// `dock` 창의 비클라이언트(클래식 타이틀바) 스타일과 Windows 11 자동 둥근 모서리를 비활성화한다.
+#[cfg(windows)]
+unsafe fn disable_dock_non_client_frame(dock_raw: isize) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GetWindowLongPtrW, SetWindowLongPtrW, SetWindowPos, GWLP_WNDPROC, GWL_STYLE,
+        SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, WS_BORDER,
+        WS_CAPTION, WS_THICKFRAME,
+    };
+    extern "system" {
+        fn LoadLibraryA(lp_lib_file_name: *const u8) -> *mut core::ffi::c_void;
+        fn GetProcAddress(
+            h_module: *mut core::ffi::c_void,
+            lp_proc_name: *const u8,
+        ) -> *mut core::ffi::c_void;
+    }
+    type DwmSetWindowAttributeFn = unsafe extern "system" fn(
+        hwnd: *mut core::ffi::c_void,
+        dw_attribute: u32,
+        pv_attribute: *const core::ffi::c_void,
+        cb_attribute: u32,
+    ) -> i32;
+
+    let style = GetWindowLongPtrW(dock_raw as _, GWL_STYLE);
+    let mask = (WS_CAPTION | WS_THICKFRAME | WS_BORDER) as isize;
+    if (style & mask) != 0 {
+        SetWindowLongPtrW(dock_raw as _, GWL_STYLE, style & !mask);
+        SetWindowPos(
+            dock_raw as _,
+            core::ptr::null_mut(),
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+        );
+    }
+
+    if DOCK_SUBCLASSED_HWND.load(std::sync::atomic::Ordering::Acquire) != dock_raw {
+        let prev = SetWindowLongPtrW(
+            dock_raw as _,
+            GWLP_WNDPROC,
+            dock_nc_suppress_wndproc as *const () as usize as isize,
+        );
+        if prev != 0 && prev != (dock_nc_suppress_wndproc as *const () as usize as isize) {
+            DOCK_ORIG_WNDPROC.store(prev, std::sync::atomic::Ordering::Release);
+            DOCK_SUBCLASSED_HWND.store(dock_raw, std::sync::atomic::Ordering::Release);
+        }
+    }
+
+    let dwm = LoadLibraryA(b"dwmapi.dll\0".as_ptr());
+    if !dwm.is_null() {
+        let proc = GetProcAddress(dwm, b"DwmSetWindowAttribute\0".as_ptr());
+        if !proc.is_null() {
+            let fn_ptr: DwmSetWindowAttributeFn = core::mem::transmute(proc);
+            // DWMWCP_DONOTROUND (1): Windows 11 기본 둥근 모서리/상단 테두리 하이라이트 차단
+            let corner_pref: u32 = 1;
+            let _ = fn_ptr(
+                dock_raw as _,
+                33, // DWMWA_WINDOW_CORNER_PREFERENCE
+                &corner_pref as *const u32 as *const core::ffi::c_void,
+                core::mem::size_of::<u32>() as u32,
+            );
         }
     }
 }
@@ -420,7 +525,7 @@ impl TauriWebviewController {
                 let rgn_h = (safe_h * scale).round() as i32;
                 let rgn_left = ((canvas_pw - rgn_w) / 2).max(0);
                 let rgn_right = (rgn_left + rgn_w).min(canvas_pw);
-                let rgn_top = (canvas_ph - rgn_h).max(0);
+                let rgn_top = (canvas_ph - rgn_h).max(4);
                 let rgn_bottom = canvas_ph;
                 let rgn_radius = (36.0 * scale).round() as i32;
 
@@ -442,6 +547,7 @@ impl TauriWebviewController {
                         if owner_changed {
                             SetWindowLongPtrW(dock_raw as _, GWLP_HWNDPARENT, main_raw);
                         }
+                        disable_dock_non_client_frame(dock_raw);
                         if need_pos || owner_changed || !was_visible {
                             SetWindowPos(
                                 dock_raw as _,
@@ -472,7 +578,7 @@ impl TauriWebviewController {
                             rgn_radius,
                         );
                         if !hrgn.is_null() {
-                            SetWindowRgn(dock_raw as _, hrgn, 1);
+                            SetWindowRgn(dock_raw as _, hrgn, 0);
                         }
                     }
                 });
@@ -508,7 +614,7 @@ impl TauriWebviewController {
                 let rgn_h = (safe_h * scale).round() as i32;
                 let rgn_left = ((canvas_pw - rgn_w) / 2).max(0);
                 let rgn_right = (rgn_left + rgn_w).min(canvas_pw);
-                let rgn_top = (canvas_ph - rgn_h).max(0);
+                let rgn_top = (canvas_ph - rgn_h).max(4);
                 let rgn_bottom = canvas_ph;
                 let rgn_radius = (18.0 * scale).round() as i32;
 
@@ -530,6 +636,7 @@ impl TauriWebviewController {
                         if owner_changed {
                             SetWindowLongPtrW(dock_raw as _, GWLP_HWNDPARENT, main_raw);
                         }
+                        disable_dock_non_client_frame(dock_raw);
                         if need_pos || owner_changed {
                             let z_flag = if !was_visible || owner_changed {
                                 0
@@ -555,7 +662,7 @@ impl TauriWebviewController {
                             rgn_radius,
                         );
                         if !hrgn.is_null() {
-                            SetWindowRgn(dock_raw as _, hrgn, 1);
+                            SetWindowRgn(dock_raw as _, hrgn, 0);
                         }
                     }
                 });

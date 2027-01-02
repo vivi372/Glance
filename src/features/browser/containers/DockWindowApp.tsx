@@ -106,6 +106,7 @@ export function DockWindowApp() {
   const dockBarWidthRef = useRef<number>(320);
   dockBarWidthRef.current = dockBarWidth;
   const [dockRegionExpanded, setDockRegionExpanded] = useState<boolean>(false);
+  const dockHoverEnterTimerRef = useRef<number | null>(null);
   const dockHoverLeaveTimerRef = useRef<number | null>(null);
   const dockRgnShrinkTimerRef = useRef<number | null>(null);
 
@@ -811,6 +812,20 @@ export function DockWindowApp() {
     };
   }, []);
 
+  useEffect(() => {
+    return () => {
+      if (dockHoverEnterTimerRef.current !== null) {
+        window.clearTimeout(dockHoverEnterTimerRef.current);
+      }
+      if (dockHoverLeaveTimerRef.current !== null) {
+        window.clearTimeout(dockHoverLeaveTimerRef.current);
+      }
+      if (dockRgnShrinkTimerRef.current !== null) {
+        window.clearTimeout(dockRgnShrinkTimerRef.current);
+      }
+    };
+  }, []);
+
   const handleHoverEnter = useCallback(() => {
     if (dockHoverLeaveTimerRef.current !== null) {
       window.clearTimeout(dockHoverLeaveTimerRef.current);
@@ -820,15 +835,24 @@ export function DockWindowApp() {
       window.clearTimeout(dockRgnShrinkTimerRef.current);
       dockRgnShrinkTimerRef.current = null;
     }
-    if (dockState.dockAutoHide) {
-      setDockRegionExpanded(true);
-    }
     if (dockState.dockAutoHide && !dockBarShown) {
-      sendMainCommand('revealDock');
+      if (dockHoverEnterTimerRef.current === null) {
+        dockHoverEnterTimerRef.current = window.setTimeout(() => {
+          dockHoverEnterTimerRef.current = null;
+          setDockRegionExpanded(true);
+          sendMainCommand('revealDock');
+        }, 200);
+      }
+    } else if (dockState.dockAutoHide) {
+      setDockRegionExpanded(true);
     }
   }, [dockState.dockAutoHide, dockBarShown, sendMainCommand]);
 
   const handleHoverLeave = useCallback(() => {
+    if (dockHoverEnterTimerRef.current !== null) {
+      window.clearTimeout(dockHoverEnterTimerRef.current);
+      dockHoverEnterTimerRef.current = null;
+    }
     if (!dockState.dockAutoHide || dockExpanded || dockMoreOpen || findBarOpen) return;
     if (dockHoverLeaveTimerRef.current !== null) {
       window.clearTimeout(dockHoverLeaveTimerRef.current);
