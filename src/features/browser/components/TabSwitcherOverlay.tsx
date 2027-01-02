@@ -161,6 +161,59 @@ const TabSwitcherOverlay = ({
     [deckItems.length]
   );
 
+  // 최신 선택 상태를 항상 참조하도록 ref로 유지 (비동기 리스너 재등록·구 클로저 잔존 방지)
+  const commitCurrentSelectionRef = useRef<() => void>(() => {});
+  commitCurrentSelectionRef.current = () => {
+    const cur = deckItems[focusedIndex];
+    if (!cur) return;
+    if (cur.kind === 'stack') {
+      if (expandedStackId === cur.group.id) {
+        const picked = cur.members[verticalIdx] || cur.representative;
+        onSelectTab(picked.id);
+      } else {
+        // 방안 A: 접힌 그룹 위에서 Ctrl을 떼면 대표 탭(마지막 활성 탭)으로 즉시 진입
+        onSelectTab(cur.representative.id);
+      }
+    } else {
+      onSelectTab(cur.tab.id);
+    }
+  };
+
+  // Ctrl+Tab 진입 시 main 창 포커스 확보 및 자식 WebView2에서 전달되는 shortcut_keyup 리스너 1회 등록
+  useEffect(() => {
+    if (!openedViaCtrlTab) return;
+    window.focus();
+
+    let cancelled = false;
+    let unlistenKeyUp: (() => void) | undefined;
+    const isTauriEnv =
+      typeof window !== 'undefined' &&
+      Boolean((window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__);
+
+    if (isTauriEnv && typeof listen === 'function') {
+      void listen<{ key?: string }>('browser:shortcut_keyup', (event) => {
+        if (cancelled) return;
+        const k = event.payload?.key;
+        if (k === 'Control' || k === 'Meta') {
+          commitCurrentSelectionRef.current();
+        }
+      })
+        .then((fn) => {
+          if (cancelled) {
+            fn();
+            return;
+          }
+          unlistenKeyUp = fn;
+        })
+        .catch(() => {});
+    }
+
+    return () => {
+      cancelled = true;
+      unlistenKeyUp?.();
+    };
+  }, [openedViaCtrlTab]);
+
   // 2축 키보드 탐색 (방안 A): Ctrl+Tab 가로 순환, ↓/↑ 세로 스택 제자리 펼침 및 이동, Ctrl 릴리즈 시 대표 탭/선택 탭 즉시 진입
   useEffect(() => {
     const handleKeyDown = (e: any) => {
@@ -211,69 +264,22 @@ const TabSwitcherOverlay = ({
         }
       } else if (e.key === 'Enter' && cur) {
         e.preventDefault();
-        if (cur.kind === 'stack') {
-          if (expandedStackId === cur.group.id) {
-            const picked = cur.members[verticalIdx] || cur.representative;
-            onSelectTab(picked.id);
-          } else {
-            onSelectTab(cur.representative.id);
-          }
-        } else {
-          onSelectTab(cur.tab.id);
-        }
-      }
-    };
-
-    const commitCurrentSelection = () => {
-      const cur = deckItems[focusedIndex];
-      if (!cur) return;
-      if (cur.kind === 'stack') {
-        if (expandedStackId === cur.group.id) {
-          const picked = cur.members[verticalIdx] || cur.representative;
-          onSelectTab(picked.id);
-        } else {
-          // 방안 A: 접힌 그룹 위에서 Ctrl을 떼면 대표 탭(마지막 활성 탭)으로 즉시 진입
-          onSelectTab(cur.representative.id);
-        }
-      } else {
-        onSelectTab(cur.tab.id);
+        commitCurrentSelectionRef.current();
       }
     };
 
     const handleKeyUp = (e: any) => {
       if (!openedViaCtrlTab) return;
       if (e.key === 'Control' || e.key === 'Meta') {
-        commitCurrentSelection();
+        commitCurrentSelectionRef.current();
       }
     };
-
-    if (openedViaCtrlTab) {
-      window.focus();
-    }
-
-    let unlistenKeyUp: (() => void) | undefined;
-    const isTauriEnv =
-      typeof window !== 'undefined' &&
-      Boolean((window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__);
-    if (openedViaCtrlTab && isTauriEnv && typeof listen === 'function') {
-      void listen<{ key?: string }>('browser:shortcut_keyup', (event) => {
-        const k = event.payload?.key;
-        if (k === 'Control' || k === 'Meta') {
-          commitCurrentSelection();
-        }
-      })
-        .then((fn) => {
-          unlistenKeyUp = fn;
-        })
-        .catch(() => {});
-    }
 
     window.addEventListener('keydown', handleKeyDown);
     window.addEventListener('keyup', handleKeyUp);
     return () => {
       window.removeEventListener('keydown', handleKeyDown);
       window.removeEventListener('keyup', handleKeyUp);
-      unlistenKeyUp?.();
     };
   }, [
     focusedIndex,
@@ -283,7 +289,6 @@ const TabSwitcherOverlay = ({
     editingGroupId,
     openedViaCtrlTab,
     moveHorizontal,
-    onSelectTab,
     onDismiss,
   ]);
 
