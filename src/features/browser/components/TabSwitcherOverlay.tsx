@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import { listen } from '@tauri-apps/api/event';
 import {
   X,
   Plus,
@@ -160,6 +161,59 @@ const TabSwitcherOverlay = ({
     [deckItems.length]
   );
 
+  // 최신 선택 상태를 항상 참조하도록 ref로 유지 (비동기 리스너 재등록·구 클로저 잔존 방지)
+  const commitCurrentSelectionRef = useRef<() => void>(() => {});
+  commitCurrentSelectionRef.current = () => {
+    const cur = deckItems[focusedIndex];
+    if (!cur) return;
+    if (cur.kind === 'stack') {
+      if (expandedStackId === cur.group.id) {
+        const picked = cur.members[verticalIdx] || cur.representative;
+        onSelectTab(picked.id);
+      } else {
+        // 방안 A: 접힌 그룹 위에서 Ctrl을 떼면 대표 탭(마지막 활성 탭)으로 즉시 진입
+        onSelectTab(cur.representative.id);
+      }
+    } else {
+      onSelectTab(cur.tab.id);
+    }
+  };
+
+  // Ctrl+Tab 진입 시 main 창 포커스 확보 및 자식 WebView2에서 전달되는 shortcut_keyup 리스너 1회 등록
+  useEffect(() => {
+    if (!openedViaCtrlTab) return;
+    window.focus();
+
+    let cancelled = false;
+    let unlistenKeyUp: (() => void) | undefined;
+    const isTauriEnv =
+      typeof window !== 'undefined' &&
+      Boolean((window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__);
+
+    if (isTauriEnv && typeof listen === 'function') {
+      void listen<{ key?: string }>('browser:shortcut_keyup', (event) => {
+        if (cancelled) return;
+        const k = event.payload?.key;
+        if (k === 'Control' || k === 'Meta') {
+          commitCurrentSelectionRef.current();
+        }
+      })
+        .then((fn) => {
+          if (cancelled) {
+            fn();
+            return;
+          }
+          unlistenKeyUp = fn;
+        })
+        .catch(() => {});
+    }
+
+    return () => {
+      cancelled = true;
+      unlistenKeyUp?.();
+    };
+  }, [openedViaCtrlTab]);
+
   // 2축 키보드 탐색 (방안 A): Ctrl+Tab 가로 순환, ↓/↑ 세로 스택 제자리 펼침 및 이동, Ctrl 릴리즈 시 대표 탭/선택 탭 즉시 진입
   useEffect(() => {
     const handleKeyDown = (e: any) => {
@@ -210,35 +264,14 @@ const TabSwitcherOverlay = ({
         }
       } else if (e.key === 'Enter' && cur) {
         e.preventDefault();
-        if (cur.kind === 'stack') {
-          if (expandedStackId === cur.group.id) {
-            const picked = cur.members[verticalIdx] || cur.representative;
-            onSelectTab(picked.id);
-          } else {
-            onSelectTab(cur.representative.id);
-          }
-        } else {
-          onSelectTab(cur.tab.id);
-        }
+        commitCurrentSelectionRef.current();
       }
     };
 
     const handleKeyUp = (e: any) => {
       if (!openedViaCtrlTab) return;
       if (e.key === 'Control' || e.key === 'Meta') {
-        const cur = deckItems[focusedIndex];
-        if (!cur) return;
-        if (cur.kind === 'stack') {
-          if (expandedStackId === cur.group.id) {
-            const picked = cur.members[verticalIdx] || cur.representative;
-            onSelectTab(picked.id);
-          } else {
-            // 방안 A: 접힌 그룹 위에서 Ctrl을 떼면 대표 탭(마지막 활성 탭)으로 즉시 진입
-            onSelectTab(cur.representative.id);
-          }
-        } else {
-          onSelectTab(cur.tab.id);
-        }
+        commitCurrentSelectionRef.current();
       }
     };
 
@@ -256,7 +289,6 @@ const TabSwitcherOverlay = ({
     editingGroupId,
     openedViaCtrlTab,
     moveHorizontal,
-    onSelectTab,
     onDismiss,
   ]);
 
@@ -646,6 +678,12 @@ const TabSwitcherOverlay = ({
           // 세로 스택 탭 그룹 슬롯
           if (item.kind === 'stack') {
             const isStackExpanded = isCenter && expandedStackId === item.group.id;
+            const repRawThumb = thumbnails[item.representative.id];
+            const repThumbSrc = repRawThumb
+              ? repRawThumb.startsWith('data:')
+                ? repRawThumb
+                : `data:image/jpeg;base64,${repRawThumb}`
+              : null;
 
             return (
               <div
@@ -664,7 +702,7 @@ const TabSwitcherOverlay = ({
                 className="pointer-events-auto absolute w-[284px] h-[236px]"
               >
                 {!isStackExpanded ? (
-                  // 접힌 세로 스택 (위로 겹쳐진 카드 레이어)
+                  // 접힌 세로 스택 (일반 탭 카드와 동일한 디자인 + 대표 탭 미리보기)
                   <div className="relative w-full h-full cursor-pointer">
                     {item.members.length > 2 && (
                       <div className="absolute inset-x-4 -top-4 h-full rounded-xl bg-[var(--bg-surface)]/65 ring-1 ring-inset ring-[var(--ring-subtle)] shadow-sm" />
@@ -673,38 +711,34 @@ const TabSwitcherOverlay = ({
                       <div className="absolute inset-x-2 -top-2 h-full rounded-xl bg-[var(--bg-surface)]/85 ring-1 ring-inset ring-[var(--ring-subtle)] shadow-md" />
                     )}
                     <div
-                      className={`relative w-full h-full rounded-xl bg-[var(--bg-surface)] p-4 flex flex-col justify-between ${
+                      className={`relative w-full h-full rounded-xl bg-[var(--bg-surface)] flex flex-col ${
                         isCenter
                           ? 'ring-2 ring-[var(--text-primary)] shadow-2xl'
                           : 'ring-1 ring-[var(--ring-subtle)] shadow-lg'
                       }`}
                     >
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="inline-flex items-center gap-2 min-w-0">
+                      <div className="h-9 px-3 border-b border-[var(--ring-subtle)] flex items-center justify-between gap-2 shrink-0">
+                        <div className="inline-flex items-center gap-1.5 min-w-0">
                           <span
                             className="w-2.5 h-2.5 rounded-full shrink-0"
                             style={{ backgroundColor: item.group.color }}
                           />
-                          <span className="text-[13.5px] font-semibold truncate">{item.group.name}</span>
+                          <span className="text-[12px] font-semibold shrink-0 text-[var(--text-primary)]">
+                            {item.group.name}
+                          </span>
+                          <span className="text-[11px] text-[var(--text-muted)] truncate">
+                            · {getNativePageCardMeta(item.representative)?.label ?? item.representative.title}
+                          </span>
                         </div>
                         <span className="px-2 py-0.5 rounded-full bg-[var(--bg-subtle)] text-[10.5px] font-medium text-[var(--text-muted)] shrink-0">
                           {item.members.length}개 탭
                         </span>
                       </div>
 
-                      {/* 대표 탭 프리뷰 */}
-                      <div className="p-3 rounded-lg bg-[var(--bg-sidebar)] ring-1 ring-inset ring-[var(--ring-subtle)] space-y-1.5">
-                        <div className="text-[10px] font-mono text-[var(--text-muted)] truncate">
-                          대표 탭 · {item.representative.domain}
+                      <div className="relative flex-1 p-2 rounded-b-xl overflow-hidden flex flex-col bg-[var(--bg-surface)]">
+                        <div className="flex-1 min-h-0 flex flex-col">
+                          {renderCardPreview(item.representative, repThumbSrc)}
                         </div>
-                        <div className="text-[12px] font-medium line-clamp-2 text-[var(--text-primary)]">
-                          {item.representative.title}
-                        </div>
-                      </div>
-
-                      <div className="flex items-center justify-between text-[10.5px] text-[var(--text-muted)]">
-                        <span>클릭 또는 ↓ 로 세로 펼침</span>
-                        <span className="font-mono">Enter: 대표 탭</span>
                       </div>
                     </div>
                   </div>
@@ -736,6 +770,12 @@ const TabSwitcherOverlay = ({
                     {item.members.map((member: any, mIdx: any) => {
                       const vOffset = mIdx - verticalIdx;
                       const isVFocused = vOffset === 0;
+                      const memberRawThumb = thumbnails[member.id];
+                      const memberThumbSrc = memberRawThumb
+                        ? memberRawThumb.startsWith('data:')
+                          ? memberRawThumb
+                          : `data:image/jpeg;base64,${memberRawThumb}`
+                        : null;
                       return (
                         <div
                           key={member.id}
@@ -759,22 +799,11 @@ const TabSwitcherOverlay = ({
                               : 'ring-1 ring-[var(--ring-subtle)] shadow-md'
                           }`}
                         >
-                          <div className="h-8 px-3 bg-[var(--bg-sidebar)] flex items-center justify-between gap-2 shrink-0">
-                            <span className="text-[11.5px] font-medium truncate">{member.title}</span>
+                          <div className="h-8 px-3 bg-[var(--bg-sidebar)] border-b border-[var(--ring-subtle)] flex items-center justify-between gap-2 shrink-0">
+                            <span className="text-[11.5px] font-medium truncate">
+                              {getNativePageCardMeta(member)?.label ?? member.title}
+                            </span>
                             <div className="flex items-center gap-0.5 shrink-0">
-                              {/* 화면 분할(2-Pane) 임시 비활성화 */}
-                              {false && (
-                                <button
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    onOpenInSplit(member.id);
-                                  }}
-                                  title="분할로 열기"
-                                  className="p-1 rounded text-[var(--text-muted)] hover:bg-[var(--bg-subtle)]"
-                                >
-                                  <Columns className="w-3 h-3" strokeWidth={1.5} />
-                                </button>
-                              )}
                               <button
                                 onClick={(e) => {
                                   e.stopPropagation();
@@ -787,17 +816,9 @@ const TabSwitcherOverlay = ({
                               </button>
                             </div>
                           </div>
-                          <div className="flex-1 p-3.5 flex flex-col justify-between">
-                            <div className="text-[10.5px] font-mono text-[var(--text-muted)] truncate">
-                              {member.domain}
-                            </div>
-                            <div className="space-y-1.5">
-                              <div className="h-2.5 w-3/4 rounded bg-[var(--text-primary)]/15" />
-                              <div className="h-2 w-full rounded bg-[var(--bg-subtle)]" />
-                            </div>
-                            <div className="text-[10px] text-[var(--text-muted)] flex justify-between">
-                              <span>{member.id === activeTabId ? '현재 탭' : '열림'}</span>
-                              <span>{isVFocused ? '클릭 또는 Enter로 이동' : ''}</span>
+                          <div className="relative flex-1 p-1.5 rounded-b-xl overflow-hidden flex flex-col bg-[var(--bg-surface)]">
+                            <div className="flex-1 min-h-0 flex flex-col">
+                              {renderCardPreview(member, memberThumbSrc)}
                             </div>
                           </div>
                         </div>

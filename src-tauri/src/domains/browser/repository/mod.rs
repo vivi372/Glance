@@ -335,14 +335,51 @@ impl BrowserRepository {
         is_muted: bool,
         activate: bool,
     ) -> AppResult<TabDto> {
+        self.create_tab_after_opener(url, title, group_id, is_pinned, is_muted, activate, None)
+            .await
+    }
+
+    /// 새 탭을 생성하며, `after_tab_id`가 주어지면 해당 부모 탭 바로 뒤 `order_index`에 삽입한다.
+    pub async fn create_tab_after_opener(
+        &self,
+        url: &str,
+        title: &str,
+        group_id: Option<&str>,
+        is_pinned: bool,
+        is_muted: bool,
+        activate: bool,
+        after_tab_id: Option<&str>,
+    ) -> AppResult<TabDto> {
         let now = Utc::now().to_rfc3339();
         let id = Uuid::new_v4().to_string();
 
-        let max_order: (Option<i64>,) = sqlx::query_as("SELECT MAX(order_index) FROM tabs")
-            .fetch_one(&self.pool)
-            .await
-            .map_err(|_| AppError::internal_toast("탭 순서를 계산할 수 없습니다."))?;
-        let next_order = max_order.0.unwrap_or(-1) + 1;
+        let parent_order: Option<i64> = if let Some(pid) = after_tab_id {
+            let row: Option<(i64,)> =
+                sqlx::query_as("SELECT order_index FROM tabs WHERE id = ?")
+                    .bind(pid)
+                    .fetch_optional(&self.pool)
+                    .await
+                    .map_err(|_| AppError::internal_toast("부모 탭 순서를 조회할 수 없습니다."))?;
+            row.map(|(ord,)| ord)
+        } else {
+            None
+        };
+
+        let next_order = if let Some(p_ord) = parent_order {
+            let target_order = p_ord + 1;
+            sqlx::query("UPDATE tabs SET order_index = order_index + 1 WHERE order_index >= ?")
+                .bind(target_order)
+                .execute(&self.pool)
+                .await
+                .map_err(|_| AppError::internal_toast("탭 순서를 재배치할 수 없습니다."))?;
+            target_order
+        } else {
+            let max_order: (Option<i64>,) = sqlx::query_as("SELECT MAX(order_index) FROM tabs")
+                .fetch_one(&self.pool)
+                .await
+                .map_err(|_| AppError::internal_toast("탭 순서를 계산할 수 없습니다."))?;
+            max_order.0.unwrap_or(-1) + 1
+        };
 
         if activate {
             sqlx::query("UPDATE tabs SET is_active = 0 WHERE is_active = 1")

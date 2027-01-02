@@ -126,7 +126,15 @@ impl BrowserService {
         let _ = self.webview.destroy_webview(&session.preview_id).await;
         let tab = self
             .repo
-            .create_tab(&session.url, &session.url, true)
+            .create_tab_after_opener(
+                &session.url,
+                &session.url,
+                None,
+                false,
+                false,
+                true,
+                parent_tab_id.as_deref(),
+            )
             .await?;
         if !is_internal_glance_url(&tab.url) {
             if let Ok(mut hist) = self.nav_history.lock() {

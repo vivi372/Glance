@@ -299,7 +299,7 @@ impl WebviewRuntimeHooks for BrowserService {
                         st.insert(tid_cap.clone(), ThumbnailStatus::Ready);
                     }
                     emitter.emit_thumbnail_updated(ThumbnailUpdatedEvent {
-                        tab_id: tid_cap,
+                        tab_id: tid_cap.clone(),
                         status: ThumbnailStatus::Ready,
                         data_url: Some(data_url),
                     });
@@ -308,10 +308,47 @@ impl WebviewRuntimeHooks for BrowserService {
                         st.insert(tid_cap.clone(), ThumbnailStatus::Failed);
                     }
                     emitter.emit_thumbnail_updated(ThumbnailUpdatedEvent {
-                        tab_id: tid_cap,
+                        tab_id: tid_cap.clone(),
                         status: ThumbnailStatus::Failed,
                         data_url: None,
                     });
+                }
+
+                // SPA/무거운 페이지가 Finished+250ms 시점에 덜 그려진 경우를 보완하기 위한 2차 지연 확인 캡처
+                tokio::time::sleep(std::time::Duration::from_millis(1200)).await;
+                let still_visible = state.lock().ok().is_some_and(|g| {
+                    g.webview_visible
+                        && (g.active_tab_id.as_deref() == Some(tid_cap.as_str())
+                            || g.split_tab_id.as_deref() == Some(tid_cap.as_str()))
+                });
+                if still_visible {
+                    if let Ok(Ok(png2)) = tokio::time::timeout(
+                        std::time::Duration::from_secs(3),
+                        webview.capture_screenshot_png(&tid_cap, false),
+                    )
+                    .await
+                    {
+                        if !png2.is_empty() {
+                            if let Ok(jpeg2) = crate::shared::image_codec::resize_to_thumbnail_jpeg(&png2) {
+                                if let Some(ref dir) = thumb_dir {
+                                    persist_thumbnail_to_disk(dir, &tid_cap, &jpeg2);
+                                }
+                                use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
+                                let data_url2 = format!("data:image/jpeg;base64,{}", BASE64.encode(jpeg2));
+                                if let Ok(mut guard) = thumbs.lock() {
+                                    guard.insert(tid_cap.clone(), data_url2.clone());
+                                }
+                                if let Ok(mut st) = statuses.lock() {
+                                    st.insert(tid_cap.clone(), ThumbnailStatus::Ready);
+                                }
+                                emitter.emit_thumbnail_updated(ThumbnailUpdatedEvent {
+                                    tab_id: tid_cap,
+                                    status: ThumbnailStatus::Ready,
+                                    data_url: Some(data_url2),
+                                });
+                            }
+                        }
+                    }
                 }
             });
         }
@@ -354,6 +391,29 @@ impl WebviewRuntimeHooks for BrowserService {
             }
             return;
         }
+        let ((can_go_back, can_go_forward), persisted_nav) = if !url.is_empty()
+            && !is_internal_glance_url(url)
+            && url != "about:blank"
+        {
+            if let Ok(mut hist) = self.nav_history.lock() {
+                let entry = hist
+                    .entry(tab_id.to_string())
+                    .or_insert_with(|| NavHistoryState::with_initial(url));
+                let cur_url = entry.entries.get(entry.index).map(|s| s.as_str());
+                let changed = cur_url != Some(url);
+                if changed {
+                    entry.record_navigation_finished(url);
+                }
+                (
+                    (entry.can_go_back(), entry.can_go_forward()),
+                    if changed { Some(entry.to_persisted()) } else { None },
+                )
+            } else {
+                ((false, false), None)
+            }
+        } else {
+            ((false, false), None)
+        };
         let repo = self.repo.clone();
         let tid = tab_id.to_string();
         let url_owned = url.to_string();
@@ -374,6 +434,11 @@ impl WebviewRuntimeHooks for BrowserService {
                     .update_tab_url_and_title(&tid, &url_owned, Some(&title_owned))
                     .await;
             }
+            if let Some((entries_json, nav_index)) = persisted_nav {
+                let _ = repo
+                    .update_tab_nav_history(&tid, &entries_json, nav_index)
+                    .await;
+            }
             emit_state_snapshot_from_parts_with_nav(
                 &repo,
                 &state_snap,
@@ -388,8 +453,8 @@ impl WebviewRuntimeHooks for BrowserService {
             url: url.to_string(),
             title: trimmed_title.to_string(),
             is_loading: false,
-            can_go_back: false,
-            can_go_forward: false,
+            can_go_back,
+            can_go_forward,
             is_translated: None,
             error_message: None,
         });

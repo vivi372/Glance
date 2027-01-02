@@ -222,7 +222,18 @@ impl BrowserService {
         } else {
             session.title.clone()
         };
-        let tab = self.repo.create_tab(&target_url, &target_title, true).await?;
+        let tab = self
+            .repo
+            .create_tab_after_opener(
+                &target_url,
+                &target_title,
+                None,
+                false,
+                false,
+                true,
+                parent_tab_id.as_deref(),
+            )
+            .await?;
         if !is_internal_glance_url(&tab.url) {
             if let Ok(mut hist) = self.nav_history.lock() {
                 hist.insert(tab.id.clone(), NavHistoryState::with_initial(&tab.url));

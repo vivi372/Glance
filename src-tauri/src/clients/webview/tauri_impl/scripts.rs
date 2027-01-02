@@ -281,8 +281,15 @@ pub(super) const SHORTCUT_FORWARD_SCRIPT_TEMPLATE: &str = r#"(() => {
     lastDismissAt = now;
     emitGlanceCmd("dismiss-ephemeral?token=" + encodeURIComponent(TOKEN));
   };
+  const handleKeyUp = (e) => {
+    if (e.key === "Control" || e.key === "Meta") {
+      const q = new URLSearchParams({ token: TOKEN, key: e.key });
+      emitGlanceCmd("shortcut-keyup?" + q.toString());
+    }
+  };
   window.addEventListener("pointerdown", handlePointerDown, true);
   window.addEventListener("keydown", handleKeyDown, true);
+  window.addEventListener("keyup", handleKeyUp, true);
   const attachedIframes = typeof WeakSet !== "undefined" ? new WeakSet() : null;
   const attachIframeShortcuts = (frame) => {
     if (!frame) return;
@@ -301,6 +308,7 @@ pub(super) const SHORTCUT_FORWARD_SCRIPT_TEMPLATE: &str = r#"(() => {
         fw.__GLANCE_IFRAME_SHORTCUTS__ = true;
         fw.addEventListener("pointerdown", handlePointerDown, true);
         fw.addEventListener("keydown", handleKeyDown, true);
+        fw.addEventListener("keyup", handleKeyUp, true);
       } catch {}
     };
     frame.addEventListener("load", bind);

@@ -1610,3 +1610,90 @@ async fn 재부팅_복원시_사라진_부모탭의_opener_tab_id는_안전하�
     assert_eq!(service.history_action(&child.id, HistoryAction::Back).await, Ok(false));
     assert!(repo.get_tab(&child.id).await.ok().flatten().is_some());
 }
+
+#[tokio::test]
+async fn create_tab_with_opener_파생탭은_부모_탭_바로_뒤에_삽입된다() {
+    let pool = init_in_memory_pool().await.expect("DB 초기화 실패");
+    let repo = BrowserRepository::new(pool);
+    let tab1 = repo
+        .create_tab("https://one.example.com", "1번", true)
+        .await
+        .expect("1번 탭 생성 실패");
+    let tab2 = repo
+        .create_tab("https://two.example.com", "2번", false)
+        .await
+        .expect("2번 탭 생성 실패");
+
+    let webview = Arc::new(MockWebviewController::default());
+    let emitter = Arc::new(MockBrowserEventEmitter::default());
+    let service = BrowserService::new(
+        repo.clone(),
+        Arc::clone(&webview) as Arc<dyn crate::clients::webview::WebviewController>,
+        Arc::clone(&emitter) as Arc<dyn super::BrowserEventEmitter>,
+    );
+
+    let child = service
+        .create_tab_with_opener(
+            Some("https://child.example.com".to_string()),
+            None,
+            Some(true),
+            Some(&tab1.id),
+        )
+        .await
+        .expect("파생 탭 생성 실패");
+
+    let ordered_ids: Vec<String> = repo
+        .list_tabs()
+        .await
+        .expect("탭 목록 조회 실패")
+        .into_iter()
+        .map(|t| t.id)
+        .collect();
+    assert_eq!(ordered_ids, vec![tab1.id, child.id, tab2.id]);
+}
+
+#[tokio::test]
+async fn on_page_title_updated_spa_url_변경_시_히스토리_스택에_적재된다() {
+    use crate::clients::webview::WebviewRuntimeHooks;
+
+    let pool = init_in_memory_pool().await.expect("DB 초기화 실패");
+    let repo = BrowserRepository::new(pool);
+    let tab = repo
+        .create_tab("https://www.youtube.com/", "YouTube", true)
+        .await
+        .expect("탭 생성 실패");
+
+    let webview = Arc::new(MockWebviewController::default());
+    let emitter = Arc::new(MockBrowserEventEmitter::default());
+    let service = BrowserService::new(
+        repo.clone(),
+        Arc::clone(&webview) as Arc<dyn crate::clients::webview::WebviewController>,
+        Arc::clone(&emitter) as Arc<dyn super::BrowserEventEmitter>,
+    );
+    service.restore_session_on_startup().await.expect("복원 실패");
+
+    service.on_user_gesture(&tab.id);
+    service.on_page_title_updated(
+        &tab.id,
+        "https://www.youtube.com/watch?v=demo123",
+        "테스트 영상 - YouTube",
+    );
+    tokio::time::sleep(std::time::Duration::from_millis(80)).await;
+
+    let (can_back, can_forward) = {
+        let hist = service.nav_history.lock().expect("nav_history 락 실패");
+        let st = hist.get(&tab.id).expect("히스토리 없음");
+        assert_eq!(st.entries.len(), 2);
+        (st.can_go_back(), st.can_go_forward())
+    };
+    assert!(can_back);
+    assert!(!can_forward);
+
+    let persisted = repo
+        .get_tab(&tab.id)
+        .await
+        .expect("탭 조회 실패")
+        .expect("탭 없음");
+    assert!(persisted.nav_entries_json.contains("watch?v=demo123"));
+    assert_eq!(persisted.nav_index, 1);
+}

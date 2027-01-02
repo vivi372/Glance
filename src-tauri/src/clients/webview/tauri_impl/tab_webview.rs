@@ -150,6 +150,7 @@ impl TauriWebviewController {
 
         let builder = WebviewBuilder::new(webview_id, WebviewUrl::External(parsed))
             .background_color(initial_bg)
+            .disable_drag_drop_handler()
             .initialization_script(&init_script)
             .on_navigation(move |nav_url| {
                 if nav_url.scheme() == "glance-cmd" {
@@ -225,6 +226,23 @@ impl TauriWebviewController {
       var opts = titleEl ? {{ childList: true, characterData: true, subtree: true }} : {{ childList: true }};
       new MutationObserver(function(){{ send(); }}).observe(target, opts);
     }}
+    var wrapHistory = function(fnName) {{
+      try {{
+        var orig = history[fnName];
+        if (typeof orig === 'function') {{
+          history[fnName] = function() {{
+            var r = orig.apply(this, arguments);
+            setTimeout(send, 0);
+            return r;
+          }};
+        }}
+      }} catch (_e) {{}}
+    }};
+    wrapHistory('pushState');
+    wrapHistory('replaceState');
+    window.addEventListener('popstate', function(){{ setTimeout(send, 0); }});
+    window.addEventListener('hashchange', function(){{ setTimeout(send, 0); }});
+    window.addEventListener('yt-navigate-finish', function(){{ setTimeout(send, 0); }});
   }}
 }})();"#,
                         tok = ctx_token_for_load
@@ -811,16 +829,17 @@ impl TauriWebviewController {
                     ));
                     let _ = core.add_NewWindowRequested(&handler, &mut token);
 
-                    if !is_ai_popup && !tab_for_fs.starts_with("preview-") {
+                    if !is_ai_popup {
                         let mut fs_token: i64 = 0;
                         let core_for_fs = core.clone();
+                        let is_preview_fs = tab_for_fs.starts_with("preview-");
                         let fs_handler = ContainsFullScreenElementChangedEventHandler::create(
                             Box::new(move |_sender, _args: Option<IUnknown>| {
                                 let mut is_full = BOOL(0);
                                 let _ = core_for_fs.ContainsFullScreenElement(&mut is_full);
                                 let fullscreen = is_full.as_bool();
                                 super::update_page_fullscreen(&app_for_fs, &tab_for_fs, fullscreen);
-                                if fullscreen {
+                                if fullscreen && !is_preview_fs {
                                     if let (Some(main_win), Some(wv)) = (
                                         app_for_fs.get_webview_window("main"),
                                         app_for_fs.get_webview(&tab_for_fs),

@@ -192,6 +192,25 @@ pub(super) fn handle_glance_cmd_navigation(nav_url: &Url, ctx: &NavCmdContext) {
                 }
             }
         }
+        Some("shortcut-keyup") => {
+            let mut token: Option<String> = None;
+            let mut key: Option<String> = None;
+            for (k, v) in nav_url.query_pairs() {
+                match k.as_ref() {
+                    "token" => token = Some(v.into_owned()),
+                    "key" => key = Some(v.into_owned()),
+                    _ => {}
+                }
+            }
+            if token.as_deref() == Some(ctx.ctx_token.as_str()) {
+                if let Some(k) = key {
+                    let _ = ctx.app.emit(
+                        "browser:shortcut_keyup",
+                        serde_json::json!({ "key": k }),
+                    );
+                }
+            }
+        }
         Some("mouse-nav") => {
             let mut token: Option<String> = None;
             let mut dir: Option<String> = None;
